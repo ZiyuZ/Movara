@@ -1,6 +1,8 @@
 # Getting started
 
-Open the [online demo](https://ziyuz.github.io/Movara/demo/). The tour starts automatically after a few seconds. Choose **Start now** to begin immediately or **Skip tour** to explore Harbor Avenue on your own. When the tour ends, traffic keeps moving. Click **Take Over** on the driving bar to drive the car. Double-click a stopped vehicle to see whether it is waiting for a signal, a pedestrian or another vehicle.
+Open the [online demo](https://ziyuz.github.io/Movara/demo/) in a window at least 960 pixels wide. The tour starts automatically after a few seconds. Choose **Start now** to begin immediately or **Skip tour** to explore Harbor Avenue on your own. **Replay tour** in the top bar resets the demo traffic and starts the tour again.
+
+When the tour ends, traffic keeps moving. Click **Take Over** on the driving bar to drive the car. Double-click a stopped vehicle to see whether it is waiting for a signal, a pedestrian or another vehicle.
 
 Use the project menu at the top left to switch examples. Explore mixed traffic in **Conflict Lab** or follow a vehicle around the central roundabout in **Xinjiekou Square**.
 

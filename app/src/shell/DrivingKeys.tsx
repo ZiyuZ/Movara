@@ -31,7 +31,7 @@ export function DrivingKeys({ kind, openBike }: { kind?: EntityKind; openBike?: 
     const { t } = useTranslation()
     return (
         <div className="text-xs">
-            <dl className="grid gap-1.5">
+            <dl className="driving-keys grid gap-1.5">
                 {keys.map(([name, key]) => (
                     <div key={name} className="flex items-center justify-between gap-3">
                         <dt className="text-muted-foreground">{t(name)}</dt>

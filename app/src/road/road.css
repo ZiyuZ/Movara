@@ -1,13 +1,24 @@
 .bar.roadbar {
     display: flex;
     justify-content: space-between;
-    overflow-x: auto;
-    scrollbar-width: none;
     gap: 12px;
 }
-.roadbar > div,
-.roadbar > button {
+.roadbar > div {
+    overflow-x: auto;
+    scrollbar-width: thin;
+    padding-block: 2px;
+}
+.roadbar > div > * {
     flex-shrink: 0;
+}
+.roadbar .remove-road:not(:disabled):hover {
+    color: var(--destructive);
+    background: color-mix(in srgb, var(--destructive) 10%, transparent);
+}
+@media (max-width: 1050px) {
+    .bar .road-tool:not([aria-pressed='true']) span {
+        display: none;
+    }
 }
 .roadbar .traffic-fields,
 .roadbar .traffic-fields label {
@@ -18,12 +29,15 @@
     white-space: nowrap;
     font-size: 11.5px;
 }
+.roadbar .traffic-fields label {
+    min-height: 26px;
+}
 .roadbar .quantity {
-    width: 46px;
+    width: 52px;
 }
 .roadbar [aria-pressed='true'] {
-    background: var(--accent);
-    color: var(--primary);
+    background: var(--selection);
+    color: var(--selected-text);
 }
 .road-fields .property {
     display: flex;
@@ -59,12 +73,45 @@
     padding: 0 4px;
 }
 .road-fields details {
-    border-block: 1px solid var(--border);
-    margin: 10px 0;
-    padding: 7px 0;
+    border-top: 1px solid var(--rule);
 }
-.road-fields summary {
+.road-fields details:not(details + details) {
+    margin-top: 7px;
+}
+.road-fields details[open] {
+    padding-bottom: 6px;
+}
+.traffic-fields summary,
+.reference-panel summary {
+    display: flex;
+    gap: 7px;
+    align-items: center;
+    min-height: 29px;
+    color: var(--heading);
+    font-size: 12px;
+    font-weight: 510;
     cursor: pointer;
+    list-style: none;
+}
+.traffic-fields summary::before,
+.reference-panel summary::before {
+    content: '';
+    flex: none;
+    width: 6px;
+    height: 6px;
+    margin-inline: 3px;
+    border-right: 1.5px solid currentColor;
+    border-bottom: 1.5px solid currentColor;
+    transform: rotate(-45deg);
+}
+.traffic-fields details[open] > summary::before,
+.reference-panel[open] > summary::before {
+    transform: rotate(45deg) translate(-1px, -1px);
+}
+.traffic-fields summary:hover,
+.reference-panel summary:hover {
+    color: var(--primary);
+    background: var(--accent);
 }
 .plans .tree.issue {
     white-space: normal;
@@ -220,14 +267,13 @@
 .road-fields .symbol-library button[aria-pressed='true'],
 .road-targets button[aria-pressed='true'] {
     border-color: var(--primary);
-    background: var(--accent);
-    color: var(--primary);
+    background: var(--selection);
+    color: var(--selected-text);
 }
 
 .reference-panel {
-    padding: 6px 10px;
+    padding: 0 12px 4px;
     font-size: 11.5px;
-    border-bottom: 1px solid var(--border);
 }
 .reference-panel summary {
     cursor: pointer;

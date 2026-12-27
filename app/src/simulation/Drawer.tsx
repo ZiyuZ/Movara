@@ -1,10 +1,11 @@
 import { useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Download, Pause, Play, StepBack, StepForward } from 'lucide-react'
+import { Activity, Download, History, ListChecks, Pause, Play, StepBack, StepForward } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Slider } from '@/components/ui/slider'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
+import { ClosePanel } from '@/shell/PanelTools'
 import { Hint } from '@/shell/Actions'
 import { useFrameInfo } from '@/shell/useWorkspace'
 import { recorder, type LogEntry } from '@/store/recorder'
@@ -64,7 +65,7 @@ function Timeline({ frame, logs }: { frame: Frame; logs: LogEntry[] }) {
         if (!marks.has(item.index) || 'impact' in item) marks.set(item.index, item)
     return (
         <div className="timeline">
-            <div className="flex items-center gap-1">
+            <div className="playback-tools">
                 <Button
                     size="icon-xs"
                     variant="ghost"
@@ -92,7 +93,7 @@ function Timeline({ frame, logs }: { frame: Frame; logs: LogEntry[] }) {
                 >
                     <StepForward />
                 </Button>
-                <code className="mx-2">
+                <code>
                     {t('Tick')} {frame.tick} · {frame.sim_time.toFixed(2)} s
                 </code>
                 {[0.5, 1, 2].map((rate) => (
@@ -199,8 +200,9 @@ export function Drawer() {
     useSyncExternalStore(frameBuffer.subscribe, () => (reviewing ? recorder.state().last : -1))
     if (!frame)
         return (
-            <div className="drawer">
+            <div className="drawer flex items-start justify-between p-1">
                 <h2>{t('No active session')}</h2>
+                <ClosePanel panel="drawer" />
             </div>
         )
     const logs = recorder.logs()
@@ -208,11 +210,20 @@ export function Drawer() {
         <Tabs defaultValue="Replay" className="drawer lab-tabs">
             <div className="flex items-center border-b px-2">
                 <TabsList variant="line">
-                    {['Replay', 'Events', 'Telemetry'].map((tab) => (
-                        <TabsTrigger key={tab} value={tab}>
-                            {t(tab)}
-                            {tab === 'Events' && logs.length ? ' · ' + logs.length : ''}
-                        </TabsTrigger>
+                    {([
+                        ['Replay', History],
+                        ['Events', ListChecks],
+                        ['Telemetry', Activity],
+                    ] as const).map(([tab, Icon]) => (
+                        <Hint key={tab} label={t(tab)}>
+                            <TabsTrigger value={tab} aria-label={t(tab)}>
+                                <Icon />
+                                <span>
+                                    {t(tab)}
+                                    {tab === 'Events' && logs.length ? ' · ' + logs.length : ''}
+                                </span>
+                            </TabsTrigger>
+                        </Hint>
                     ))}
                 </TabsList>
                 <div className="ml-auto flex gap-2 items-center">
@@ -221,7 +232,7 @@ export function Drawer() {
                             {t('Return to live')}
                         </Button>
                     ) : (
-                        <b className="text-primary text-[11px]">● {t('Live')}</b>
+                        <b className="live-status">{t('Live')}</b>
                     )}
                     <Hint label={t('Export recording')}>
                         <Button
@@ -233,6 +244,7 @@ export function Drawer() {
                             <Download />
                         </Button>
                     </Hint>
+                    <ClosePanel panel="drawer" />
                 </div>
             </div>
             <TabsContent value="Replay">

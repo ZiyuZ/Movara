@@ -204,19 +204,19 @@ function Network({
     const active = (transition.active || (street && warm)) && !ortho
     const amount = transition.amount
     const onPresented = useCallback(() => markPresented(true), [])
-    const eye = useThree((s) => s.camera.position)
+    const lens = useThree((s) => s.camera)
     const canvas = useThree((s) => s.gl.domElement)
     useLayoutEffect(
         () =>
             mountViewport({
-                eye,
+                lens,
                 canvas,
                 network: view,
                 center,
                 camera: bookmark,
                 transition: amount,
             }),
-        [eye, canvas, view, center, bookmark, amount],
+        [lens, canvas, view, center, bookmark, amount],
     )
     const requested = street || preload
     useLayoutEffect(() => {

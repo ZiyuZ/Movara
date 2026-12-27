@@ -3,6 +3,7 @@ import { useCamera } from '@/store/camera'
 import { reveal } from '@/lib/reveal'
 import { setSound, useSoundActivation } from '@/audio/playback'
 import { demo } from '@/wasm/transport'
+import { restartTour } from '@/wasm/restart'
 import { report } from '@/store/notices'
 import { RoadBar, RoadFiles } from '@/road/RoadBar'
 import { TrafficBar } from '@/traffic/TrafficBar'
@@ -13,6 +14,8 @@ import { demoPresets, usePreferences } from '@/store/preferences'
 import { useState } from 'react'
 import {
     ArrowUp,
+    BookOpen,
+    Timer,
     Volume2,
     VolumeX,
     TrafficCone,
@@ -69,6 +72,7 @@ function Clock() {
     const ms = Math.round((frame?.sim_time ?? 0) * 1000)
     return (
         <time>
+            <Timer aria-hidden="true" />
             {[Math.floor(ms / 3600000), Math.floor(ms / 60000) % 60, Math.floor(ms / 1000) % 60]
                 .map((n) => String(n).padStart(2, '0'))
                 .join(':')}
@@ -90,8 +94,8 @@ function Transport({ data }: { data: WorkspaceData }) {
     const disabled = reviewing || (!start && status !== 'connected') || role === 'observer' || busy
     const actions = [
         {
-            icon: paused ? Play : Pause,
-            name: paused ? t('Play') : t('Pause'),
+            icon: paused || start ? Play : Pause,
+            name: paused || start ? t('Play') : t('Pause'),
             blocked: !start && (faulted || clock !== 'realtime'),
             action: () => data.client.setPaused(!paused),
         },
@@ -110,7 +114,7 @@ function Transport({ data }: { data: WorkspaceData }) {
                     <span>
                         <Button
                             size="icon-xs"
-                            variant="ghost"
+                            variant={Icon === Play || Icon === Pause ? 'default' : 'ghost'}
                             aria-label={name}
                             disabled={blocked || disabled}
                             onClick={() => {
@@ -151,13 +155,13 @@ function SessionMenu({ data }: { data: WorkspaceData }) {
                     <Button variant="ghost" size="xs" aria-label={t('Session menu')}>
                         <Radio className={status === 'connected' ? 'text-primary' : ''} />
                         {sessionId ? (
-                            <span>
+                            <span className="session-name">
                                 {clock === 'realtime'
                                     ? t('Realtime')
                                     : clock
                                       ? t('Lockstep')
-                                      : t('Session')}{' '}
-                                · {sessionId.slice(0, 8)}
+                                      : t('Session')}
+                                <code>{sessionId.slice(0, 8)}</code>
                             </span>
                         ) : (
                             t('Sessions')
@@ -337,9 +341,12 @@ export function Header({ data }: { data: WorkspaceData }) {
                                 }
                                 target="_blank"
                                 rel="noopener"
+                                title={t('User guide')}
+                                aria-label={t('User guide')}
                                 className="text-xs text-primary hover:underline whitespace-nowrap"
                             >
-                                {t('User guide')} ↗
+                                <span>{t('User guide')} ↗</span>
+                                <BookOpen />
                             </a>
                         )}
                     </span>
@@ -350,7 +357,7 @@ export function Header({ data }: { data: WorkspaceData }) {
                                 variant="ghost"
                                 size="sm"
                                 aria-label={t('Project menu')}
-                                className="relative min-w-0 max-w-52"
+                                className="project-menu relative min-w-0 max-w-52 shrink"
                             >
                                 <FolderOpen />
                                 <span className="truncate">
@@ -397,6 +404,19 @@ export function Header({ data }: { data: WorkspaceData }) {
                             ))}
                         </Content>
                     </Menu>
+                    {demo && (
+                        <Button
+                            size="sm"
+                            className="tour-restart"
+                            title={t('Replay tour')}
+                            aria-label={t('Replay tour')}
+                            disabled={data.load.isPending || data.create.isPending || data.road.pending || data.traffic.pending}
+                            onClick={restartTour}
+                        >
+                            <RotateCcw />
+                            <span>{t('Replay tour')}</span>
+                        </Button>
+                    )}
                     <input
                         type="file"
                         hidden
@@ -435,16 +455,21 @@ export function Header({ data }: { data: WorkspaceData }) {
                                                 : t('Simulation controls')
                                     }
                                 >
-                                    <TabsTrigger value={mode} className="capitalize">
+                                    <TabsTrigger
+                                        data-tour={mode}
+                                        value={mode}
+                                        aria-label={t(mode)}
+                                        className="capitalize"
+                                    >
                                         <Icon />
-                                        {t(mode)}
+                                        <span>{t(mode)}</span>
                                     </TabsTrigger>
                                 </Hint>
                             )
                         })}
                     </TabsList>
                 </Tabs>
-                <div className="flex items-center justify-end gap-1">
+                <div className="bar-actions flex items-center justify-end gap-1">
                     {demo && <DemoQuality hasView={!!data.network.data && !data.empty} />}
                     {!editor && (
                         <Hint label={soundAction}>
@@ -486,6 +511,7 @@ export function Header({ data }: { data: WorkspaceData }) {
                                     variant="ghost"
                                     size="icon-xs"
                                     aria-label={t(panel)}
+                                    className="panel-toggle"
                                     aria-pressed={ui[panel]}
                                     onClick={() => ui.toggle(panel)}
                                 >
@@ -501,7 +527,7 @@ export function Header({ data }: { data: WorkspaceData }) {
             ) : editor ? (
                 <RoadBar data={data} />
             ) : (
-                <div className="bar subbar">
+                <div className="bar subbar simulation-bar">
                     <div className="flex items-center gap-1">
                         <SessionMenu data={data} />
                         {ui.status === 'disconnected' && ui.sessionId ? (
@@ -517,11 +543,13 @@ export function Header({ data }: { data: WorkspaceData }) {
                                 <Button
                                     size="xs"
                                     variant="ghost"
+                                    aria-label={t('New session')}
+                                    className="new-session"
                                     disabled={!data.active?.driving_lanes || data.create.isPending}
                                     onClick={() => data.create.mutate(defaultClock)}
                                 >
                                     <CirclePlus />
-                                    {t('New session')}
+                                    <span>{t('New session')}</span>
                                 </Button>
                             </Hint>
                         )}

@@ -49,7 +49,7 @@ function DriveWeather({ data, frame }: { data: WorkspaceData; frame: Frame }) {
     return (
         <Popover open={open && writable} onOpenChange={setOpen}>
             <PopoverTrigger asChild>
-                <Button size="xs" variant="ghost" disabled={!writable}>
+                <Button data-tour="weather" size="xs" variant="ghost" disabled={!writable}>
                     <Icon />
                     {t('Weather')}
                 </Button>
@@ -215,71 +215,76 @@ export function DriveHud({ data }: { data: WorkspaceData }) {
         : 'text-amber-500/40'
     return (
         <div className="drive-bar">
-            <span className="vehicle-tag">
-                {t(actorLabel)}{' '}
-                <bdi>#{vehicle.id}</bdi>
-            </span>
-            {!manual && switches.map(([Icon, label, next]) => next && (
-                <Hint key={label} label={t(label)}>
-                    <Button
-                        size="icon-xs"
-                        aria-label={t(label)}
-                        variant="ghost"
-                        onClick={() => {
-                            selectEntity(next.id)
-                            if (view !== 'hood') changeView('chase')
-                        }}
-                    >
-                        <Icon />
-                    </Button>
-                </Hint>
-            ))}
-            <b>
-                {Math.abs(vehicle.speed * 3.6).toFixed(0)} <small>km/h</small>
-            </b>
-            {motor ? (
-                <>
-                    <strong>{vehicle.reverse_light ? 'R' : 'D'}</strong>
-                    <Hint label={t('Indicator keys')}>
-                        <span
-                            className="flex items-center gap-1 text-muted-foreground"
-                            aria-label={t('Indicator keys')}
-                        >
-                            <ArrowLeft
-                                size={15}
-                                className={vehicle.left_blinker ? amber : ''}
-                            />
-                            <TriangleAlert
-                                size={14}
-                                className={
-                                    vehicle.left_blinker && vehicle.right_blinker
-                                        ? 'text-red-500'
-                                        : ''
-                                }
-                            />
-                            <ArrowRight
-                                size={15}
-                                className={vehicle.right_blinker ? amber : ''}
-                            />
-                        </span>
-                    </Hint>
-                    <Gauges
-                        manual={manual}
-                        steering={vehicle.steering_angle}
-                        braking={vehicle.brake_light}
-                    />
-                </>
-            ) : (
-                <span>
-                    {manual
-                        ? t(vehicle.kind === 'Cyclist' ? 'Cycle keys' : 'Walk keys')
-                        : t(vehicle.rider?.action ?? (vehicle.pedestrian_behavior
-                            ? Object.keys(vehicle.pedestrian_behavior)[0]
-                            : vehicle.kind))}
+            <div className="drive-target">
+                <span className="vehicle-tag">
+                    {t(actorLabel)}{' '}
+                    <bdi>#{vehicle.id}</bdi>
                 </span>
-            )}
+                {!manual && switches.map(([Icon, label, next]) => next && (
+                    <Hint key={label} label={t(label)}>
+                        <Button
+                            size="icon-xs"
+                            aria-label={t(label)}
+                            variant="ghost"
+                            onClick={() => {
+                                selectEntity(next.id)
+                                if (view !== 'hood') changeView('chase')
+                            }}
+                        >
+                            <Icon />
+                        </Button>
+                    </Hint>
+                ))}
+            </div>
+            <div className="drive-instruments">
+                <b aria-label={t('Speed')}>
+                    {Math.abs(vehicle.speed * 3.6).toFixed(0)} <small>km/h</small>
+                </b>
+                {motor ? (
+                    <>
+                        <strong>{vehicle.reverse_light ? 'R' : 'D'}</strong>
+                        <Hint label={t('Indicator keys')}>
+                            <span
+                                className="flex items-center gap-1 text-muted-foreground"
+                                aria-label={t('Indicator keys')}
+                            >
+                                <ArrowLeft
+                                    size={15}
+                                    className={vehicle.left_blinker ? amber : ''}
+                                />
+                                <TriangleAlert
+                                    size={14}
+                                    className={
+                                        vehicle.left_blinker && vehicle.right_blinker
+                                            ? 'text-red-500'
+                                            : ''
+                                    }
+                                />
+                                <ArrowRight
+                                    size={15}
+                                    className={vehicle.right_blinker ? amber : ''}
+                                />
+                            </span>
+                        </Hint>
+                        <Gauges
+                            manual={manual}
+                            steering={vehicle.steering_angle}
+                            braking={vehicle.brake_light}
+                        />
+                    </>
+                ) : (
+                    <span>
+                        {manual
+                            ? t(vehicle.kind === 'Cyclist' ? 'Cycle keys' : 'Walk keys')
+                            : t(vehicle.rider?.action ?? (vehicle.pedestrian_behavior
+                                ? Object.keys(vehicle.pedestrian_behavior)[0]
+                                : vehicle.kind))}
+                    </span>
+                )}
+            </div>
             <ToggleGroup
                 className="camera-choices"
+                aria-label={t('View')}
                 type="single"
                 size="sm"
                 value={view === 'ortho' ? 'perspective' : view}
@@ -288,49 +293,58 @@ export function DriveHud({ data }: { data: WorkspaceData }) {
                 }}
             >
                 <ToggleGroupItem value="chase">{t(motor ? 'Chase' : 'Follow actor')}</ToggleGroupItem>
-                <ToggleGroupItem value="hood">{t(motor && !openBike ? 'Hood' : 'First person')}</ToggleGroupItem>
+                <ToggleGroupItem data-tour="hood" value="hood">{t(motor && !openBike ? 'Hood' : 'First person')}</ToggleGroupItem>
                 <ToggleGroupItem value="perspective">{t('Free')}</ToggleGroupItem>
             </ToggleGroup>
-            <DriveWeather key={f.run_id} data={data} frame={f} />
-            {motor && !openBike && view === 'hood' && (
-                <Hint label={t('Rear-view mirrors')}>
-                    <Button
-                        variant="ghost"
-                        size="icon-xs"
-                        aria-label={t('Rear-view mirrors')}
-                        aria-pressed={mirror}
-                        className={mirror ? 'bg-accent text-primary' : ''}
-                        onClick={() => usePreferences.setState({ rearMirror: !mirror })}
+            <div className="drive-actions">
+                <DriveWeather key={f.run_id} data={data} frame={f} />
+                {motor && !openBike && view === 'hood' && (
+                    <Hint label={t('Rear-view mirrors')}>
+                        <Button
+                            variant="ghost"
+                            size="icon-xs"
+                            aria-label={t('Rear-view mirrors')}
+                            aria-pressed={mirror}
+                            className={mirror ? 'bg-accent text-primary' : ''}
+                            onClick={() => usePreferences.setState({ rearMirror: !mirror })}
+                        >
+                            <RectangleHorizontal />
+                        </Button>
+                    </Hint>
+                )}
+                {motor && !openBike && view === 'hood' && <WiperControl />}
+            </div>
+            <div className="drive-input">
+                <Takeover data={data} vehicle={vehicle} />
+                <Popover>
+                    <PopoverTrigger asChild>
+                        <Button
+                            aria-label={t('Driving keys')}
+                            title={t('Driving keys')}
+                            size="icon-xs"
+                            variant="ghost"
+                        >
+                            <Keyboard />
+                        </Button>
+                    </PopoverTrigger>
+                    <PopoverContent
+                        side="top"
+                        align="end"
+                        sideOffset={10}
+                        className="w-56 p-3"
+                        aria-label={t('Driving keys')}
+                        onOpenAutoFocus={(e) => e.preventDefault()}
                     >
-                        <RectangleHorizontal />
-                    </Button>
-                </Hint>
-            )}
-            {motor && !openBike && view === 'hood' && <WiperControl />}
-            <Takeover data={data} vehicle={vehicle} />
-            <Popover>
-                <PopoverTrigger asChild>
-                    <Button aria-label={t('Driving keys')} size="icon-xs" variant="ghost">
-                        <Keyboard />
-                    </Button>
-                </PopoverTrigger>
-                <PopoverContent
-                    side="top"
-                    align="end"
-                    sideOffset={10}
-                    className="w-56 p-3"
-                    aria-label={t('Driving keys')}
-                    onOpenAutoFocus={(e) => e.preventDefault()}
-                >
-                    <div className="mb-2 text-xs font-medium">{t('Keyboard controls')}</div>
-                    <DrivingKeys kind={vehicle.kind} openBike={openBike} />
-                    {!manual && (
-                        <p className="mt-2 border-t pt-2 text-xs text-muted-foreground">
-                            {t('Take over to drive with the keyboard')}
-                        </p>
-                    )}
-                </PopoverContent>
-            </Popover>
+                        <div className="mb-2 text-xs font-medium">{t('Keyboard controls')}</div>
+                        <DrivingKeys kind={vehicle.kind} openBike={openBike} />
+                        {!manual && (
+                            <p className="mt-2 border-t pt-2 text-xs text-muted-foreground">
+                                {t('Take over to drive with the keyboard')}
+                            </p>
+                        )}
+                    </PopoverContent>
+                </Popover>
+            </div>
         </div>
     )
 }

@@ -39,7 +39,7 @@ export function WeatherPresets({
     const { t } = useTranslation()
     const current = JSON.stringify(env)
     return (
-        <div className="grid grid-cols-4 gap-1">
+        <div className="weather-options grid grid-cols-4 gap-1">
             {weatherPresets.map((name) => (
                 <Button
                     key={name}

@@ -1,5 +1,6 @@
 #startup {
     position: fixed;
+    overflow: auto;
     inset: 0;
     display: grid;
     place-items: center;
@@ -13,6 +14,32 @@ html.dark #startup {
 }
 #startup section {
     width: min(350px, 84vw);
+    padding-block: 20px;
+}
+#startup[data-narrow] {
+    font-family: system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+#startup:not([data-narrow]) .width-notice,
+#startup[data-narrow] :is(.phase, progress, output) {
+    display: none;
+}
+#startup .width-notice h1 {
+    margin: 28px 0 8px;
+    font-size: 19px;
+    font-weight: 600;
+    letter-spacing: -.02em;
+}
+#startup .width-notice p {
+    margin: 0 0 18px;
+    font-size: 14px;
+    line-height: 1.7;
+    text-wrap: pretty;
+    color: light-dark(#516475, #a2afbf);
+}
+#startup[data-narrow] a {
+    color: light-dark(#00766e, #76dac9);
+    font-size: 13px;
+    font-weight: 550;
 }
 #startup .wordmark {
     display: flex;
@@ -46,7 +73,6 @@ html.dark #startup {
 }
 #startup progress::-webkit-progress-value {
     background: light-dark(#00766e, #76dac9);
-
 }
 #startup progress::-moz-progress-bar {
     background: light-dark(#00766e, #76dac9);

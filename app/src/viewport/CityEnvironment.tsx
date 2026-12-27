@@ -350,7 +350,8 @@ function Block({
                 map={surface}
                 positionNode={grass ? bladePosition : canopy ? shrubPosition : undefined}
                 side={canopy || grass ? DoubleSide : FrontSide}
-                alphaTest={canopy ? 0.33 : 0}
+                alphaToCoverage={canopy}
+                alphaTest={canopy ? 0.2 : 0}
                 vertexColors={canopy || grass}
                 colorNode={
                     grass
@@ -468,7 +469,8 @@ function TreeStand({
                     colorNode={tint}
                     map={map}
                     side={DoubleSide}
-                    alphaTest={i ? 0.3 : 0.42}
+                    alphaToCoverage
+                    alphaTest={i ? 0.18 : 0.28}
                     roughness={0.89}
                     positionNode={i ? undefined : plantPosition.leaf}
                     emissiveNode={transmission}

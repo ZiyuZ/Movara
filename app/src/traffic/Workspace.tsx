@@ -1,3 +1,4 @@
+import { PanelTitle } from '@/shell/PanelTools'
 import { InitialVehicles } from './InitialVehicles'
 import { SafetyStudy } from './SafetyStudy'
 import { CurbStops } from './CurbStops'
@@ -61,7 +62,7 @@ export function TrafficOutline({ data }: Props) {
     if (!state || !plan)
         return (
             <aside>
-                <h2>{t('Traffic planning')}</h2>
+                <PanelTitle panel="outline" title={t('Traffic planning')} />
             </aside>
         )
     const { plans, active } = state.plans
@@ -99,7 +100,7 @@ export function TrafficOutline({ data }: Props) {
     }
     return (
         <aside>
-            <h2>{data.active?.name}</h2>
+            <PanelTitle panel="outline" title={data.active?.name ?? t('Traffic planning')} />
             <div className="overflow-auto flex-1 plans" inert={data.traffic.eventDirty}>
                 <h4>
                     {t('Plans')}
@@ -168,6 +169,7 @@ export function TrafficOutline({ data }: Props) {
                             variant="ghost"
                             className="tree min-w-0 flex-1"
                             size="xs"
+                            data-tour="flow"
                             aria-pressed={index === i}
                             onClick={() => inspect(i)}
                         >
@@ -357,8 +359,9 @@ export function TrafficInspector({ data }: Props) {
     const timing = junction != null && state?.timings[junction]
     return (
         <aside>
-            <h2>
-                {e.event
+            <PanelTitle
+                panel="inspector"
+                title={e.event
                     ? t('Experiment event')
                     : e.walk.edit
                       ? t('Pedestrian route')
@@ -367,7 +370,7 @@ export function TrafficInspector({ data }: Props) {
                         : junction != null
                           ? t('Junction') + ' ' + junction
                           : t('Traffic plan')}
-            </h2>
+            />
             <div className="traffic-fields flex-1 overflow-auto">
                 {e.error && <p>{diagnostic(e.error)}</p>}
                 {state &&

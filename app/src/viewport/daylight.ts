@@ -1,4 +1,4 @@
-import { type PerspectiveCamera, DirectionalLight, MathUtils } from 'three'
+import { type PerspectiveCamera, DirectionalLight, MathUtils, Vector3 } from 'three'
 import { CSMShadowNode } from 'three/addons/csm/CSMShadowNode.js'
 import type { LightingQuality } from '@/store/preferences'
 
@@ -35,8 +35,27 @@ export function sunlight(quality: LightingQuality) {
     let aspect = 0,
         near = 0,
         fov = 0
+    const axis = new Vector3(),
+        right = new Vector3(),
+        up = new Vector3()
+    const texel = (shadow.camera.right - shadow.camera.left) / resolution
+    function snap(direction: Vector3) {
+        const coordinate = light.target.position.dot(direction)
+        const delta = Math.round(coordinate / texel) * texel - coordinate
+        light.target.position.addScaledVector(direction, delta)
+        light.position.addScaledVector(direction, delta)
+    }
     function update(camera: PerspectiveCamera, cloud: number) {
         shadow.radius = 0.92 + cloud * 1.95
+        // CSM already snaps each cascade to its texels. Stabilise the single
+        // shadow map in the light's image plane as the camera pans too.
+        if (!cascades && light.castShadow) {
+            axis.subVectors(light.position, light.target.position).normalize()
+            right.crossVectors(shadow.camera.up, axis).normalize()
+            up.crossVectors(axis, right)
+            snap(right)
+            snap(up)
+        }
         if (!cascades?.camera) return
         // Aerial views need the last cascade to reach the street below.
         const far = MathUtils.clamp(camera.position.y * 1.85, range, 1200)

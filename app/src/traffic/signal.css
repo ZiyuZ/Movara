@@ -67,12 +67,12 @@
 .lamps button[data-color='Red'] {
     opacity: 0.34;
 }
-.scrub {
+.cycle-grid .scrub {
     grid-column: 2;
     position: relative;
     height: 12px;
 }
-.scrub div {
+.cycle-grid .scrub div {
     position: absolute;
     bottom: 9px;
     width: 1px;
@@ -80,7 +80,7 @@
     box-shadow: 0 0 2px var(--background);
     pointer-events: none;
 }
-.scrub input {
+.cycle-grid .scrub input {
     position: absolute;
     inset: 0;
     cursor: ew-resize;

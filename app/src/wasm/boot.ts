@@ -1,10 +1,13 @@
 import { currentLanguage } from '@/i18n/language'
-import '@/store/theme'
+import '@/lib/appearance'
 import { downloadSize } from '@/lib/bytes'
-import { bind, type Progress, type Startup } from './transport'
+import type { Progress, Startup } from './transport'
 import './boot.css'
+import './spotlight.css'
+import './tour.css'
 
 const zh = currentLanguage() === 'zh'
+const minWidth = 960
 const labels = zh
     ? {
           download: '下载仿真引擎',
@@ -25,20 +28,41 @@ export async function boot() {
     root.innerHTML = `<div id="startup">
         <section>
             <div class="wordmark"><img width="28" height="26" alt="" src="${import.meta.env.BASE_URL}movara.svg">Movara</div>
+            <div class="width-notice" role="status">
+                <h1>${zh ? '请使用更宽的窗口' : 'Use a wider window'}</h1>
+                <p>${
+                    zh
+                        ? `请将浏览器窗口拉宽至 ${minWidth} 像素以上，或在电脑上打开。宽度足够时，演示会自动继续。`
+                        : `Widen this window to at least ${minWidth} px or open the demo on a computer. It will continue automatically.`
+                }</p>
+            </div>
             <div class="phase"><span role="status"></span><small>1 / 3</small></div>
             <progress max="100"></progress>
             <div class="meta"><output></output><a href="../">${zh ? '返回文档' : 'Documentation'} ↗</a></div>
         </section>
     </div>`
-    const status = root.querySelector('[role=status]')!
+    const startup = root.querySelector('#startup')!
+    const status = root.querySelector('.phase span')!
     const step = root.querySelector('.phase small')!
     const progress = root.querySelector('progress')!
     const detail = root.querySelector('output')!
+    // Gate both expensive boundaries. A resize during download keeps the bytes
+    // already received and waits to start the tour until the editor fits.
+    const viewport = matchMedia(`(min-width: ${minWidth}px)`)
+    const resize = () => startup.toggleAttribute('data-narrow', !viewport.matches)
+    const waitForSpace = () =>
+        viewport.matches
+            ? undefined
+            : new Promise<void>((resolve) => {
+                  viewport.addEventListener('change', () => resolve(), { once: true })
+              })
+    viewport.addEventListener('change', resize)
+    resize()
+    await waitForSpace()
     status.textContent = labels.download
     detail.textContent = downloadSize(0, Number(import.meta.env.VITE_WASM_SIZE))
     try {
         const engine = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' })
-        bind(engine)
         const ready = new Promise<Startup>((resolve, reject) => {
             engine.onerror = (e) => reject(new Error(e.message))
             engine.onmessage = ({ data }: MessageEvent<Startup | Progress | { error: string }>) => {
@@ -64,7 +88,8 @@ export async function boot() {
             }
         })
         const [initial, app] = await Promise.all([ready, import('../main')])
-        app.mount(initial)
+        await waitForSpace()
+        app.mount({ ...initial, engine })
     } catch (error) {
         status.textContent = zh ? '启动失败，请刷新重试' : 'Startup failed. Reload to retry.'
         console.error(error)
@@ -74,5 +99,8 @@ export async function boot() {
               ? '请检查网络连接'
               : 'Check your connection.'
         progress.value = 0
+    } finally {
+        viewport.removeEventListener('change', resize)
+        startup.removeAttribute('data-narrow')
     }
 }

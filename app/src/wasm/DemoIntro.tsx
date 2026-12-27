@@ -2,16 +2,9 @@ import { prefetchStreet } from './prefetch'
 import { reduceMotion } from '@/lib/reveal'
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import {
-    CarFront,
-    Route,
-    RotateCcw,
-    Waypoints,
-    FastForward,
-    Play,
-    X,
-    CircleCheck,
-} from 'lucide-react'
+import { CircleCheck, RotateCcw, X } from 'lucide-react'
+import { Welcome, TourGuide, introMs } from './TourGuide'
+import { restartTour, useTourRequest, type TourWorkspace } from './restart'
 import { Button } from '@/components/ui/button'
 import { useCamera } from '@/store/camera'
 import { downloadSize } from '@/lib/bytes'
@@ -21,41 +14,11 @@ import { preparingView, usePreparation } from '@/store/loading'
 import { recorder } from '@/store/recorder'
 import { useUI } from '@/store/uiStore'
 import { settled } from '@/store/viewport'
-import { chapters, playTour, type Shot } from './tour'
+import { playTour, type Shot } from './tour'
 import { report } from '@/store/notices'
 import { useFrameInfo, type WorkspaceData } from '@/shell/useWorkspace'
 import { drivingBasics } from '@/shell/DrivingKeys'
 import { observedActor } from '@/viewport/pose'
-
-const introMs = 4500
-
-function Welcome({ start, stop }: { start: () => void; stop: () => void }) {
-    const { t } = useTranslation()
-    return (
-        <div className="demo-intro demo-welcome">
-            <section className="demo-card" aria-live="polite">
-                <div className="flex items-center gap-2 text-xs font-medium text-primary">
-                    <Route className="size-4" />
-                    Movara · {t('Online demo')}
-                </div>
-                <h2 className="mt-3 font-semibold">{t('Tour starting soon')}</h2>
-                <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">
-                    {t('Tour overview')}
-                </p>
-                <div className="mt-4 flex justify-end gap-2">
-                    <Button size="sm" variant="ghost" onClick={stop}>
-                        {t('Skip tour')}
-                    </Button>
-                    <Button size="sm" onClick={start}>
-                        <Play />
-                        {t('Start now')}
-                    </Button>
-                </div>
-                <div className="demo-countdown" style={{ animationDuration: introMs + 'ms' }} />
-            </section>
-        </div>
-    )
-}
 
 export function DemoHandoff({ run, dismiss }: { run: string; dismiss: () => void }) {
     const { t } = useTranslation()
@@ -94,6 +57,10 @@ export function DemoHandoff({ run, dismiss }: { run: string; dismiss: () => void
                     {t('Tour complete')}
                 </div>
                 <p className="text-muted-foreground">{t('Takeover guide')}</p>
+                <Button size="sm" onClick={restartTour} className="ml-auto">
+                    <RotateCcw />
+                    {t('Replay tour')}
+                </Button>
             </div>
             <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 text-xs">
                 {drivingBasics.map(([label, key]) => (
@@ -107,17 +74,10 @@ export function DemoHandoff({ run, dismiss }: { run: string; dismiss: () => void
     )
 }
 
-const bar =
-    'pointer-events-auto flex items-center gap-1 rounded-sm border bg-popover/95 p-1 text-xs shadow-sm'
-
 function Transfer() {
     const { pending, received, total } = useDownloads()
     if (!pending) return null
-    return (
-        <span className="absolute top-full mt-1 bg-background/85 px-2 font-mono text-[10px]">
-            {downloadSize(received, total)}
-        </span>
-    )
+    return <span className="tour-download">{downloadSize(received, total)}</span>
 }
 
 // Apply the same layout to a manual drive and to the guided tour. Only the
@@ -155,7 +115,7 @@ function useDriveInspector() {
     }, [driving])
 }
 
-// One pass per page visit. Never override a user's choice after they interact.
+// Manual replay reuses the same workspace and cancels the previous timeline.
 export function DemoIntro({
     data,
     onFinish,
@@ -164,24 +124,24 @@ export function DemoIntro({
     onFinish: (run: string) => void
 }) {
     useDriveInspector()
-    const { t } = useTranslation()
     const cache = useQueryClient()
     const current = useEffectEvent(() => data)
     const [shot, show] = useState<Shot>()
     const [begin, setBegin] = useState<() => void>()
-    const [driveOnly, skip] = useState(false)
+    const { pass, driveOnly } = useTourRequest()
     const cancel = useRef<(jump?: boolean) => void>(undefined)
     const touring = !!shot
     useEffect(() => {
         if (touring) return prefetchStreet()
     }, [touring])
-    const [{ sessionId: home, projectId: city }] = useState(() => {
-        const { sessionId, projectId } = useUI.getState()
-        return { sessionId, projectId }
-    })
+    const [home] = useState<TourWorkspace>(() => ({
+        harbor: data.active!.project_id,
+        revision: data.active!.revision,
+        session: useUI.getState().sessionId!,
+    }))
     const mode = useUI((s) => s.mode)
     useEffect(() => {
-        if (reduceMotion.matches) return
+        if (!pass && reduceMotion.matches) return
         const controller = new AbortController()
         const { signal } = controller
         function welcome() {
@@ -222,11 +182,11 @@ export function DemoIntro({
                 passive: true,
                 signal,
             })
-        if (driveOnly && home && home !== useUI.getState().sessionId) {
-            useUI.getState().join(home, city)
+        if (driveOnly && home.session !== useUI.getState().sessionId) {
+            useUI.getState().join(home.session, home.harbor)
             useUI.getState().switchMode('simulate')
         }
-        void playTour(cache, current, show, signal, driveOnly, welcome)
+        void playTour(cache, current, show, signal, home, pass > 0, driveOnly, welcome)
             .then((run) => {
                 if (run && !signal.aborted) onFinish(run)
             })
@@ -235,77 +195,13 @@ export function DemoIntro({
             })
             .finally(stop)
         return () => stop()
-    }, [cache, driveOnly, home, city, onFinish])
+    }, [cache, driveOnly, home, pass, onFinish])
     if (begin) return <Welcome start={begin} stop={() => cancel.current?.()} />
     if (!shot) return null
-    const index = chapters.indexOf(shot.title)
-    const Icon =
-        shot.result || shot.title === 'Impact replay'
-            ? RotateCcw
-            : mode === 'drive'
-              ? CarFront
-              : mode === 'road'
-                ? Waypoints
-                : Route
     return (
-        <div
-            className="demo-intro absolute top-3 flex justify-center pointer-events-none"
-            data-epilogue={shot.title === 'After the collision' || undefined}
-        >
+        <>
+            <TourGuide shot={shot} stop={(jump) => cancel.current?.(jump)} />
             {shot.title === 'Follow a car' && mode === 'simulate' && <Transfer />}
-            <div className={bar}>
-                <Icon className="ml-1 size-3.5 shrink-0 text-primary" />
-                <div className="w-36 min-w-0 px-1">
-                    <div className="text-center leading-tight" aria-live="polite">
-                        {t(shot.title)}
-                    </div>
-                    <div className="flex gap-0.5 mt-1" aria-hidden>
-                        {chapters.map((key, i) => (
-                            <span
-                                key={key}
-                                className={
-                                    'h-0.5 grow ' +
-                                    (i <= index ? 'bg-primary' : 'bg-muted-foreground/25')
-                                }
-                            />
-                        ))}
-                    </div>
-                </div>
-                {!driveOnly && mode !== 'drive' && (
-                    <Button
-                        size="xs"
-                        variant="ghost"
-                        data-skip-drive
-                        title={t('Skip to drive')}
-                        onClick={() => {
-                            cancel.current?.(true)
-                            skip(true)
-                        }}
-                    >
-                        <FastForward />
-                        <span className="hidden lg:inline">{t('Skip to drive')}</span>
-                    </Button>
-                )}
-                <Button size="xs" variant="outline" onClick={() => cancel.current?.()}>
-                    {t('End tour')}
-                </Button>
-            </div>
-            {shot.result && (
-                <div className="absolute top-full mt-1 flex gap-3 rounded-sm border bg-popover/95 px-3 py-1 text-xs">
-                    {shot.result.min_ttc_s != null && (
-                        <span>
-                            {t('Shortest predicted collision time')}{' '}
-                            <b className="font-mono">{shot.result.min_ttc_s.toFixed(2)} s</b>
-                        </span>
-                    )}
-                    {shot.result.min_pet_s != null && (
-                        <span>
-                            {t('Time between passages')}{' '}
-                            <b className="font-mono">{shot.result.min_pet_s.toFixed(2)} s</b>
-                        </span>
-                    )}
-                </div>
-            )}
-        </div>
+        </>
     )
 }

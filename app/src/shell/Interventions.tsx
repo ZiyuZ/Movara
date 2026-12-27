@@ -1,7 +1,7 @@
 import { notify, report } from '@/store/notices'
 import { useTranslation } from 'react-i18next'
 import { i18n } from '@/i18n'
-import { SkipForward, TriangleAlert } from 'lucide-react'
+import { CircleGauge, SkipForward, TriangleAlert } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
     Select,
@@ -77,6 +77,7 @@ export function Takeover({ data, vehicle }: { data: WorkspaceData; vehicle: Enti
                 })
             }}
         >
+            <CircleGauge />
             {simulate
                 ? t(driving ? 'drive' : 'Drive and take over')
                 : driving

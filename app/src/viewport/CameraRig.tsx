@@ -11,13 +11,14 @@ import { readouts, useCamera } from '@/store/camera'
 import { actorPose, angle, followEye, sampleForRender } from './pose'
 import type { MapProps } from './RoadNetworkMesh'
 
-const fov = 52,
+const streetNear = 0.5,
+    fov = 52,
     tangent = Math.tan(MathUtils.degToRad(fov / 2))
 const { SCREEN_PAN, ROTATE, NONE, DOLLY } = CameraControlsImpl.ACTION
 const pitch = (d: number) =>
     1.33 * (1 - MathUtils.smoothstep(Math.log(d), Math.log(3), Math.log(335)))
 export function makePerspective() {
-    return new PerspectiveCamera(fov, 1, 0.08, 20000)
+    return new PerspectiveCamera(fov, 1, streetNear, 20000)
 }
 const up = new Vector3(0, 1, 0)
 export function cameraBookmark(origin?: Vector3) {
@@ -327,15 +328,11 @@ export function CameraRig({
                 scale.style.width = (value / metres).toFixed(2) + 'px'
             }
         }
-        // Precision at road level scales with near / distance². Keep a useful
-        // depth range when zooming out instead of retaining the hood near plane.
-        const near = pose
-            ? 0.08
-            : MathUtils.clamp(
-                  (perspective.position.y + center.y - view.bounds_max.z) * 0.06,
-                  0.08,
-                  200,
-              )
+        // A steady near plane keeps distant signs and facade layers separated.
+        // Only an explicit close-up can put the target inside that plane.
+        const altitude = perspective.position.y + center.y - view.bounds_max.z
+        const clip = MathUtils.clamp(altitude * 0.06, streetNear, 200)
+        const near = explicit ? Math.min(clip, c.distance * 0.25) : clip
         if (Math.abs(near - perspective.near) > 0.0001) {
             perspective.near = near
             perspective.updateProjectionMatrix()

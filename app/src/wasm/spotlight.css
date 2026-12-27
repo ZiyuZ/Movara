@@ -1,0 +1,50 @@
+.demo-anchor {
+    anchor-name: --tour-tool;
+}
+.demo-spotlight {
+    position: fixed;
+    top: max(3px, var(--top) - 3px);
+    right: max(3px, var(--right) - 3px);
+    bottom: max(3px, var(--bottom) - 3px);
+    left: max(3px, var(--left) - 3px);
+    z-index: 60;
+    pointer-events: none;
+    border-radius: 5px;
+    outline: 2px solid var(--primary);
+    box-shadow: 0 0 0 5px color-mix(in srgb, var(--primary) 24%, transparent),
+                0 0 0 100vmax rgb(6 17 31 / 15%);
+}
+@supports (position-anchor: --tour-tool) {
+    .demo-spotlight {
+        position-anchor: --tour-tool;
+        top: max(3px, anchor(top, var(--top)) - 3px);
+        right: max(3px, anchor(right, var(--right)) - 3px);
+        bottom: max(3px, anchor(bottom, var(--bottom)) - 3px);
+        left: max(3px, anchor(left, var(--left)) - 3px);
+    }
+}
+.demo-spotlight::before {
+    content: '';
+    position: absolute;
+    inset: -2px;
+    border: 1px solid var(--primary);
+    border-radius: inherit;
+    animation: locate-tool 360ms ease-out both;
+}
+.demo-spotlight[data-label]::after {
+    content: attr(data-label);
+    position: absolute;
+    bottom: calc(100% + 9px);
+    left: 50%;
+    translate: -50%;
+    white-space: nowrap;
+    background: var(--foreground);
+    color: var(--background);
+    font-size: 12px;
+    padding: 3px 8px;
+    border-radius: 3px;
+}
+@keyframes locate-tool {
+    from { transform: scale(1.22); opacity: 0; }
+    to { transform: scale(1); opacity: 1; }
+}

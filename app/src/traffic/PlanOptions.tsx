@@ -19,7 +19,7 @@ export function PlanOptions(props: Props) {
     const [panel, open] = useState<Panel>()
     const { plan, editor } = props
     return (
-        <div className="my-2 grid grid-cols-2 gap-1">
+        <div className="plan-options my-2 grid grid-cols-2 gap-1">
             <Button
                 size="xs"
                 variant="outline"

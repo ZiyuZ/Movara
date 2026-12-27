@@ -32,10 +32,11 @@ export function streetPipeline(
     transmission: (distance: Node<'float'>) => Node<'float'>,
 ) {
     const ultra = quality === 'ultra'
-    // The main pass has two HDR attachments. SMAA resolves edges in the
-    // high presets, so avoid multisampling those buffers a second time.
-    const samples = quality === 'balanced' ? renderer.samples : 0
-    const base = pass(scene, camera, { samples })
+    // Resolve subpixel geometry (railings, mullions, leaves) in the scene pass.
+    // Post-process SMAA cannot recover lines missed by a single raster sample.
+    const samples = renderer.samples
+    // Later passes only read resolved colours. Depth is still used by AO and SSR.
+    const base = pass(scene, camera, { samples, storeMultisampledColorBuffer: false })
     const hdr = base.getTextureNode()
     // Reject invalid HDR samples before they spread into neighbouring pixels.
     const safe = hdr.rgb

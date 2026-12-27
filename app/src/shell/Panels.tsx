@@ -24,19 +24,22 @@ import {
     Bike,
     Motorbike,
     Car,
-    ChevronDown,
+    CloudSun,
+    Activity,
+    Gpu,
+    ListChecks,
+    SlidersHorizontal,
     Copy,
     Footprints,
     Folder,
     MapPin,
     Radio,
     Scan,
-    Search,
     Waypoints,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
+import { OutlineFilter, PanelTitle, Section } from './PanelTools'
+import { useBackend } from '@/store/preferences'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { useUI } from '@/store/uiStore'
 import { Hint } from './Actions'
@@ -59,47 +62,39 @@ const symbol = (e: EntitySnapshot) => motorcycle(e.vehicle_body) ? Motorbike : s
 const participant = (e: EntitySnapshot) => e.kind === 'EgoVehicle' ? entityNames.EgoVehicle :
     e.rider?.kind ?? e.vehicle_body ?? entityNames[e.kind]
 
-function Section({
-    label,
-    count,
-    children,
-    expanded = true,
-}: {
-    label: string
-    count: number
-    children: ReactNode
-    expanded?: boolean
-}) {
-    const { t } = useTranslation()
-    return (
-        <Collapsible defaultOpen={expanded}>
-            <CollapsibleTrigger className="section-label">
-                <ChevronDown />
-                {label}
-                <span>{count}</span>
-            </CollapsibleTrigger>
-            <CollapsibleContent>
-                {count ? children : <div className="empty">{t('None')}</div>}
-            </CollapsibleContent>
-        </Collapsible>
-    )
-}
+const groups = [
+    ['Vehicles', Car],
+    ['Cyclists', Bike],
+    ['Pedestrians', Footprints],
+] as const
+type Group = (typeof groups)[number][0]
+const entityGroup = (entity: EntitySnapshot): Group =>
+    entity.kind === 'Pedestrian' ? 'Pedestrians' : entity.kind === 'Cyclist' ? 'Cyclists' : 'Vehicles'
 
 function Entities({ filter }: { filter: string }) {
     const { t } = useTranslation()
     const frame = useFrameInfo()
     const { entityId, selected } = useUI()
-    const entities = (frame?.snapshot.entities ?? []).filter(
-        (e) => filter === '' ||
-            `${t(entityNames[e.kind])} #${e.id} ${t(participant(e))} #${e.id}`.toLowerCase().includes(filter),
-    )
+    const [group, setGroup] = useState<Group>()
+    const counts = { Vehicles: 0, Cyclists: 0, Pedestrians: 0 }
+    const entities = (frame?.snapshot.entities ?? []).filter((e) => {
+        if (filter && !`${t(entityNames[e.kind])} #${e.id} ${t(participant(e))} #${e.id}`
+            .toLowerCase().includes(filter)) return false
+        const key = entityGroup(e)
+        counts[key]++
+        return !group || key === group
+    })
     const ref = useRef<HTMLDivElement>(null)
     const list = useVirtualizer({
         count: entities.length,
         getScrollElement: () => ref.current,
-        estimateSize: () => 21,
+        estimateSize: () => 26,
         overscan: 6,
     })
+    const index = selected === 'entity' ? entities.findIndex((e) => e.id === entityId) : -1
+    useEffect(() => {
+        if (index >= 0) list.scrollToIndex(index, { align: 'auto' })
+    }, [index, entityId, list])
     return (
         <div className="entities">
             <div className="section-label">
@@ -107,6 +102,23 @@ function Entities({ filter }: { filter: string }) {
                 {t('Participants')}
                 <span>{entities.length}</span>
             </div>
+            {frame && (
+                <div className="participant-filter" role="group" aria-label={t('Participants')}>
+                    {groups.map(([name, Icon]) => (
+                        <Hint key={name} label={t(name)}>
+                            <Button
+                                variant="ghost"
+                                size="xs"
+                                aria-label={t(name)}
+                                aria-pressed={group === name}
+                                onClick={() => setGroup(group === name ? undefined : name)}
+                            >
+                                <Icon /> {counts[name]}
+                            </Button>
+                        </Hint>
+                    ))}
+                </div>
+            )}
             <div ref={ref} className="overflow-auto flex-1">
                 {!entities.length && (
                     <div className="empty">{frame ? t('No matches') : t('No active session')}</div>
@@ -127,7 +139,8 @@ function Entities({ filter }: { filter: string }) {
                                 onDoubleClick={() => navigate('focus')}
                             >
                                 <Icon />
-                                {t(participant(e))} #{e.id}
+                                <span className="truncate">{t(participant(e))}</span>
+                                <code>#{e.id}</code>
                             </Button>
                         )
                     })}
@@ -153,20 +166,11 @@ export function Outline({ data }: { data: WorkspaceData }) {
     )
     return (
         <aside>
-            <h2>{t('Outline')}</h2>
-            <div className="relative mx-2 mb-1.5">
-                <Search className="absolute left-1.5 top-1.5 size-3 text-muted-foreground" />
-                <Input
-                    className="h-6 pl-6 text-xs md:text-xs shadow-none"
-                    aria-label={t('Filter outline')}
-                    placeholder={t('Filter outline')}
-                    value={filter}
-                    onChange={(e) => setFilter(e.target.value)}
-                />
-            </div>
+            <PanelTitle panel="outline" title={t('Outline')} />
+            <OutlineFilter label={t('Filter outline')} value={filter} onChange={setFilter} />
             <div className={editor ? 'overflow-auto flex-1' : 'overflow-auto max-h-[48%]'}>
                 {editor && (
-                    <Section label={t('Projects')} count={projects.length}>
+                    <Section label={t('Projects')} count={projects.length} showEmpty>
                         {projects.map((p) => (
                             <Button
                                 key={p.project_id}
@@ -193,7 +197,7 @@ export function Outline({ data }: { data: WorkspaceData }) {
                     </div>
                 )}
                 {!editor && (
-                    <Section label={t('Sessions')} count={sessions.length}>
+                    <Section label={t('Sessions')} count={sessions.length} showEmpty>
                         {sessions.map((s) => (
                             <Button
                                 key={s.session_id}
@@ -224,10 +228,11 @@ export function Outline({ data }: { data: WorkspaceData }) {
                 )}
                 {data.active && (
                     <Section
-                        key={ui.mode}
+                        key={ui.mode + Boolean(q)}
                         label={t('Junctions')}
                         count={junctions.length}
-                        expanded={editor}
+                        expanded={editor || !!q}
+                        showEmpty
                     >
                         {junctions.map((id) => (
                             <Button
@@ -412,15 +417,23 @@ export function Inspector({ data }: { data: WorkspaceData }) {
             {mode === 'simulate' && f ? (
                 <Tabs className="lab-tabs" value={tab} onValueChange={setTab}>
                     <TabsList variant="line">
-                        {['Inspector', 'Weather', 'Pedestrians', 'Events'].map((key) => (
-                            <TabsTrigger value={key} key={key}>
-                                {t(key)}
-                            </TabsTrigger>
+                        {([
+                            ['Inspector', SlidersHorizontal],
+                            ['Weather', CloudSun],
+                            ['Pedestrians', Footprints],
+                            ['Events', ListChecks],
+                        ] as const).map(([key, TabIcon]) => (
+                            <Hint key={key} label={t(key)}>
+                                <TabsTrigger value={key} aria-label={t(key)}>
+                                    <TabIcon />
+                                    <span>{t(key)}</span>
+                                </TabsTrigger>
+                            </Hint>
                         ))}
                     </TabsList>
                 </Tabs>
             ) : (
-                <h2>{drive ? t('Driving') : t('Inspector')}</h2>
+                <PanelTitle panel="inspector" title={drive ? t('Driving') : t('Inspector')} />
             )}
             <ScrollArea key={tab} className="min-h-0 flex-1">
                 {mode === 'simulate' && f && tab !== 'Inspector' ? (
@@ -609,14 +622,27 @@ export function Inspector({ data }: { data: WorkspaceData }) {
                                 </h3>
                                 <Identifier label={t('Session')} value={f.session_id} />
                                 <Identifier label={t('Run')} value={f.run_id} />
+                                <h4>{t('Clock')}</h4>
                                 <Property label={t('Mode')} value={t(f.mode)} />
                                 <Property label={t('Step duration')} value={`${f.dt * 1000} ms`} />
                                 <Property label={t('Tick')} value={f.tick} />
+                                <h4>{t('Session telemetry')}</h4>
                                 <Property
                                     label={t('Participants')}
                                     value={f.snapshot.entities.length}
                                 />
-                                <Property label={t('Ego vehicle')} value={f.ego_entity_id ?? '—'} />
+                                <Property
+                                    label={t('Ego vehicle')}
+                                    value={f.ego_entity_id == null ? '—' : (
+                                        <Button
+                                            size="xs"
+                                            variant="link"
+                                            onClick={() => selectEntity(f.ego_entity_id!, 2)}
+                                        >
+                                            #{f.ego_entity_id}
+                                        </Button>
+                                    )}
+                                />
                                 <Property
                                     label={t('Active contacts')}
                                     value={f.snapshot.active_contacts.length}
@@ -675,6 +701,8 @@ export function Inspector({ data }: { data: WorkspaceData }) {
 export function Status({ data }: { data: WorkspaceData }) {
     const { t } = useTranslation()
     const { status, paused, waitingForView, faulted, mode, reviewing } = useUI()
+    const backend = useBackend((s) => s.name)
+    const street = useCamera((s) => s.street)
     return (
         <footer>
             <span className={data.health.isSuccess ? 'online' : 'offline'}>
@@ -686,7 +714,8 @@ export function Status({ data }: { data: WorkspaceData }) {
                       ? t('Connecting')
                       : t('Server offline')}
             </span>
-            <span>
+            <span className="workspace-status">
+                <Activity />
                 {mode === 'road' || mode === 'traffic'
                     ? t(mode)
                     : reviewing
@@ -705,6 +734,12 @@ export function Status({ data }: { data: WorkspaceData }) {
             </span>
 
             <StatusMessages />
+            {backend && (
+                <span className="viewport-status" title={t('Renderer')}>
+                    <Gpu /> {backend}
+                    {data.network.data && <code>{street ? '3D' : '2D'}</code>}
+                </span>
+            )}
         </footer>
     )
 }

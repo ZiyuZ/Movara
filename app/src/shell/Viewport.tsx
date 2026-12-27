@@ -255,6 +255,7 @@ function ViewTools({ editor }: { editor?: WorkspaceData['road'] }) {
                     </Button>
                 </Hint>
                 <ToggleGroup
+                    aria-label={t('View')}
                     type="single"
                     value={follow ? '3d' : projection}
                     onValueChange={(v) => {
@@ -265,8 +266,8 @@ function ViewTools({ editor }: { editor?: WorkspaceData['road'] }) {
                         <span className={'layer-dot ' + (street ? 'street' : 'map')} />
                         {t('Auto')}
                     </ToggleGroupItem>
-                    <ToggleGroupItem value="2d">2D</ToggleGroupItem>
-                    <ToggleGroupItem value="3d">3D</ToggleGroupItem>
+                    <ToggleGroupItem value="2d" title={t('Map')}>2D</ToggleGroupItem>
+                    <ToggleGroupItem value="3d" title={t('3D street')}>3D</ToggleGroupItem>
                 </ToggleGroup>
                 {!follow && projection === '2d' && (
                     <Hint label={t('Lock orthographic projection')}>

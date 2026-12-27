@@ -61,7 +61,7 @@ export function Workbench() {
                             <Group orientation="horizontal">
                                 <Panel
                                     id="outline"
-                                    defaultSize="204px"
+                                    defaultSize="218px"
                                     minSize="170px"
                                     maxSize="35%"
                                     onResize={measure('left')}
@@ -83,7 +83,7 @@ export function Workbench() {
                                 <Separator className="split" disabled={!inspector} />
                                 <Panel
                                     id="inspector"
-                                    defaultSize="244px"
+                                    defaultSize="268px"
                                     minSize="210px"
                                     maxSize="35%"
                                     onResize={measure('right')}

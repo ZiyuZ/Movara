@@ -1,3 +1,4 @@
+import { OutlineFilter, PanelTitle, Section } from '@/shell/PanelTools'
 import { ReferencePanel } from './ReferenceLayer'
 import { Stencils } from './Stencils'
 import { Templates, Ramp } from './Templates'
@@ -95,30 +96,23 @@ export function RoadOutline({ data }: Props) {
     const { state, road, junction, pick, junctionAt, error, setTool } = data.road
     const [text, search] = useState('')
     const match = (name: string) => name.toLowerCase().includes(text.toLowerCase().trim())
+    const roads = state?.roads.filter((r) => match('R' + r.id + ' ' + r.name)) ?? []
+    const junctions = state?.junctions.filter((j) => match(j.id + ' ' + t('Junction'))) ?? []
     return (
         <aside>
-            <h2 className="flex gap-2">
-                <span className="truncate">{data.active?.name}</span>
-                <span className="ml-auto font-mono">r{state?.revision}</span>
-            </h2>
-            <div className="px-2 pt-1">
-                <Input
-                    className="h-6 text-xs"
-                    placeholder={t('Search roads and junctions')}
-                    value={text}
-                    onChange={(e) => search(e.target.value)}
-                />
-            </div>
+            <PanelTitle panel="outline" title={data.active?.name ?? t('Outline')}>
+                {state && <code>r{state.revision}</code>}
+            </PanelTitle>
+            <OutlineFilter label={t('Search roads and junctions')} value={text} onChange={search} />
             {error && <p>{diagnostic(error)}</p>}
             {state && (
                 <div className="plans flex-1 overflow-auto">
                     <ReferencePanel key={data.active?.project_id} editor={data.road} />
-                    <h4>
-                        {t('Roads')} · {state.roads.length}
-                    </h4>
-                    {state.roads
-                        .filter((r) => match('R' + r.id + ' ' + r.name))
-                        .map((r) => (
+                    {text && !roads.length && !junctions.length && (
+                        <p className="py-2">{t('No matches')}</p>
+                    )}
+                    <Section label={t('Roads')} count={roads.length}>
+                        {roads.map((r) => (
                             <Button
                                 className="tree"
                                 variant="ghost"
@@ -139,23 +133,20 @@ export function RoadOutline({ data }: Props) {
                                 </code>
                             </Button>
                         ))}
-                    {!state.roads.length && state.editable && (
-                        <Button
-                            size="xs"
-                            className="ml-2"
-                            variant="ghost"
-                            onClick={() => setTool('draw')}
-                        >
-                            <Plus />
-                            {t('First road')}
-                        </Button>
-                    )}
-                    <h4>
-                        {t('Junctions')} · {state.junctions.length}
-                    </h4>
-                    {state.junctions
-                        .filter((j) => match(j.id + ' ' + t('Junction')))
-                        .map((j) => (
+                        {!state.roads.length && state.editable && (
+                            <Button
+                                size="xs"
+                                className="ml-2"
+                                variant="ghost"
+                                onClick={() => setTool('draw')}
+                            >
+                                <Plus />
+                                {t('First road')}
+                            </Button>
+                        )}
+                    </Section>
+                    <Section label={t('Junctions')} count={junctions.length}>
+                        {junctions.map((j) => (
                             <Button
                                 key={j.id}
                                 className="tree"
@@ -173,32 +164,32 @@ export function RoadOutline({ data }: Props) {
                                 </span>
                             </Button>
                         ))}
-                    <h4>
-                        {t('Review')} · {state.warnings.length}
-                    </h4>
-                    {state.warnings.map((w, i) => {
-                        const r = state.roads.find((r) => r.id === w.road),
-                            j = state.junctions.find((j) => j.id === w.junction)
-                        return (
-                            <Button
-                                key={i}
-                                className="tree issue"
-                                size="xs"
-                                variant="ghost"
-                                onClick={() => {
-                                    setTool('select')
-                                    if (j) junctionAt(j.index, true)
-                                    else if (r) pick(r, true)
-                                    else navigate('fit')
-                                }}
-                            >
-                                <TriangleAlert />
-                                {r ? 'R' + r.id + ' · ' : ''}
-                                {t(w.message)}
-                            </Button>
-                        )
-                    })}
-                    {state.editable && !!state.roads.length && <TaperChecks data={data} />}
+                    </Section>
+                    <Section label={t('Review')} count={state.warnings.length}>
+                        {state.warnings.map((w, i) => {
+                            const r = state.roads.find((r) => r.id === w.road),
+                                j = state.junctions.find((j) => j.id === w.junction)
+                            return (
+                                <Button
+                                    key={i}
+                                    className="tree issue"
+                                    size="xs"
+                                    variant="ghost"
+                                    onClick={() => {
+                                        setTool('select')
+                                        if (j) junctionAt(j.index, true)
+                                        else if (r) pick(r, true)
+                                        else navigate('fit')
+                                    }}
+                                >
+                                    <TriangleAlert />
+                                    {r ? 'R' + r.id + ' · ' : ''}
+                                    {t(w.message)}
+                                </Button>
+                            )
+                        })}
+                        {state.editable && !!state.roads.length && <TaperChecks data={data} />}
+                    </Section>
                 </div>
             )}
         </aside>
@@ -381,7 +372,7 @@ function RoadProperties({ editor, road: r }: { editor: RoadEditor; road: RoadSum
                     </>
                 )}
                 <h4>{t('Cross section')}</h4>
-                <fieldset disabled={r.imported}>
+                <fieldset data-tour="section" disabled={r.imported}>
                     {!r.roundabout && (
                         <Numeric
                             label={t('Left lanes')}
@@ -706,7 +697,7 @@ export function RoadInspector({ data }: Props) {
     const { road, junction, state } = editor
     return (
         <aside>
-            <h2>{t('Inspector')}</h2>
+            <PanelTitle panel="inspector" title={t('Inspector')} />
             <div className="traffic-fields road-fields flex-1 overflow-auto">
                 {junction ? (
                     <JunctionProperties junction={junction} editor={editor} />

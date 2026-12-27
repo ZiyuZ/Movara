@@ -175,6 +175,23 @@ patina = material("Patina", "453f31", 0.54, 0.4)
 lawn = material("Clipped hedge", "48632b")
 roof = material("Roof", "797e80")
 plaza = material("Paving", "c5bfb6", 0.83)
+# Opaque facade solids have outward winding. Cull their interior faces in
+# the main pass and mirrors. Glass canopies and signs are seen from both sides.
+for wall in (
+    jade,
+    sky,
+    steel,
+    aqua,
+    shops,
+    cream,
+    white,
+    silver,
+    charcoal,
+    gold,
+    roof,
+    strip,
+):
+    wall.use_backface_culling = True
 CC0 = ROOT / "app/public/assets/cc0"
 import numpy as np
 from PIL import ImageChops, ImageEnhance
@@ -353,7 +370,7 @@ class Batch:
                 [(u0, 0), (u1, 0), (u1, h), (u0, h)],
             )
 
-    def orb(self, x, y, z, a, b, c, m, n=10, jitter=0):
+    def orb(self, x, y, z, a, b, c, m, n=10, jitter=0, *, floor=-math.inf):
         prev = []
         for j in range(n // 2 + 1):
             lat = j * 2 * pi / n - pi / 2
@@ -364,7 +381,8 @@ class Batch:
                 ring.append(
                     (x + a * r * cos(theta), y + b * r * sin(theta), z + c * sin(lat))
                 )
-            if j:
+            # Retain the band crossing the ground, omit only fully buried faces.
+            if j and ring[0][2] > floor:
                 for i in range(n):
                     q = [prev[i - 1], prev[i], ring[i], ring[i - 1]]
                     self.face(q[1:] if j == 1 else q[:3] if j == n // 2 else q, m)
@@ -588,8 +606,8 @@ def monument():
         b.box(x, -1.488, 2.43, 0.036, 0.04, 1.98, gold)
     for z in [2.43, 4.41]:
         b.box(0, -1.488, z, 2.62, 0.04, 0.036, gold)
-    sign(b, "孙中山先生", 0, -1.48, 3.42, 2.55, 0.64, bg="#402d29")
-    sign(b, "1866 – 1925", 0, -1.48, 2.82, 1.82, 0.38, bg="#402d29")
+    sign(b, "孙中山先生", 0, -1.50, 3.42, 2.55, 0.64, bg="#402d29")
+    sign(b, "1866 – 1925", 0, -1.50, 2.82, 1.82, 0.38, bg="#402d29")
 
     place(b.mesh())
     b = Batch("Sun Yat-sen bronze")
@@ -865,7 +883,8 @@ def mall(name, x, y, h, m, trim, corner):
                 b.rod(point(lo, -0.24, 0.11), point(lo, -0.24, 0.57), 0.46, dark, n=16)
                 b.rod(point(lo, -0.24, 5.9), point(lo, -0.24, 6.3), 0.46, gold, n=16)
             for t in [lo, mid]:
-                b.box(*point(t, 0, 9.1), 0.22, 0.22, h - 9.1, trim)
+                # Terminate inside the coping, below the roof surface.
+                b.box(*point(t, 0, 9.1), 0.22, 0.22, h - 9.4, trim)
             if j % 4 != 0:
                 b.box(*point(mid, 0.73, 0.16), 0.86, 0.86, 0.68, cream, 0.04)
                 b.box(
@@ -953,7 +972,8 @@ tower("Asia Pacific", -108, 108, 42, 42, 19, 242, steel, 5)
 tower("Xinbai", 98, -102, 49, 45, 45, 188, aqua, 7, 4)
 tower("Central Office", -100, -101, 45, 49, 38, 220, steel, 5)
 hotel = Batch("Jinling Hotel")
-hotel.box(-71, 67, 19, 51, 33, 82.6, jade, 6)
+hotel.box(-71, 67, 19, 51, 33, 82.4, jade, 6)
+hotel.box(-71, 67, 101.35, 51.6, 33.6, 0.25, white, 6)
 for i in range(24):
     hotel.box(-71, 67, 19 + i * 3.5, 51.6, 33.6, 0.82, white, 6)
 for px, py in perimeter(rect(-71, 67, 51, 33, 6), 2.8):
@@ -974,7 +994,6 @@ for z, r, h, m in [
 for i in range(48):
     t = i * pi / 24
     hotel.box(-71 + 14 * cos(t), 67 + 14 * sin(t), 104.7, 0.16, 0.16, 3.7, silver)
-hotel.box(-71, 67, 110, 11, 7, 0.4, roof)
 sign(hotel, "金 陵 饭 店", -71, 49.95, 96, 17, 4)
 place(hotel.mesh())
 
@@ -1011,7 +1030,7 @@ def subway():
     for x in (-1.95, -0.42, 0.42, 1.95):
         b.rod((x, -4, 1.37), (x, 2, 0.24), 0.09, charcoal)
     b.box(0, -5, 3.26, 5.25, 0.36, 1.23, charcoal)
-    sign(b, "新街口站", 0, -5.19, 3.31, 4.5, 1, bg="#006d7b")
+    sign(b, "新街口站", 0, -5.21, 3.31, 4.5, 1, bg="#006d7b")
     data = b.mesh()
     for side in [-1, 1]:
         for d in [-1, 1]:
@@ -1026,19 +1045,21 @@ def tree_pit():
     for s in (-1, 1):
         b.box(s * 0.735, 0, 0.11, 0.13, 1.6, 0.14, cream, 0.025, 3)
         b.box(0, s * 0.735, 0.11, 1.34, 0.13, 0.14, cream, 0.025, 3)
-    b.box(0, 0, 0.11, 1.34, 1.34, 0.076, soil)
+    surface = 0.186
+    b.box(0, 0, 0.11, 1.34, 1.34, surface - 0.11, soil)
     for i in range(56):
         a = 2 * pi * i / 56
         r = rng.uniform(0.32, 0.64)
         b.orb(
             r * cos(a),
             r * sin(a),
-            0.186,
+            surface,
             0.034,
             0.028,
             0.017,
             roof if i % 3 else soil,
             6,
+            floor=surface,
         )
     return b.mesh()
 
@@ -1121,7 +1142,7 @@ def furniture():
         s.box(x, 0.7, 0.34, 2.88, 0.023, 2.54, glass)
     s.box(0, 0, 3.14, 6.7, 2, 0.088, glass)
     s.box(0, -1, 2.69, 6.7, 0.14, 0.54, charcoal)
-    sign(s, "新街口   ·   公交站", 0, -1.076, 2.74, 2.78, 0.43, bg="#1b4650")
+    sign(s, "新街口   ·   公交站", 0, -1.10, 2.74, 2.78, 0.43, bg="#1b4650")
     return b.mesh(), s.mesh()
 
 
@@ -1269,11 +1290,18 @@ def verify():
 
 verify()
 # Blender groups repeated children of a common parent into EXT_mesh_gpu_instancing.
-instances = bpy.data.objects.new("Street furniture and skyline", None)
-bpy.context.collection.objects.link(instances)
-for obj in bpy.context.scene.objects:
+# Keep dense fixtures in street-sized batches for camera and shadow culling.
+groups = {}
+for obj in list(bpy.context.scene.objects):
     if obj.data and obj.data.users > 1:
-        obj.parent = instances
+        group = "Street furniture and skyline"
+        if obj.data in (pit, pole):
+            x, y = obj.location.xy
+            group = f"Street {round(x / 165)} {round(y / 165)}"
+        if group not in groups:
+            groups[group] = bpy.data.objects.new(group, None)
+            bpy.context.collection.objects.link(groups[group])
+        obj.parent = groups[group]
 bpy.ops.export_scene.gltf(
     filepath=str(CACHE / OUT.name),
     export_format="GLB",

@@ -113,11 +113,14 @@ export function RoadBar({ data }: Props) {
                             size="xs"
                             variant="ghost"
                             disabled={kind !== 'select' && blocked}
+                            aria-label={t(label)}
+                            className="road-tool"
+                            data-tour={kind === 'draw' ? 'draw' : undefined}
                             aria-pressed={kind === tool}
                             onClick={() => setTool(kind)}
                         >
                             <Icon />
-                            {t(label)}
+                            <span>{t(label)}</span>
                         </Button>
                     </Hint>
                 ))}
@@ -127,6 +130,7 @@ export function RoadBar({ data }: Props) {
                             variant="ghost"
                             size="icon-xs"
                             aria-label={t('Delete road')}
+                            className="remove-road"
                             disabled={blocked || !road || road.read_only}
                             onClick={remove}
                         >

@@ -9,7 +9,7 @@ import { demo } from '@/wasm/transport'
 import { useGamepad } from '@/store/gamepad'
 import { useEffect, useState, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Settings2, Settings as Gear, Info, Monitor, SlidersHorizontal } from 'lucide-react'
+import { Settings2, Settings as Gear, Info, Monitor, Moon, Sun, SlidersHorizontal, type LucideIcon } from 'lucide-react'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -60,7 +60,7 @@ function Choice<T extends string>({
 }: {
     label: string
     value: T
-    options: readonly (readonly [T, string])[]
+    options: readonly (readonly [T, string, LucideIcon?])[]
     onChange: (value: T) => void
 }) {
     return (
@@ -75,8 +75,9 @@ function Choice<T extends string>({
                     if (option) onChange(option[0])
                 }}
             >
-                {options.map(([key, text]) => (
+                {options.map(([key, text, Icon]) => (
                     <ToggleGroupItem key={key} value={key}>
+                        {Icon && <Icon />}
                         {text}
                     </ToggleGroupItem>
                 ))}
@@ -164,25 +165,25 @@ export function Settings() {
             </Hint>
             <Dialog open={open} onOpenChange={setOpen}>
                 <DialogContent className="preferences" aria-describedby={undefined}>
-                    <DialogTitle>{t('Settings')}</DialogTitle>
+                    <DialogTitle><Gear /> {t('Settings')}</DialogTitle>
                     <Tabs defaultValue="general" orientation="vertical">
                         <TabsList>
-                            <TabsTrigger value="general">
-                                <Settings2 />
-                                {t('General')}
-                            </TabsTrigger>
-                            <TabsTrigger value="view">
-                                <Monitor />
-                                {t('Display')}
-                            </TabsTrigger>
-                            <TabsTrigger value="simulation">
-                                <SlidersHorizontal />
-                                {t('Simulation & experiments')}
-                            </TabsTrigger>
-                            <TabsTrigger value="about">
-                                <Info />
-                                {t('About')}
-                            </TabsTrigger>
+                            {([
+                                ['general', Settings2, 'General'],
+                                ['view', Monitor, 'Display'],
+                                ['simulation', SlidersHorizontal, 'Simulation & experiments'],
+                                ['about', Info, 'About'],
+                            ] as const).map(([value, Icon, label]) => (
+                                <TabsTrigger
+                                    key={value}
+                                    value={value}
+                                    aria-label={t(label)}
+                                    title={t(label)}
+                                >
+                                    <Icon />
+                                    <span>{t(label)}</span>
+                                </TabsTrigger>
+                            ))}
                         </TabsList>
                         <TabsContent value="about">
                             <div className="mt-3 mb-4 border-b pb-3">
@@ -216,9 +217,9 @@ export function Settings() {
                                 label={t('Theme')}
                                 value={preference}
                                 options={[
-                                    ['system', t('System')],
-                                    ['light', t('Light')],
-                                    ['dark', t('Dark')],
+                                    ['system', t('System'), Monitor],
+                                    ['light', t('Light'), Sun],
+                                    ['dark', t('Dark'), Moon],
                                 ]}
                                 onChange={chooseTheme}
                             />

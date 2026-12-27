@@ -1,4 +1,4 @@
-import type { Startup } from './wasm/transport'
+import { bind, type Startup } from './wasm/transport'
 import { useUI } from '@/store/uiStore'
 import { createRoot } from 'react-dom/client'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -6,9 +6,10 @@ import { TooltipProvider } from '@/components/ui/tooltip'
 import { Workbench } from './shell/Workbench'
 import './index.css'
 
-export function mount(initial?: Startup) {
+export function mount(initial?: Startup & { engine: Worker }) {
     const cache = new QueryClient({ defaultOptions: { queries: { retry: 1, staleTime: 5000 } } })
     if (initial) {
+        bind(initial.engine)
         const { project, frame, view } = initial
         cache.setQueryData(['projects'], [project])
         cache.setQueryData(['session-view', frame.session_id], view)

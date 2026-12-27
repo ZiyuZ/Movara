@@ -152,7 +152,15 @@ export function useScenery(
                         model.position.copy(center).negate()
                         weatherSurfaces(model)
                         model.traverse((o) => {
-                            if (o instanceof Mesh) o.castShadow = o.receiveShadow = true
+                            if (!(o instanceof Mesh)) return
+                            const materials = Array.isArray(o.material) ? o.material : [o.material]
+                            o.receiveShadow = true
+                            o.castShadow = materials.some((m) => !m.transparent || m.alphaTest > 0)
+                            for (const m of materials) {
+                                // Grazing views of tiled paving and curtain walls.
+                                for (const map of [m.map, m.normalMap, m.roughnessMap, m.emissiveMap])
+                                    if (map?.generateMipmaps) map.anisotropy = 4
+                            }
                         })
                         const anchors = attachments(model)
                         const project = { model, anchors }

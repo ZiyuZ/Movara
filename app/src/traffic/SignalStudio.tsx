@@ -432,6 +432,7 @@ export default function SignalStudio({ data, id, timing }: Props) {
                 <Button
                     size="icon-xs"
                     variant="outline"
+                    data-tour="cycle"
                     aria-label={t(playing ? 'Pause preview' : 'Play preview')}
                     onClick={() => play(!playing)}
                 >
