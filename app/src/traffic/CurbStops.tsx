@@ -1,6 +1,7 @@
 import { useTranslation } from 'react-i18next'
 import { Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { HelpTip } from '@/components/ui/help-tip'
 import { navigate } from '@/store/camera'
 import type { PlacedVehicle } from '@/generated'
 import { Numeric } from './Fields'
@@ -21,9 +22,11 @@ export function CurbStops({ editor: e }: { editor: Editor }) {
     return (
         <details className="my-2">
             <summary className="cursor-pointer">
-                {t('Curb stops')} · {cars.filter((c) => c.curb_stop).length}
+                <span className="inline-flex items-center gap-1">
+                    {t('Curb stops')} · {cars.filter((c) => c.curb_stop).length}
+                    <HelpTip label={t('Curb rules')} />
+                </span>
             </summary>
-            <p className="field-note">{t('Curb rules')}</p>
             <fieldset disabled={e.pending}>
                 {sites.map(({ start, rule }, i) => {
                     const busy = cars.some(

@@ -1,12 +1,22 @@
 import { useEffect, useRef, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Download, FlaskConical, Play, Square } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
-import { safetyTrial, sameTrafficVersion } from '@/api/http'
+import { HelpTip } from '@/components/ui/help-tip'
+import { putTrafficPlans, safetyTrial, sameTrafficVersion } from '@/api/http'
 import { diagnostic } from '@/i18n'
-import { report } from '@/store/notices'
-import type { TrafficPlansState, TrialResult, TrialFactor, TrialSetting } from '@/generated'
+import { markEdited } from '@/store/exports'
+import { notify, report } from '@/store/notices'
+import type { WorkspaceData } from '@/shell/useWorkspace'
+import type {
+    TrafficPlan,
+    TrafficPlansState,
+    TrialResult,
+    TrialFactor,
+    TrialSetting,
+} from '@/generated'
 import { Numeric, Choice } from './Fields'
 
 const bounds = {
@@ -26,7 +36,59 @@ function complete(row: Pick<TrialResult, 'observed_s' | 'skipped' | 'unattempted
     return row.observed_s > 0 && !row.skipped && !row.unattempted.length
 }
 
-type Props = { id: string; state: TrafficPlansState; pending: boolean }
+type Props = { id: string; state: TrafficPlansState; pending: boolean; data: WorkspaceData }
+
+function settingMatches(plan: TrafficPlan, setting?: TrialSetting | null) {
+    if (!setting) return true
+    if (setting.factor === 'ReactionDelay') {
+        return (
+            plan.drivers.classes.length === 1 &&
+            Math.abs(plan.drivers.classes[0].reaction_delay_s - setting.value) < 1e-6
+        )
+    }
+    const crossings = plan.events.filter((ev) => 'CrossFromSide' in ev.action)
+    if (crossings.length !== 1) return false
+    const action = crossings[0].action
+    if (!('CrossFromSide' in action)) return false
+    const current =
+        setting.factor === 'CrossingDistance'
+            ? action.CrossFromSide.ahead_distance_m
+            : action.CrossFromSide.speed_mps
+    return Math.abs(current - setting.value) < 1e-6
+}
+
+function applyTrialToPlan(base: TrafficPlan, seed: number, name: string, setting?: TrialSetting | null): TrafficPlan {
+    const plan: TrafficPlan = {
+        ...base,
+        name,
+        seed,
+        drivers: {
+            ...base.drivers,
+            classes: base.drivers.classes.map((c) => ({ ...c })),
+        },
+        events: base.events.map((ev) =>
+            'CrossFromSide' in ev.action
+                ? { ...ev, action: { CrossFromSide: { ...ev.action.CrossFromSide } } }
+                : ev,
+        ),
+    }
+    if (setting) {
+        if (setting.factor === 'ReactionDelay' && plan.drivers.classes.length === 1) {
+            plan.drivers.classes[0].reaction_delay_s = setting.value
+        } else if (
+            setting.factor === 'CrossingDistance' ||
+            setting.factor === 'CrossingSpeed'
+        ) {
+            const target = plan.events.find((ev) => 'CrossFromSide' in ev.action)
+            if (target && 'CrossFromSide' in target.action) {
+                if (setting.factor === 'CrossingDistance')
+                    target.action.CrossFromSide.ahead_distance_m = setting.value
+                else target.action.CrossFromSide.speed_mps = setting.value
+            }
+        }
+    }
+    return plan
+}
 function download(id: string, results: TrialResult[]) {
     const records = results.map(({ request, first_ego_impact: hit, ...row }) => ({
         project_id: id,
@@ -61,9 +123,11 @@ function download(id: string, results: TrialResult[]) {
     setTimeout(() => URL.revokeObjectURL(a.href), 30000)
 }
 
-export function SafetyStudy({ id, state, pending }: Props) {
+export function SafetyStudy({ id, state, pending, data }: Props) {
     const { t } = useTranslation()
+    const cache = useQueryClient()
     const [open, show] = useState(false)
+    const [reproducing, setReproducing] = useState<string | null>(null)
     const [scope, setScope] = useState<Scope>('All plans')
     const [start, from] = useState(0)
     const [end, to] = useState(1)
@@ -116,6 +180,54 @@ export function SafetyStudy({ id, state, pending }: Props) {
     const changed = rows.length > 0 && batch?.settings !== settings
     const measured = rows.filter(complete)
     const variable = rows[0]?.request.setting?.factor
+    async function reproduce(row: TrialResult, rowKey: string) {
+        if (running || pending || reproducing || stale || !data.active?.driving_lanes) return
+        const base = state.plans.plans[row.request.plan_index]
+        if (!base) return
+        setReproducing(rowKey)
+        try {
+            const setting = row.request.setting
+            const exact = base.seed === row.request.seed && settingMatches(base, setting)
+            const seedTag = t('Seed tag', { seed: row.request.seed })
+            let planIndex = row.request.plan_index
+            let label = `${base.name} · ${seedTag} (20 Hz)`
+            if (!exact) {
+                const detail = setting
+                    ? `${setting.value} ${bounds[setting.factor].unit} · ${seedTag}`
+                    : seedTag
+                const cloneName = `${base.name} · ${detail}`
+                const clone = applyTrialToPlan(base, row.request.seed, cloneName, setting)
+                const existing = state.plans.plans.findIndex((p) => p.name === cloneName)
+                const nextPlans = state.plans.plans.slice()
+                if (existing >= 0) {
+                    nextPlans[existing] = clone
+                    planIndex = existing
+                } else {
+                    planIndex = nextPlans.length
+                    nextPlans.push(clone)
+                }
+                const saved = await putTrafficPlans(id, {
+                    plans: { plans: nextPlans, active: planIndex },
+                    version: state.version,
+                })
+                markEdited(id)
+                cache.setQueryData(['traffic', id, data.active?.revision], saved)
+                label = `${cloneName} (20 Hz)`
+            }
+            show(false)
+            notify('info', t('Reproducing trial notice', { seed: row.request.seed }))
+            data.create.mutate({
+                plan_index: planIndex,
+                dt: row.request.dt,
+                label,
+                openDrawer: true,
+            })
+        } catch (error) {
+            report(error)
+        } finally {
+            setReproducing(null)
+        }
+    }
     async function run() {
         if (active.current || invalidRange) return
         const controller = new AbortController()
@@ -175,10 +287,11 @@ export function SafetyStudy({ id, state, pending }: Props) {
                     aria-describedby={undefined}
                     className="top-[8vh] translate-y-0 gap-0 overflow-hidden rounded-md p-0 sm:max-w-[min(1170px,calc(100%-2rem))]"
                 >
-                    <DialogTitle className="border-b px-4 py-3 text-sm">
-                        {t('Safety study')}{' '}
-                        <span className="ml-2 text-xs font-normal text-muted-foreground">
+                    <DialogTitle className="flex items-center gap-2 border-b px-4 py-3 text-sm">
+                        <span>{t('Safety study')}</span>
+                        <span className="inline-flex items-center gap-1 text-xs font-normal text-muted-foreground">
                             20 Hz · {t('Isolated trials')}
+                            <HelpTip label={t('Study protocol')} side="bottom" />
                         </span>
                     </DialogTitle>
                     <div className="max-h-[78vh] overflow-auto">
@@ -189,6 +302,7 @@ export function SafetyStudy({ id, state, pending }: Props) {
                         >
                             <Choice
                                 label={t('Study scope')}
+                                help={factor ? `${t('Sweep hint')} · ${current.name}` : undefined}
                                 choices={choices}
                                 value={selected}
                                 display={(v) => t(v)}
@@ -258,13 +372,9 @@ export function SafetyStudy({ id, state, pending }: Props) {
                                         max={21}
                                         set={resolution}
                                     />
-                                    {invalidRange ? (
+                                    {invalidRange && (
                                         <p role="alert" className="col-span-full">
                                             {t('Different sweep values')}
-                                        </p>
-                                    ) : (
-                                        <p className="field-note col-span-full">
-                                            {t('Sweep hint')} · {current.name}
                                         </p>
                                     )}
                                 </>
@@ -322,32 +432,40 @@ export function SafetyStudy({ id, state, pending }: Props) {
                                 </div>
                             )}
                         </div>
-                        <div className="max-h-[44vh] overflow-auto">
+                        <div className="max-h-[56vh] overflow-auto">
                             {rows.length === 0 ? (
-                                <div className="border-b px-4 py-7 text-center text-xs text-muted-foreground">
+                                <div className="px-4 py-7 text-center text-xs text-muted-foreground">
                                     {t('Safety study empty')}
                                 </div>
                             ) : (
                             <table className="trial-table">
                                 <thead>
                                     <tr>
-                                        {[
-                                            'Plan name',
-                                            ...(variable ? [variable] : []),
-                                            'Random seed',
-                                            'Trial outcome',
-                                            'Min TTC',
-                                            'Min PET',
-                                            'Max DRAC',
-                                            'Critical time',
-                                            'Exposed',
-                                            'Peak braking',
-                                            'First contact',
-                                            'Impact speed',
-                                            'Conflict pairs',
-                                            'Total contacts',
-                                        ].map((k) => (
-                                            <th key={k}>{t(k)}</th>
+                                        {(
+                                            [
+                                                ['Plan name', undefined],
+                                                ...(variable ? [[variable, undefined] as const] : []),
+                                                ['Random seed', undefined],
+                                                ['Trial outcome', undefined],
+                                                ['Min TTC', 'TTC help'],
+                                                ['Min PET', 'PET help'],
+                                                ['Max DRAC', 'DRAC help'],
+                                                ['Critical time', undefined],
+                                                ['Exposed', undefined],
+                                                ['Peak braking', undefined],
+                                                ['First contact', undefined],
+                                                ['Impact speed', undefined],
+                                                ['Conflict pairs', 'Pair counts'],
+                                                ['Total contacts', undefined],
+                                                ['Reproduce', undefined],
+                                            ] as const
+                                        ).map(([k, help]) => (
+                                            <th key={k}>
+                                                <span className="inline-flex items-center gap-1">
+                                                    {t(k)}
+                                                    {help && <HelpTip label={t(help)} side="bottom" />}
+                                                </span>
+                                            </th>
                                         ))}
                                     </tr>
                                 </thead>
@@ -366,14 +484,13 @@ export function SafetyStudy({ id, state, pending }: Props) {
                                             ...row.skip_reasons,
                                             ...row.unattempted,
                                         ].join(' · ')
+                                        const rowKey = [
+                                            row.request.plan_index,
+                                            row.request.seed,
+                                            row.request.setting?.value,
+                                        ].join('-')
                                         return (
-                                            <tr
-                                                key={[
-                                                    row.request.plan_index,
-                                                    row.request.seed,
-                                                    row.request.setting?.value,
-                                                ].join('-')}
-                                            >
+                                            <tr key={rowKey}>
                                                 <td>{row.plan_name}</td>
                                                 {variable && (
                                                     <td>
@@ -447,17 +564,38 @@ export function SafetyStudy({ id, state, pending }: Props) {
                                                     {row.pedestrian_pairs}
                                                 </td>
                                                 <td>{row.total_impacts}</td>
+                                                <td>
+                                                    <Button
+                                                        size="xs"
+                                                        variant="ghost"
+                                                        className="h-6 px-1.5"
+                                                        title={t(
+                                                            stale
+                                                                ? 'Previous revision'
+                                                                : 'Reproduce in 20 Hz simulation',
+                                                        )}
+                                                        aria-label={t(
+                                                            'Reproduce in 20 Hz simulation',
+                                                        )}
+                                                        disabled={
+                                                            stale ||
+                                                            running ||
+                                                            pending ||
+                                                            !!reproducing ||
+                                                            !data.active?.driving_lanes
+                                                        }
+                                                        onClick={() => void reproduce(row, rowKey)}
+                                                    >
+                                                        <Play className="size-3" />
+                                                        {t('Reproduce')}
+                                                    </Button>
+                                                </td>
                                             </tr>
                                         )
                                     })}
                                 </tbody>
                             </table>
                             )}
-                        </div>
-                        <div className="space-y-1 px-4 py-3 text-xs text-muted-foreground">
-                            <div>{t('Study protocol')}</div>
-                            <div>{t('Study metrics')}</div>
-                            <div>{t('Pair counts')}</div>
                         </div>
                     </div>
                 </DialogContent>

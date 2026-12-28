@@ -1466,6 +1466,35 @@ aside .static-summary .property {
     text-align: right;
     font-size: 12px;
 }
+
+/* Inline contextual help tooltip trigger */
+.help-tip {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 15px;
+    height: 15px;
+    padding: 0;
+    border: 0;
+    border-radius: 3px;
+    background: transparent;
+    color: var(--muted-foreground);
+    opacity: 0.72;
+    cursor: help;
+    vertical-align: middle;
+    flex: none;
+    transition: color 120ms ease, opacity 120ms ease;
+}
+.help-tip:hover,
+.help-tip:focus-visible {
+    color: var(--primary);
+    opacity: 1;
+    outline: none;
+}
+.help-tip svg {
+    width: 12.5px;
+    height: 12.5px;
+}
 .driving-keys dd {
     color: var(--heading);
     padding: 1px 5px;

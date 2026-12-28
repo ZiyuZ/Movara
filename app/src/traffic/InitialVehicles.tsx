@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { Line3, Vector3 } from 'three'
 import { Plus, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { HelpTip } from '@/components/ui/help-tip'
 import { unique } from '@/events/model'
 import { navigate } from '@/store/camera'
 import type { WorkspaceData } from '@/shell/useWorkspace'
@@ -90,9 +91,11 @@ export function InitialVehicles({ data }: { data: WorkspaceData }) {
     return (
         <details className="my-2" onToggle={(ev) => show(ev.currentTarget.open)}>
             <summary className="cursor-pointer">
-                {t('Vehicles at start')} · {cars.length}
+                <span className="inline-flex items-center gap-1">
+                    {t('Vehicles at start')} · {cars.length}
+                    <HelpTip label={t('Placement note')} />
+                </span>
             </summary>
-            <p className="field-note">{t('Placement note')}</p>
             <fieldset disabled={e.pending} inert={e.pending}>
                 {cars.map((car, i) => {
                     const l = lanes.find((l) => sameLane(car.start.key, l.key))

@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { NumberInput } from '@/components/ui/number-input'
 import { Button } from '@/components/ui/button'
+import { HelpTip } from '@/components/ui/help-tip'
 import { Slider } from '@/components/ui/slider'
 import {
     Select,
@@ -23,9 +24,10 @@ import type {
 } from '@/generated'
 import type { Editor } from './Workspace'
 
-type Field<T> = { label: string; value: T; set: (v: T) => void }
+type Field<T> = { label: string; help?: string; value: T; set: (v: T) => void }
 export function Numeric({
     label,
+    help,
     value,
     set,
     min = 0,
@@ -36,7 +38,10 @@ export function Numeric({
 }: Field<number> & { unit?: string; min?: number; max?: number; step?: number; hint?: string }) {
     return (
         <label>
-            <span>{label}</span>
+            <span className="inline-flex min-w-0 items-center gap-1">
+                <span className="truncate">{label}</span>
+                {help && <HelpTip label={help} />}
+            </span>
             <span className="quantity">
                 <NumberInput {...{ label, value, set, min, max, step }} />
                 <small>{unit ?? (value === 0 ? hint : '')}</small>
@@ -46,6 +51,7 @@ export function Numeric({
 }
 export function Choice<T extends string>({
     label,
+    help,
     value,
     set,
     choices,
@@ -53,7 +59,10 @@ export function Choice<T extends string>({
 }: Field<T> & { choices: readonly T[]; display?: (v: T) => string }) {
     return (
         <div className="field">
-            <span>{label}</span>
+            <span className="inline-flex min-w-0 items-center gap-1">
+                <span className="truncate">{label}</span>
+                {help && <HelpTip label={help} />}
+            </span>
             <Select
                 value={value}
                 onValueChange={(v) => {
@@ -79,12 +88,15 @@ export function Choice<T extends string>({
         </div>
     )
 }
-export function Range({ label, value, set, disabled }: Field<number> & { disabled?: boolean }) {
+export function Range({ label, help, value, set, disabled }: Field<number> & { disabled?: boolean }) {
     const [draft, move] = useState<number>()
     const percent = draft ?? Math.round(value * 100)
     return (
         <div className="field">
-            <span>{label}</span>
+            <span className="inline-flex min-w-0 items-center gap-1">
+                <span className="truncate">{label}</span>
+                {help && <HelpTip label={help} />}
+            </span>
             <span className="flex items-center gap-1">
                 <Slider
                     disabled={disabled}
@@ -207,20 +219,25 @@ const modelNames = {
 export function WalkingFields({
     policy,
     patch,
+    note,
 }: {
     policy: WalkingPolicy
     patch: (value: Partial<WalkingPolicy>) => void
+    note?: string
 }) {
     const { t } = useTranslation()
     return (
         <>
-            <h4>{t('Crossing behavior')}</h4>
+            <h4>
+                {t('Crossing behavior')}
+                {note && <HelpTip label={note} />}
+            </h4>
             <Range
                 label={t('Hurry on late green')}
+                help={t('Hurry explanation')}
                 value={policy.hurry_fraction}
                 set={(hurry_fraction) => patch({ hurry_fraction })}
             />
-            <p className="field-note">{t('Hurry explanation')}</p>
             <Numeric
                 label={t('Walking pace')}
                 unit="m/s"
@@ -368,6 +385,7 @@ export function PlanFields({
             <fieldset disabled={p.model === 'CarlaTm'}>
                 <Choice
                     label={t('Queue reaction')}
+                    help={t('Queue explanation')}
                     choices={['Driver style', 'Fixed delay', 'No extra delay']}
                     display={(v) => t(v)}
                     value={
@@ -396,7 +414,6 @@ export function PlanFields({
                     />
                 )}
             </fieldset>
-            <p className="field-note">{t('Queue explanation')}</p>
             <Numeric
                 label={t('Cruise speed')}
                 unit="m/s"
@@ -508,6 +525,7 @@ export function WeatherFields({ env, weather, sky }: WeatherProps) {
             />
             <Numeric
                 label={t('Fog start')}
+                help={t('Fog explanation')}
                 max={Math.max(0, env.fog_visibility_m - 1)}
                 unit="m"
                 value={env.fog_start_m}
@@ -524,7 +542,6 @@ export function WeatherFields({ env, weather, sky }: WeatherProps) {
                 {env.fog_start_m > 0 && <span>{env.fog_start_m} m</span>}
                 <span>{env.fog_visibility_m} m</span>
             </div>
-            <p className="field-note">{t('Fog explanation')}</p>
             <h4>{t('Ground conditions')}</h4>
             <Range
                 label={t('Road wetness')}

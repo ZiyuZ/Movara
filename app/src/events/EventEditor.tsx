@@ -2,6 +2,7 @@ import { useLayoutEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Copy, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { HelpTip } from '@/components/ui/help-tip'
 import { Input } from '@/components/ui/input'
 import type { Frame, ScenarioEvent, Command } from '@/generated'
 import { Choice, Numeric } from '@/traffic/Fields'
@@ -173,7 +174,10 @@ export function EventEditor({
                     {t('Place now')}
                 </Button>
             )}
-            <h4>{t('Repetition')}</h4>
+            <h4>
+                {t('Repetition')}
+                <HelpTip label={t('Repeat note')} />
+            </h4>
             <Numeric
                 label={t('Fire limit')}
                 min={0}
@@ -205,7 +209,6 @@ export function EventEditor({
                         value={event.cooldown_s ?? 0}
                         set={(cooldown_s) => patch({ cooldown_s })}
                     />
-                    <div className="field-note">{t('Repeat note')}</div>
                 </>
             )}
             {blocked.size > 1 && (

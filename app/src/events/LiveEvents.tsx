@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Plus, Zap, X, Copy, History } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { HelpTip } from '@/components/ui/help-tip'
 import { getSessionEvents } from '@/api/http'
 import { report } from '@/store/notices'
 import { useUI } from '@/store/uiStore'
@@ -69,38 +70,36 @@ export function LiveEvents({ data, frame, weather, writable }: Props) {
     }
     if (writable && draft)
         return (
-            <>
-                <div className="field-note">{t('Run only note')}</div>
-                <EventEditor
-                    ctx={{
-                        surfaces: data.network.data?.road_surfaces,
-                        ids,
-                        now: frame.sim_time,
-                        weather,
-                        junctions: new Map(
-                            frame.snapshot.junction_signals.map((s) => [
-                                s.junction_id,
-                                s.phasing_scheme,
-                            ]),
-                        ),
-                        origin: ego?.pose.position ?? { x: 0, y: 0, z: 0 },
-                    }}
-                    events={definitions}
-                    draft={draft}
-                    change={edit}
-                    frame={frame}
-                    busy={busy}
-                    cancel={() => edit(undefined)}
-                    execute={send}
-                    apply={(v) => send({ RegisterScenarioEvents: { events: [v] } })}
-                />
-            </>
+            <EventEditor
+                ctx={{
+                    surfaces: data.network.data?.road_surfaces,
+                    ids,
+                    now: frame.sim_time,
+                    weather,
+                    junctions: new Map(
+                        frame.snapshot.junction_signals.map((s) => [
+                            s.junction_id,
+                            s.phasing_scheme,
+                        ]),
+                    ),
+                    origin: ego?.pose.position ?? { x: 0, y: 0, z: 0 },
+                }}
+                events={definitions}
+                draft={draft}
+                change={edit}
+                frame={frame}
+                busy={busy}
+                cancel={() => edit(undefined)}
+                execute={send}
+                apply={(v) => send({ RegisterScenarioEvents: { events: [v] } })}
+            />
         )
     return (
         <>
             <div className="flex items-center justify-between py-1">
-                <strong>
+                <strong className="inline-flex items-center gap-1">
                     {t('Experiment events')} · {ids.length}
+                    <HelpTip label={t('Run only note')} />
                 </strong>
                 {writable && (
                     <Button size="xs" disabled={busy} onClick={() => add()}>
@@ -109,7 +108,6 @@ export function LiveEvents({ data, frame, weather, writable }: Props) {
                     </Button>
                 )}
             </div>
-            <div className="field-note">{t('Run only note')}</div>
             {status.map((s) => {
                 const v = definitions.find((e) => e.id === s.id)
                 const result = results.get(s.id)

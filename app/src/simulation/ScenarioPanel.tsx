@@ -57,7 +57,6 @@ export function ScenarioPanel({
             {panel === 'Pedestrians' ? (
                 <fieldset disabled={!writable} inert={!writable}>
                     <LiveWalking key={frame.run_id} data={data} frame={frame} />
-                    <p className="field-note">{t('Session policy note')}</p>
                 </fieldset>
             ) : panel === 'Events' ? (
                 <LiveEvents key={frame.run_id} {...{ weather, frame, writable, data }} />
@@ -77,6 +76,7 @@ export function ScenarioPanel({
 }
 
 function LiveWalking({ data, frame }: { data: WorkspaceData; frame: Frame }) {
+    const { t } = useTranslation()
     const [preview, show] = useState<{
         policy: Frame['snapshot']['walking_policy']
         version: number
@@ -101,7 +101,7 @@ function LiveWalking({ data, frame }: { data: WorkspaceData; frame: Frame }) {
             }
         }
     }
-    return <WalkingFields policy={policy} patch={patch} />
+    return <WalkingFields policy={policy} patch={patch} note={t('Session policy note')} />
 }
 
 // The inspector samples snapshots at low frequency. Keep the last write visible until

@@ -549,6 +549,7 @@ export function TrafficInspector({ data }: Props) {
                                     id={data.active.project_id}
                                     state={state}
                                     pending={e.pending}
+                                    data={data}
                                 />
                             )}
                             <InitialVehicles

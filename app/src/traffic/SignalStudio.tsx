@@ -17,6 +17,7 @@ import {
 } from 'lucide-react'
 import { Switch } from '@/components/ui/switch'
 import { Button } from '@/components/ui/button'
+import { HelpTip } from '@/components/ui/help-tip'
 import type { JunctionTiming, JunctionSignalSnapshot, SignalColor } from '@/generated'
 import { signalCycle, roadState } from '@/api/http'
 import type { WorkspaceData } from '@/shell/useWorkspace'
@@ -114,18 +115,23 @@ export function SignalInspector({ data, id, timing }: Props) {
                 disabled={pending}
             />
             <Coordination data={data} id={id} />
-            {timing.phasing_scheme === 'Custom' && (
-                <p className="field-note">{t('Fixed custom')}</p>
-            )}
             <label>
-                <span>{t('Right on red')}</span>
+                <span className="inline-flex items-center gap-1">
+                    {t('Right on red')}
+                    <HelpTip
+                        label={
+                            timing.phasing_scheme === 'Custom'
+                                ? `${t('Fixed custom')} ${t('Signal preview help')}`
+                                : t('Signal preview help')
+                        }
+                    />
+                </span>
                 <Switch
                     size="sm"
                     checked={timing.right_turn_on_red}
                     onCheckedChange={(right_turn_on_red) => patch({ right_turn_on_red })}
                 />
             </label>
-            <div className="field-note">{t('Signal preview help')}</div>
             {others.length > 0 && (
                 <>
                     <h4>{t('Copy timing')}</h4>

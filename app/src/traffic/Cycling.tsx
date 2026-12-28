@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { Bike } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
+import { HelpTip } from '@/components/ui/help-tip'
 import { Switch } from '@/components/ui/switch'
 import type { CyclingPolicy, TrafficPlan, TrafficPlansState } from '@/generated'
 import { sameTrafficVersion } from '@/api/http'
@@ -89,12 +90,18 @@ function Settings({ editor, plan, state, close }: Props & { close: () => void })
                 aria-describedby={undefined}
                 className="gap-0 overflow-hidden rounded-md p-0 sm:max-w-[650px]"
             >
-                <DialogTitle className="truncate border-b px-4 py-3 pr-10 text-sm">
-                    {t('Cycling behavior')}{' '}
-                    <span className="text-muted-foreground font-normal"> / {plan.name}</span>
+                <DialogTitle className="flex items-center gap-1.5 truncate border-b px-4 py-3 pr-10 text-sm">
+                    <span>{t('Cycling behavior')}</span>
+                    <span className="truncate font-normal text-muted-foreground">
+                        / {plan.name}
+                    </span>
+                    <HelpTip
+                        label={t('Rider presets change behavior only. Counts depend on usable space.')}
+                        side="bottom"
+                    />
                 </DialogTitle>
                 <div className="traffic-fields max-h-[72vh] overflow-auto">
-                    <div className="grid grid-cols-3 gap-1 py-1">
+                    <div className="grid grid-cols-3 gap-1 pb-2">
                         {Object.entries(presets(state.template.cycling_policy)).map(
                             ([label, next]) => (
                                 <Button
@@ -109,9 +116,6 @@ function Settings({ editor, plan, state, close }: Props & { close: () => void })
                             ),
                         )}
                     </div>
-                    <p className="field-note">
-                        {t('Rider presets change behavior only. Counts depend on usable space.')}
-                    </p>
                     <div className="grid sm:grid-cols-2 sm:divide-x">
                         <section className="sm:pr-4">
                             <h4>{t('Population')}</h4>
@@ -137,7 +141,10 @@ function Settings({ editor, plan, state, close }: Props & { close: () => void })
                             {rate('electric', 'ElectricBike')}
                             {rate('delivery', 'DeliveryBike')}
                             <div className="field">
-                                <span>{t('Bicycle')}</span>
+                                <span className="inline-flex items-center gap-1">
+                                    {t('Bicycle')}
+                                    <HelpTip label={t('The remaining share uses private bicycles.')} />
+                                </span>
                                 <code
                                     className={
                                         rest < 0 ? 'text-right text-destructive' : 'text-right'
@@ -146,14 +153,17 @@ function Settings({ editor, plan, state, close }: Props & { close: () => void })
                                     {rest}%
                                 </code>
                             </div>
-                            <p className="field-note">
-                                {t('The remaining share uses private bicycles.')}
-                            </p>
                             {rate('sidewalk', 'Sidewalk riding')}
-                            <h4>{t('Riding with others')}</h4>
+                            <h4>
+                                {t('Riding with others')}
+                                <HelpTip
+                                    label={t(
+                                        'Riders pair on wide cycleways. On shared roads they can cross a broken line to pass a queue.',
+                                    )}
+                                />
+                            </h4>
                             {rate('companionship', 'Ride in pairs', !p.lateral_freedom)}
                             {rate('borrowing', 'Share adjacent lane', !p.lateral_freedom)}
-                            <p className="field-note">{t('Riders pair on wide cycleways. On shared roads they can cross a broken line to pass a queue.')}</p>
                         </section>
                         <section className="sm:pl-4">
                             <h4>{t('Cycling behavior')}</h4>
@@ -179,14 +189,16 @@ function Settings({ editor, plan, state, close }: Props & { close: () => void })
                             {rate('lateral_freedom', 'Lateral freedom')}
                             {rate('overtaking', 'Overtaking', !p.lateral_freedom)}
                             {rate('filtering', 'Queue filtering', !p.lateral_freedom)}
-                            <h4>{t('Experimental behavior')}</h4>
+                            <h4>
+                                {t('Experimental behavior')}
+                                <HelpTip
+                                    label={t(
+                                        'Sidewalk direction applies at spawn. Riders accepting a red gap still check traffic and pedestrians.',
+                                    )}
+                                />
+                            </h4>
                             {rate('sidewalk_reverse', 'Reverse sidewalk starts', !p.sidewalk)}
                             {rate('red_gap_fraction', 'Accept gaps on red')}
-                            <p className="field-note">
-                                {t(
-                                    'Sidewalk direction applies at spawn. Riders accepting a red gap still check traffic and pedestrians.',
-                                )}
-                            </p>
                         </section>
                     </div>
                 </div>

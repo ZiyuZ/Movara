@@ -50,7 +50,13 @@ function Actor({ event, patch, frame }: Pick<Props, 'event' | 'patch' | 'frame'>
                 }
             />
             {id != null ? (
-                <Numeric label={t('Participant ID')} min={1} value={id} set={bind} />
+                <Numeric
+                    label={t('Participant ID')}
+                    help={t('Entity binding note')}
+                    min={1}
+                    value={id}
+                    set={bind}
+                />
             ) : (
                 <div className="field">
                     <span>{t('Allow spawn')}</span>
@@ -78,7 +84,6 @@ function Actor({ event, patch, frame }: Pick<Props, 'event' | 'patch' | 'frame'>
                     {t('Use selection')} {acceptable && '#' + acceptable.id}
                 </Button>
             )}
-            {id != null && <div className="field-note">{t('Entity binding note')}</div>}
         </>
     )
 }
@@ -118,6 +123,7 @@ export function ActionFields(props: Props) {
                     />
                     <Numeric
                         label={t('Distance ahead')}
+                        help={t('Crossing placement hint')}
                         value={p.ahead_distance_m}
                         min={3}
                         max={100}
@@ -134,7 +140,6 @@ export function ActionFields(props: Props) {
                         step={0.1}
                         set={(speed_mps) => update({ speed_mps })}
                     />
-                    <p className="field-note">{t('Crossing placement hint')}</p>
                 </>
             )
         }
@@ -256,12 +261,12 @@ export function ActionFields(props: Props) {
                     />
                     <Choice
                         label={t('Signal control')}
+                        help={t('Signal transition note')}
                         value={p.override_mode}
                         choices={options.map(([k]) => k)}
                         display={(k) => t(overrides[k])}
                         set={(override_mode) => set({ SignalOverride: { ...p, override_mode } })}
                     />
-                    <div className="field-note">{t('Signal transition note')}</div>
                     <Numeric
                         label={t('Override window')}
                         value={p.duration_s ?? 0}

@@ -181,15 +181,22 @@ export function useWorkspace() {
     })
     const create = useMutation({
         onMutate(clock) {
-            if (typeof clock === 'string' || clock.plan_index == null) return
-            return traffic.state?.plans.plans[clock.plan_index]?.name
+            if (typeof clock === 'string') return
+            return clock.label ?? (clock.plan_index != null ? traffic.state?.plans.plans[clock.plan_index]?.name : undefined)
         },
-        mutationFn: (clock: Mode | { plan_index?: number }) => {
+        mutationFn: (
+            clock: Mode | { plan_index?: number; dt?: number; label?: string; openDrawer?: boolean },
+        ) => {
             if (!projectId) throw new Error('Open a project first')
             return api.createSession({
                 project_id: projectId,
-                ...(typeof clock === 'string' ? { mode: clock } : { mode: 'realtime', ...clock }),
-                dt: usePreferences.getState().dt,
+                ...(typeof clock === 'string'
+                    ? { mode: clock, dt: usePreferences.getState().dt }
+                    : {
+                          mode: 'realtime',
+                          plan_index: clock.plan_index,
+                          dt: clock.dt ?? usePreferences.getState().dt,
+                      }),
             })
         },
         onError: report,
@@ -202,7 +209,10 @@ export function useWorkspace() {
                     if (view) cache.setQueryData(['session-view', frame.session_id], view)
                 }
                 join(frame.session_id, frame.project_id)
-                if (typeof clock !== 'string') useUI.getState().switchMode('simulate')
+                if (typeof clock !== 'string') {
+                    useUI.getState().switchMode('simulate')
+                    if (clock.openDrawer) useUI.setState({ drawer: true })
+                }
             }
             void cache.invalidateQueries({ queryKey: ['sessions'] })
         },

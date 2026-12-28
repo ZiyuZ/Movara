@@ -1316,6 +1316,16 @@ export const en = {
     'Edit signal timing': 'Edit signal timing',
     'Select road': 'Select road',
     'Add crosswalk': 'Add crosswalk',
+    Reproduce: 'Reproduce',
+    'Reproduce in 20 Hz simulation': 'Reproduce in 20 Hz simulation',
+    'Reproducing trial notice': 'Launching 20 Hz reproduction · seed {{seed}}',
+    'Seed tag': 'seed {{seed}}',
+    'TTC help':
+        'Time to collision projected at current velocity and heading over a 5 s window. A dash means no predicted contact.',
+    'PET help':
+        'Post-encroachment time between two actors occupying the same footprint within a 5 s window.',
+    'DRAC help':
+        'Deceleration rate to avoid a crash (m/s²). Higher values indicate sharper required braking.',
     'Tactical map': 'Tactical map',
     'Cycle map range': 'Cycle map range',
     'Heading up': 'Heading up',

@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 import { CloudSun, Plus, Trash2, Users } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
+import { HelpTip } from '@/components/ui/help-tip'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import type { DriverClass, TrafficPlan, TrafficPlansState, WeatherPreset } from '@/generated'
@@ -139,9 +140,15 @@ function PlanDialog({
                 aria-describedby={undefined}
                 className="gap-0 overflow-hidden rounded-md p-0 sm:max-w-[570px]"
             >
-                <DialogTitle className="truncate border-b px-4 py-3 pr-10 text-sm">
-                    {t(panel)}{' '}
-                    <span className="text-muted-foreground font-normal"> / {plan.name}</span>
+                <DialogTitle className="flex items-center gap-1.5 truncate border-b px-4 py-3 pr-10 text-sm">
+                    <span>{t(panel)}</span>
+                    <span className="truncate font-normal text-muted-foreground">
+                        / {plan.name}
+                    </span>
+                    <HelpTip
+                        label={t(drivers ? 'Class sampling note' : 'Weather schedule note')}
+                        side="bottom"
+                    />
                 </DialogTitle>
                 <div className="grid h-[min(390px,60vh)] grid-cols-[36%_1fr] text-xs">
                     <div className="flex min-h-0 flex-col border-r bg-muted/25">
@@ -204,9 +211,6 @@ function PlanDialog({
                         )}
                     </div>
                     <div key={index} className="traffic-fields min-w-0 overflow-auto">
-                        <div className="field-note">
-                            {t(drivers ? 'Class sampling note' : 'Weather schedule note')}
-                        </div>
                         {current && (
                             <>
                                 <label>
