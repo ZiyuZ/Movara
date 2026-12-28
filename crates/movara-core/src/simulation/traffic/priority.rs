@@ -1,5 +1,104 @@
 use super::*;
+
+pub(super) fn overhang(length: f64) -> f64 {
+    (length * 0.5 - crate::network::conflict_graph::HALF_VEHICLE_LENGTH).max(0.)
+}
+
+fn crosses_into_exit(lane: &DirectedLane, other: &DirectedLane, zone: &ConflictZone) -> bool {
+    zone.kind == ConflictKind::Crossing
+        && lane.successors.len() == 1
+        && lane.successors == other.successors
+        && zone.my_s_exit >= lane.length
+        && zone.other_s_exit >= other.length
+}
+
+pub(super) fn crossing_range(speed: f64, decel: f64) -> f64 {
+    // Include half a second for the brake response. A driver at 60 km/h
+    // cannot stop within the fixed neighbourhood of a crossing.
+    CROSS_LANE_RANGE_M.max(speed * (0.5 + speed / (2. * decel.max(0.1))))
+}
+
+// A right turn can cross the through cycle track almost immediately.
+// Both approach lanes are released together. Order the conflict before
+// either reference point crosses the seam, regardless of vehicle IDs.
+fn same_cycle_approach(net: &RoadNetwork, a: &DirectedLane, b: &DirectedLane) -> bool {
+    a.bicycle_only != b.bicycle_only
+        && a.is_junction_lane
+        && b.is_junction_lane
+        && a.predecessors.iter().any(|&i| {
+            let left = &net.driving_lanes[i];
+            b.predecessors.iter().any(|&j| {
+                let right = &net.driving_lanes[j];
+                left.key.road_id == right.key.road_id
+                    && left.road_s_direction == right.road_s_direction
+                    && left.bicycle_only != right.bicycle_only
+            })
+        })
+}
+
 impl World {
+    // A bus crossing obliquely becomes the new leader as it straightens.
+    // Allow for the shortfall in the reference envelope and reserve the
+    // standstill headway before that transition, not in the final metre.
+    fn tail_room(&self, car: &Vehicle, length: f64) -> f64 {
+        if length <= 6. {
+            return 0.;
+        }
+        let params = driver_parameters(self.traffic_model_params(), car.driver_profile);
+        overhang(length) + params.min_gap_m
+    }
+
+    /// Both turns can have a green. A visible, moving bus with its
+    /// indicator on gives advance notice before reaching the connector.
+    /// Store a fixed yielding station in the observation, so a delayed
+    /// response still subtracts the distance already travelled.
+    pub(in crate::simulation) fn turning_merge(
+        &self,
+        car: &Vehicle,
+        other: &Vehicle,
+        length: f64,
+    ) -> Result<Option<(usize, f64, u64)>, CoreError> {
+        if length <= 6. || other.speed < 1. || other.left_blinker == other.right_blinker {
+            return Ok(None);
+        }
+        let lanes = &self.network().driving_lanes;
+        let lane = &lanes[car.lane_index];
+        let source = &lanes[other.lane_index];
+        if !lane.is_junction_lane
+            || source.is_junction_lane
+            || source.length - other.s_along_lane > (other.speed * 1.6).min(18.)
+        {
+            return Ok(None);
+        }
+        for zone in self.map.conflict_graph.lane_conflicts(lane.index) {
+            let turn = &lanes[zone.other_lane];
+            if !source.successors.contains(&turn.index) || !crosses_into_exit(lane, turn, zone) {
+                continue;
+            }
+            let stop = zone.my_s_enter
+                - CONFLICT_STOP_MARGIN
+                - overhang(car.dimensions(self.config).0)
+                - self.tail_room(car, length);
+            if stop <= car.s_along_lane {
+                continue;
+            }
+            let end = self.network().sample_lane_pose(turn.index, turn.length)?;
+            let delta = normalize_angle(end.yaw - other.pose.yaw);
+            if delta.abs() > TURN_SIGNAL_ANGLE && (delta > 0.) == other.left_blinker {
+                return Ok(Some((lane.index, stop, other.id)));
+            }
+        }
+        Ok(None)
+    }
+
+    fn crossing_lookahead(&self, vehicle: &Vehicle) -> f64 {
+        if self.traffic_model() == TrafficModelPreset::MovaraNative && !vehicle.is_cyclist() {
+            crossing_range(vehicle.speed, self.apparent_decel(vehicle))
+        } else {
+            CROSS_LANE_RANGE_M
+        }
+    }
+
     pub(super) fn right_turn_on_red_permitted(
         &self,
         vehicle: &Vehicle,
@@ -178,7 +277,7 @@ impl World {
         vehicle: &Vehicle,
         occupants: &LaneOccupants,
         recovering: bool,
-    ) -> (f64, Option<u64>) {
+    ) -> (f64, Option<u64>, bool) {
         let lane = &self.map.network.driving_lanes[vehicle.lane_index];
         let (mut distance, mut blocker) = self.lane_conflict_distance(
             vehicle,
@@ -196,7 +295,7 @@ impl World {
                 [n] => Some(n),
                 _ => None,
             })
-            && remaining < CROSS_LANE_RANGE_M
+            && remaining < self.crossing_lookahead(vehicle)
         {
             let (ahead, id) =
                 self.lane_conflict_distance(vehicle, *next, 0., occupants, recovering);
@@ -205,7 +304,13 @@ impl World {
                 blocker = id;
             }
         }
-        (distance.max(0.0), blocker)
+        if self.traffic_model() == TrafficModelPreset::MovaraNative && !vehicle.is_cyclist() {
+            let (merge, id) = self.taper_stop(vehicle, occupants, recovering);
+            if merge < distance {
+                return (merge.max(0.), id, true);
+            }
+        }
+        (distance.max(0.0), blocker, false)
     }
 
     pub(super) fn lane_conflict_distance(
@@ -218,27 +323,72 @@ impl World {
     ) -> (f64, Option<u64>) {
         let mut distance = f64::INFINITY;
         let mut blocker = None;
+        let mut lookahead = None;
+        let lane = &self.map.network.driving_lanes[lane_index];
+        let native_taper = lane.taper_lane.is_some()
+            && !vehicle.is_cyclist()
+            && self.traffic_model() == TrafficModelPreset::MovaraNative;
         for zone in self.map.conflict_graph.lane_conflicts(lane_index) {
+            let other_lane = &self.map.network.driving_lanes[zone.other_lane];
+            let merging = shared_exit(lane, other_lane, zone);
+            if native_taper
+                && ((merging && lane.taper_lane == other_lane.taper_lane)
+                    || taper::shared_start(lane, other_lane, zone))
+            {
+                // Converging approaches use taper_stop. Traffic leaving
+                // one common lane stays ordered by diverging_leader.
+                continue;
+            }
             if zone.my_s_enter - station > CROSS_LANE_RANGE_M {
-                break;
+                if zone.my_s_enter - station
+                    > *lookahead.get_or_insert_with(|| self.crossing_lookahead(vehicle))
+                {
+                    break;
+                }
+                if zone.kind != ConflictKind::Crossing {
+                    continue;
+                }
             }
             if station > zone.my_s_exit {
                 continue;
             }
-            let stop = zone.my_s_enter - CONFLICT_STOP_MARGIN;
+            // The precomputed crossing envelope includes a passenger car
+            // half-length. Keep a bus's front bumper behind that same edge.
+            // A parallel merge has its own longitudinal headway calculation.
+            let native_crossing = zone.kind == ConflictKind::Crossing
+                && self.traffic_model() == TrafficModelPreset::MovaraNative;
+            let extra = if native_crossing {
+                overhang(vehicle.dimensions(self.config).0)
+            } else {
+                0.
+            };
+            let oblique_merge = native_crossing && crosses_into_exit(lane, other_lane, zone);
+            let stop = zone.my_s_enter - CONFLICT_STOP_MARGIN - extra;
             // The desired stop includes a buffer. A driver creeping a few
             // centimetres beyond that target has not entered the conflict.
-            let inside = vehicle.lane_index == lane_index && station >= zone.my_s_enter;
-            let lane = &self.map.network.driving_lanes[lane_index];
-            let other_lane = &self.map.network.driving_lanes[zone.other_lane];
+            // The front of a long vehicle with a committed turn can already
+            // occupy the crossing before its centre reaches the connector.
+            // Apply the same envelope as the stop target across that seam.
+            let inside = if vehicle.lane_index == lane_index {
+                station + extra >= zone.my_s_enter
+            } else if extra > 0. && vehicle.junction_grant == Some(lane_index) {
+                let arm = &self.map.network.driving_lanes[vehicle.lane_index];
+                arm.successors.contains(&lane_index)
+                    && vehicle.s_along_lane + extra >= arm.length + zone.my_s_enter
+            } else {
+                false
+            };
             // The nearest approach must go before a car farther back in the
             // competing queue. Otherwise arrival order can cycle across lanes.
-            let merging = shared_exit(lane, other_lane, zone);
             let approach = |distance: f64| if merging { distance.max(0.0) } else { 0.0 };
+            let cycle_crossing = zone.kind == ConflictKind::Crossing
+                && self.traffic_model() == TrafficModelPreset::MovaraNative
+                && same_cycle_approach(&self.map.network, lane, other_lane);
             let priority = (
                 !inside,
-                self.rules_for(vehicle.is_cyclist())[lane_index]
-                    .must_yield(zone.my_s_enter, zone.my_s_exit),
+                (cycle_crossing && other_lane.bicycle_only)
+                    || self.rules_for(vehicle.is_cyclist())[lane_index]
+                        .must_yield(zone.my_s_enter, zone.my_s_exit),
                 !self.map.network.driving_lanes[vehicle.lane_index].is_junction_lane,
                 approach(stop - station),
                 vehicle.id,
@@ -285,14 +435,21 @@ impl World {
                         {
                             return false;
                         }
+                        let front = if oblique_merge {
+                            self.vehicle_by_id(id)
+                                .map_or(0., |v| overhang(v.dimensions(self.config).0))
+                        } else {
+                            0.
+                        };
                         let other_priority = (
-                            s < zone.other_s_enter,
-                            self.participant_yields(
-                                id,
-                                zone.other_lane,
-                                zone.other_s_enter,
-                                zone.other_s_exit,
-                            ),
+                            s + front < zone.other_s_enter,
+                            (cycle_crossing && lane.bicycle_only)
+                                || self.participant_yields(
+                                    id,
+                                    zone.other_lane,
+                                    zone.other_s_enter,
+                                    zone.other_s_exit,
+                                ),
                             !other_lane.is_junction_lane,
                             approach(other_stop - s),
                             id,
@@ -330,11 +487,185 @@ impl World {
                     })
                     .map(|row| row.0)
             });
+            // A turning bus entering the *same* exit sweeps its rear
+            // across the nominal waiting point. Reserve the portion of
+            // that tail outside the car-sized crossing envelope. Use
+            // only the fixed dimensions of the observed participant.
+            let stop = if oblique_merge
+                && let Some(other) = conflict.and_then(|id| self.vehicle_by_id(id))
+            {
+                stop - self.tail_room(vehicle, other.dimensions(self.config).0)
+            } else {
+                stop
+            };
             if conflict.is_some() && stop - station < distance {
                 distance = stop - station;
                 blocker = conflict;
             }
         }
         (distance, blocker)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // The eastbound vehicle reaches the connector at x = 80 m. It
+    // continues into cross traffic or turns across its own cycle track.
+    fn crossing(x: f64, cycle_track: bool) -> (World, Vehicle) {
+        let mut xml = String::from(r#"<OpenDRIVE><header revMajor="1" revMinor="8"/>"#);
+        for (i, start, y, h, length) in [
+            (0, 0., 0., 0., 80.),
+            (1, 80., 0., 0., if cycle_track { 21. } else { 50. }),
+            if cycle_track {
+                (2, 80., -3.5, 0., 50.)
+            } else {
+                (2, x - 1.75, -30., std::f64::consts::FRAC_PI_2, 50.)
+            },
+        ] {
+            let line = if cycle_track && i == 1 {
+                r#"<arc curvature="-0.075"/>"#
+            } else {
+                "<line/>"
+            };
+            xml.push_str(&format!(r#"<road id="{i}" length="{length}" junction="-1">
+                <planView><geometry s="0" x="{start}" y="{y}" hdg="{h}" length="{length}">{line}</geometry></planView>
+                <lanes><laneSection s="0"><right><lane id="-1" type="driving">
+                <width sOffset="0" a="3.5" b="0" c="0" d="0"/>
+                </lane></right></laneSection></lanes></road>"#));
+        }
+        xml.push_str("</OpenDRIVE>");
+        let mut road = RoadNetwork::from_xodr(&crate::parse_xodr(&xml).unwrap(), 2.).unwrap();
+        road.driving_lanes[0].successors.push(1);
+        road.driving_lanes[1].predecessors.push(0);
+        road.driving_lanes[1].is_junction_lane = true;
+        road.driving_lanes[2].is_junction_lane = true;
+        if cycle_track {
+            let mut bike = road.driving_lanes[0].clone();
+            bike.index = 3;
+            bike.key.lane_id = -2;
+            for p in &mut bike.polyline {
+                p.y -= 3.5;
+            }
+            bike.bicycle_only = true;
+            bike.successors = vec![2];
+            road.driving_lanes[2].bicycle_only = true;
+            road.driving_lanes[2].predecessors.push(3);
+            road.driving_lanes.push(bike);
+        }
+        let w = World::new(
+            road,
+            WorldConfig {
+                target_vehicle_count: 1,
+                target_pedestrian_count: Some(0),
+                target_cyclist_count: Some(0),
+                traffic_model: TrafficModelPreset::MovaraNative,
+                ..Default::default()
+            },
+            12,
+        )
+        .unwrap();
+        let mut v = w.vehicles()[0].clone();
+        v.lane_index = 0;
+        v.planned_successor = Some(1);
+        v.junction_grant = Some(1);
+        v.speed = 60. / 3.6;
+        (w, v)
+    }
+
+    #[test]
+    fn right_turn_anticipates_a_moving_rider_in_the_adjacent_track() {
+        let (w, mut v) = crossing(0., true);
+        v.vehicle_model = Some(crate::VehicleModel::HigerA10);
+        v.s_along_lane = 72.;
+        v.speed = 5.;
+        let mut observed = [vec![], vec![], vec![], vec![(494, 75., 3.6)]];
+        assert_eq!(w.conflict_stop_distance(&v, &observed, false).1, Some(494));
+        observed[3][0].2 = 0.;
+        assert_eq!(w.conflict_stop_distance(&v, &observed, false).1, None);
+    }
+
+    #[test]
+    fn see_a_far_crossing_before_the_connector_and_brake_at_speed() {
+        let (w, mut v) = crossing(102., false);
+        v.s_along_lane = 59.;
+        let occupied = [vec![], vec![], vec![(37, 26., 3.)]];
+        let (distance, other, _) = w.conflict_stop_distance(&v, &occupied, false);
+        assert_eq!(other, Some(37));
+        assert!((37.0..39.0).contains(&distance));
+        v.speed = 2.;
+        assert_eq!(w.conflict_stop_distance(&v, &occupied, false).1, None);
+    }
+
+    #[test]
+    fn a_yielding_driver_stays_clear_of_the_tail_on_a_curved_merge() {
+        let mut xml = String::from(r#"<OpenDRIVE><header revMajor="1" revMinor="8"/>"#);
+        for (i, x, y, hdg, len, geometry) in [
+            (0, -36., 1.75, 0., 36., "<line/>"),
+            (
+                1,
+                -12.75,
+                -11.,
+                std::f64::consts::FRAC_PI_2,
+                12.75 * std::f64::consts::FRAC_PI_2,
+                r#"<arc curvature="-0.0784313725490196"/>"#,
+            ),
+            (2, 0., 1.75, 0., 90., "<line/>"),
+        ] {
+            xml.push_str(&format!(r#"<road id="{i}" length="{len}" junction="-1">
+              <planView><geometry s="0" x="{x}" y="{y}" hdg="{hdg}" length="{len}">{geometry}</geometry></planView>
+              <lanes><laneSection s="0"><right><lane id="-1" type="driving">
+              <width sOffset="0" a="3.5" b="0" c="0" d="0"/>
+              </lane></right></laneSection></lanes></road>"#));
+        }
+        xml.push_str("</OpenDRIVE>");
+        let mut net = RoadNetwork::from_xodr(&crate::parse_xodr(&xml).unwrap(), 1.).unwrap();
+        for i in 0..2 {
+            net.driving_lanes[i].successors.push(2);
+            net.driving_lanes[i].is_junction_lane = true;
+            net.driving_lanes[2].predecessors.push(i);
+        }
+        let mut w = World::new(
+            net,
+            WorldConfig {
+                target_vehicle_count: 1,
+                target_pedestrian_count: Some(0),
+                target_cyclist_count: Some(0),
+                traffic_model: TrafficModelPreset::MovaraNative,
+                ..Default::default()
+            },
+            124,
+        )
+        .unwrap();
+        let mut car = w.vehicles()[0].clone();
+        car.lane_index = 0;
+        car.id += 1;
+        car.s_along_lane = 19.;
+        let occupied = [vec![], vec![(w.vehicles()[0].id, 10., 3.)], vec![]];
+        let (short, id, _) = w.conflict_stop_distance(&car, &occupied, false);
+        assert!(id.is_some());
+        w.traffic.vehicles[0].vehicle_model = Some(crate::VehicleModel::HigerA10);
+        let (long, id, _) = w.conflict_stop_distance(&car, &occupied, false);
+        let gap = w.traffic_model_params().min_gap_m;
+        assert!(
+            id.is_some() && long + 2.9 + gap < short,
+            "{long} vs {short}"
+        );
+    }
+
+    #[test]
+    fn long_vehicle_keeps_priority_only_after_its_nose_reaches_the_crossing() {
+        let (w, mut v) = crossing(83.3, false);
+        v.vehicle_model = Some(crate::VehicleModel::HigerA10);
+        v.speed = 4.;
+        let mut occupied = [vec![], vec![], vec![(37, 19., 3.8)]];
+        v.s_along_lane = 74.;
+        assert_eq!(w.conflict_stop_distance(&v, &occupied, false).1, Some(37));
+        v.s_along_lane = 79.;
+        assert_eq!(w.conflict_stop_distance(&v, &occupied, false).1, None);
+        // The competing vehicle is also now physically in the crossing.
+        occupied[2][0].1 = 28.;
+        assert_eq!(w.conflict_stop_distance(&v, &occupied, false).1, Some(37));
     }
 }

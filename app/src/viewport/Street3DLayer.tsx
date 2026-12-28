@@ -1,3 +1,7 @@
+import type { ProjectModel } from '@/api/modelFiles'
+import { useUI } from '@/store/uiStore'
+import { SceneDetail } from './SceneDetail'
+import { sampleForRender } from './pose'
 import { WebGPURenderer } from 'three/webgpu'
 import { wetLights } from './wetLights'
 import { Bridges } from './Bridges'
@@ -18,8 +22,11 @@ import { DynamicActors } from './DynamicActors'
 import { SceneAtmosphere } from './SceneAtmosphere'
 import { Guardrails } from './Guardrails'
 import { useScenery } from './useScenery'
+import { cameraBuildings } from './cameraBuildings'
+import type { cameraBookmark } from './CameraRig'
 
 export default function Street3DLayer({
+    bookmark,
     view,
     center,
     layers,
@@ -28,15 +35,16 @@ export default function Street3DLayer({
     amount,
     onReady,
     onPresented,
-    projectName,
+    projectModel,
 }: MapProps &
     Layers & {
+        bookmark: ReturnType<typeof cameraBookmark>
         active: boolean
         camera: PerspectiveCamera
         amount: React.RefObject<number>
         onReady: () => void
         onPresented?: () => void
-        projectName?: string
+        projectModel?: ProjectModel
     }) {
     const hiddenBody = useRef<Object3D | undefined>(undefined)
     const [stage, setStage] = useState(0)
@@ -46,7 +54,14 @@ export default function Street3DLayer({
     const detailed = quality !== 'performance'
     const full = quality === 'high' || quality === 'ultra'
     const reflections = useMemo(() => (full ? wetLights() : undefined), [full])
-    const scenery = useScenery({ view, center, layers }, projectName, full)
+    const scenery = useScenery({ view, center, layers }, projectModel, full)
+    const buildings = scenery?.anchors?.buildings ?? scenery?.layout?.site.plots
+    const ground = scenery?.model?.position.y ?? view.bounds_min.z - center.y
+    useLayoutEffect(() => {
+        if (!buildings?.length) return
+        bookmark.buildings = cameraBuildings(buildings, ground)
+        return () => { bookmark.buildings = undefined }
+    }, [bookmark, buildings, ground])
     // Only materials explicitly labelled by a scene author follow the window switch.
     const windows = useMemo(() => {
         const lights = new Map<MeshStandardMaterial, number>()
@@ -62,7 +77,22 @@ export default function Street3DLayer({
         })
         return lights
     }, [scenery?.model])
-    useFrame(() => {
+    useFrame(({ camera }) => {
+        if (active)
+            scenery?.instances?.(
+                camera,
+                quality,
+                useUI.getState().mode === 'drive' &&
+                    useCamera.getState().view === 'hood' &&
+                    usePreferences.getState().rearMirror,
+            )
+        if (active && (scenery?.timeline || scenery?.pickup || scenery?.gates)) {
+            const mode = useUI.getState().mode
+            const sample = mode === 'drive' || mode === 'simulate' ? sampleForRender() : undefined
+            scenery.timeline?.seek(sample?.time ?? 0)
+            scenery.pickup?.(camera.position, sample)
+            scenery.gates?.(camera.position, sample)
+        }
         if (!active || !windows.size) return
         const mode = usePreferences.getState().windows
         const sun = sky.sun_elevation_deg ?? 42
@@ -165,17 +195,35 @@ export default function Street3DLayer({
                         view={view}
                         center={center}
                         layers={layers}
+                        ground={scenery?.ground}
                         site={scenery?.layout?.site ?? scenery?.anchors?.site}
                         scans={scans}
                     />
                 )}
-                {stage >= 2 && <Bridges center={center} view={view} layers={layers} />}
+                {stage >= 2 && (
+                    <Bridges
+                        center={center}
+                        view={view}
+                        layers={layers}
+                        grade={scenery?.ground?.level}
+                        markPiers={scenery?.ground?.markPiers}
+                        customBridges={scenery?.ground?.customBridges}
+                    />
+                )}
                 {stage >= 2 && scenery?.model && <primitive object={scenery.model} />}
+                {stage >= 2 && !!scenery?.tiles?.length && (
+                    <SceneDetail
+                        tiles={scenery.tiles}
+                        center={center}
+                        active={active}
+                        radius={full ? 470 : detailed ? 340 : 190}
+                    />
+                )}
                 {stage >= 3 &&
                     trees &&
                     scenery?.anchors?.trees &&
                     scenery.anchors.trees.map((sites, index) => (
-                        <Trees key={index} trees={trees} sites={sites} />
+                        <Trees key={index} trees={trees} sites={sites} large={scenery.anchors?.large} />
                     ))}
                 {stage >= 2 && scenery?.layout && (
                     <CityEnvironment
@@ -190,7 +238,7 @@ export default function Street3DLayer({
                 {stage >= 4 && (
                     <>
                         {full && <RoadDetails kit={kit} view={view} center={center} />}
-                        <TrafficSignals view={view} center={center} />
+                        <TrafficSignals view={view} center={center} style={scenery?.model?.userData.movaraSignals} detailed={detailed} />
                         <Guardrails view={view} center={center} />
                     </>
                 )}
@@ -215,7 +263,7 @@ export default function Street3DLayer({
                     camera={camera}
                     skies={skies}
                     ground={layers[0].positions}
-                    floor={view.bounds_min.z - center.y - 0.06}
+                    floor={(scenery?.ground?.level ?? view.bounds_min.z) - center.y - 0.06}
                     probes={detailed ? scenery?.probes : undefined}
                 />
             )}

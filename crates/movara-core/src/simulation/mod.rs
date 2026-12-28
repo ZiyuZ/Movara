@@ -17,6 +17,7 @@ mod routing;
 mod scenario;
 mod signs;
 mod spatial;
+mod steering;
 mod traffic;
 mod visibility;
 mod waiting;
@@ -69,3 +70,39 @@ use std::collections::HashSet;
 use traffic::{FOLLOW_MARGIN_M, spawn_is_clear, spawn_vehicle, validate_heterogeneity};
 const CROSS_LANE_RANGE_M: f64 = 12.5;
 use world::ego_transition_error;
+
+#[cfg(test)]
+fn two_lane_test_world() -> (World, usize) {
+    use crate::parse_xodr;
+    let doc = parse_xodr(
+        r#"<OpenDRIVE><header revMajor="1" revMinor="8"/>
+        <road id="a" length="80" junction="-1">
+        <planView><geometry s="0" x="0" y="0" hdg="0" length="80"><line/></geometry></planView>
+        <lanes><laneSection s="0"><right>
+        <lane id="-1" type="driving"><width sOffset="0" a="3.5" b="0" c="0" d="0"/></lane>
+        <lane id="-2" type="driving"><width sOffset="0" a="3.5" b="0" c="0" d="0"/></lane>
+        <lane id="-3" type="sidewalk"><width sOffset="0" a="3" b="0" c="0" d="0"/></lane>
+        </right></laneSection></lanes></road></OpenDRIVE>"#,
+    )
+    .unwrap();
+    let net = RoadNetwork::from_xodr(&doc, 2.).unwrap();
+    let source = net
+        .driving_lanes
+        .iter()
+        .find(|l| l.key.lane_id == -2)
+        .unwrap()
+        .index;
+
+    let world = World::new(
+        net,
+        WorldConfig {
+            target_vehicle_count: 2,
+            target_pedestrian_count: Some(1),
+            target_cyclist_count: Some(0),
+            ..Default::default()
+        },
+        42,
+    )
+    .unwrap();
+    (world, source)
+}

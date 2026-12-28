@@ -10,7 +10,7 @@ use std::sync::Arc;
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::simulation) struct Bypass {
     // Hazards are append-only until cleared and IDs are never reused.
-    obstacle: u64,
+    obstacle: Option<u64>,
     sidewalk: usize,
     goal: Vec3,
     via: Arc<[Vec3]>,
@@ -30,15 +30,16 @@ pub(crate) use crate::network::walk::{cross, delta, projection, segment_clearanc
 impl World {
     pub(in crate::simulation) fn walk_obstructed(&self, a: Vec3, b: Vec3) -> bool {
         detour::blocked(&self.environment.hazards, a, b)
+            || self
+                .map
+                .scenery
+                .walk_blocked(a, b, Pedestrian::RADIUS, Pedestrian::HEIGHT)
     }
 
     /// Keep a chosen side around a group of obstacles until the last
     /// corner is passed. For an impassable strip, wait for a geometry change.
     fn bypass_target(&self, p: &mut Pedestrian, area: &RoadSurface, goal: Vec3) -> Option<Vec3> {
-        let Some(obstacle) = self.environment.hazards.last().map(|h| h.id) else {
-            p.walk.bypass = None;
-            return Some(goal);
-        };
+        let obstacle = self.environment.hazards.last().map(|h| h.id);
         let pos = p.pose.position;
         if let Some(route) = &mut p.walk.bypass
             && route.obstacle == obstacle
@@ -53,18 +54,17 @@ impl World {
                 route.next += 1;
             }
             if let Some(&via) = route.via.get(route.next)
-                && !detour::blocked(&self.environment.hazards, pos, via)
+                && !self.walk_obstructed(pos, via)
                 && area.clear_step(pos.xy(), via.xy())
             {
                 return Some(via);
             }
         }
         p.walk.bypass = None;
-        if !detour::blocked(&self.environment.hazards, pos, goal) {
+        if !self.walk_obstructed(pos, goal) {
             return Some(goal);
         }
-        let points =
-            detour::plan(area, vec![pos, goal], &self.environment.hazards).unwrap_or_default();
+        let points = detour::plan(area, vec![pos, goal], self).unwrap_or_default();
         let via = if points.is_empty() {
             &[][..]
         } else {
@@ -88,21 +88,35 @@ impl World {
         person: &mut Pedestrian,
         area: &RoadSurface,
         goal: Vec3,
+        near: &super::Neighborhood,
     ) -> Option<Vec3> {
         let goal = self.bypass_target(person, area, goal)?;
         let pos = person.pose.position.xy();
         let v = delta(goal.xy(), pos);
         let length = v.length();
-        let walkers = self.pedestrians.walkers.iter().filter(|other| {
-            other.id != person.id
-                && other.sidewalk_index == person.sidewalk_index
-                && (other.pose.position.z - person.pose.position.z).abs() < Pedestrian::HEIGHT
-        });
+        let walkers = near
+            .walkers
+            .within(person.pose.position, 4.)
+            .map(|i| &near.people[i])
+            .filter(|other| {
+                other.id != person.id
+                    && other.sidewalk_index == person.sidewalk_index
+                    && (!other.cyclist || other.sudden_cross.is_none())
+                    && (other.pose.position.z - person.pose.position.z).abs() < Pedestrian::HEIGHT
+            });
         let blocker = walkers
             .filter_map(|other| {
                 let center = other.pose.position;
                 let q = delta(center.xy(), pos);
-                let clearance = 2. * Pedestrian::RADIUS + 0.12;
+                let clearance = if other.cyclist {
+                    if other.speed < 0.2 {
+                        super::rider_pivot_radius() + 0.06
+                    } else {
+                        crate::entity::CYCLIST_WIDTH / 2. + Pedestrian::RADIUS + 0.15
+                    }
+                } else {
+                    2. * Pedestrian::RADIUS + 0.12
+                };
                 let forward = v.dot(q);
                 (forward > 0.
                     && forward <= length * (length + clearance)
@@ -110,17 +124,22 @@ impl World {
                     && cross(v, q).abs() < length * clearance)
                     .then_some((q, clearance, other))
             })
-            .min_by(|(a, r, _), (b, t, _)| (a.length() - r).total_cmp(&(b.length() - t)));
+            .min_by(|(a, r, x), (b, t, y)| {
+                (a.length() - r)
+                    .total_cmp(&(b.length() - t))
+                    .then(x.id.cmp(&y.id))
+            });
         let Some((q, clearance, other)) = blocker else {
             return Some(goal);
         };
-        let opposing = other.direction != person.direction;
+        let opposing = other.cyclist || other.direction != person.direction;
         // At a dead end an oncoming walker may cover the turnaround point.
         // Pass them, but keep the queue in order at a shared crossing.
         let passing = opposing
             && matches!(
                 other.behavior,
                 crate::PedestrianBehaviorState::SidewalkWalk { .. }
+                    | crate::PedestrianBehaviorState::SidewalkRide { .. }
             )
             && !matches!(person.walk.next_crossing, Some((_, _, true)));
         if !passing && delta(v, q).length() < clearance - 0.12 {
@@ -167,8 +186,8 @@ impl World {
                 if let Some(target) = area.ground(probe)
                     && area.clear_step(pos, probe)
                     && area.clear_step(probe, goal.xy())
-                    && !detour::blocked(&self.environment.hazards, person.pose.position, target)
-                    && !detour::blocked(&self.environment.hazards, target, goal)
+                    && !self.walk_obstructed(person.pose.position, target)
+                    && !self.walk_obstructed(target, goal)
                 {
                     return Some(target);
                 }
@@ -186,7 +205,7 @@ impl World {
                 let probe = Vec2::new(pos.x - q.y * d, pos.y + q.x * d);
                 if let Some(target) = area.ground(probe)
                     && area.clear_step(pos, probe)
-                    && !detour::blocked(&self.environment.hazards, person.pose.position, target)
+                    && !self.walk_obstructed(person.pose.position, target)
                 {
                     return Some(target);
                 }
@@ -200,6 +219,7 @@ impl World {
         &self,
         p: &mut Pedestrian,
         dt: f64,
+        near: &super::Neighborhood,
     ) -> Result<bool, CoreError> {
         let plan = p.walk.journey.as_mut().unwrap().surface.as_mut().unwrap();
         if plan.reanchor && plan.points[0] != p.pose.position {
@@ -207,7 +227,7 @@ impl World {
             let sidewalk = &self.map.sidewalks[p.sidewalk_index];
             let goal = *plan.points.last().unwrap();
             let base = area.route_across(sidewalk, p.pose.position, goal)?;
-            let revised = detour::plan(area, base, &self.environment.hazards);
+            let revised = detour::plan(area, base, self);
             plan.blocked = revised.is_none();
             if let Some(points) = revised {
                 plan.points = points.into();
@@ -228,9 +248,12 @@ impl World {
         let goal = if at_seam {
             waypoint
         } else {
-            let Some(goal) =
-                self.passing_target(p, &self.map.network.view.road_surfaces[surface], waypoint)
-            else {
+            let Some(goal) = self.passing_target(
+                p,
+                &self.map.network.view.road_surfaces[surface],
+                waypoint,
+                near,
+            ) else {
                 p.speed = 0.;
                 return Ok(false);
             };

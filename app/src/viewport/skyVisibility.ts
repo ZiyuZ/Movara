@@ -1,7 +1,7 @@
 // Directional transfer, independent of weather. Each probe stores the cosine-
 // weighted fraction of the hemisphere occupied by facades in four sectors.
 // Relight this field at draw time, including when the sun or clouds move.
-export type Building = { x: number; z: number; a: number; w: number; d: number; height: number }
+export type Building = { x: number; z: number; a: number; w: number; d: number; height: number; base?: number }
 export type Visibility = ReturnType<typeof bakeVisibility>
 export const levels = 4
 export const spacing = 10

@@ -5,7 +5,7 @@ import type { NetworkView, PavementMark, RoadSurface, RoadMarking, Vec3 } from '
 import { toThree } from '@/lib/coords'
 
 const asphalt = '#464e59',
-    shoulder = '#76818a',
+    shoulder = '#596470',
     concrete = '#b4b9b7'
 export const curbHeight = 0.13
 const paint = '#d0d6dc',
@@ -13,7 +13,7 @@ const paint = '#d0d6dc',
 const materials: Record<string, string> = {
     sidewalk: concrete,
     shoulder,
-    border: shoulder,
+    border: '#68737c',
     biking: asphalt,
     bicycle: asphalt,
     median: '#889b75',
@@ -37,6 +37,41 @@ export function edges(line: Vec3[], width: number, shift = 0) {
         b.push(offset(p, angle, 0, shift + width / 2))
     })
     return [a, b] as const
+}
+
+// Collapse repeated translations after computing both edges. This retains
+// the normals on either side of a corner and every change of grade, bank or
+// width. Keep short triangles near the camera for depth precision.
+export function compactStrip(a: Vec3[], b: Vec3[], axis = a): [Vec3[], Vec3[], Vec3[]] {
+    if (a.length < 3 || b.length !== a.length || axis.length !== a.length) return [a, b, axis]
+    const kept = [0]
+    let start = 0
+    let dx = 0, dy = 0, dz = 0
+    const matches = (p: Vec3, q: Vec3) =>
+        Math.abs(q.x - p.x - dx) < 1e-8 &&
+        Math.abs(q.y - p.y - dy) < 1e-8 &&
+        Math.abs(q.z - p.z - dz) < 1e-8
+    for (let i = 1; i + 1 < a.length; i++) {
+        if (start === i - 1) {
+            dx = a[i].x - a[start].x
+            dy = a[i].y - a[start].y
+            dz = a[i].z - a[start].z
+        }
+        const span = i + 1 - start
+        if (
+            span <= 32 &&
+            span * span * (dx * dx + dy * dy + dz * dz) <= 16 * 16 &&
+            matches(a[i], a[i + 1]) &&
+            matches(b[i - 1], b[i]) && matches(b[i], b[i + 1]) &&
+            (axis === a || (matches(axis[i - 1], axis[i]) && matches(axis[i], axis[i + 1])))
+        ) continue
+        kept.push(i)
+        start = i
+    }
+    kept.push(a.length - 1)
+    if (kept.length === a.length) return [a, b, axis]
+    const left = kept.map(i => a[i])
+    return [left, kept.map(i => b[i]), axis === a ? left : kept.map(i => axis[i])]
 }
 
 // Bake independent triangles in one local coordinate system. Sharp curb edges keep flat normals.
@@ -71,8 +106,21 @@ class Batch {
             this.triangle(b[i - 1], a[i], b[i], color, height)
         }
     }
+    cycleEdge(s: RoadSurface) {
+        const [a, b] = compactStrip(s.inner_boundary, s.outer_boundary)
+        if (a.length !== b.length) return this.strip(a, b, asphalt)
+        // The concrete gutter occupies the outside of the paved strip.
+        // Share vertices at the joint and let it taper away at a lane tip.
+        const seam = b.map((p, i) => {
+            const x = a[i].x - p.x, y = a[i].y - p.y
+            const t = Math.min(0.18, 0.26 / Math.max(0.01, Math.hypot(x, y)))
+            return { x: p.x + x * t, y: p.y + y * t, z: p.z + (a[i].z - p.z) * t }
+        })
+        this.strip(a, seam, s.cycle_shoulder ? '#535e68' : '#4e5963')
+        this.strip(seam, b, '#747d82')
+    }
     driving(s: RoadSurface, stops: PavementMark[]) {
-        const { inner_boundary: a, outer_boundary: b } = s
+        const [a, b] = compactStrip(s.inner_boundary, s.outer_boundary)
         if (!a.length || !b.length) return
         if (a.length !== b.length) return this.strip(a, b, asphalt)
         const end = s.key.lane_id < 0 ? a.length - 1 : 0
@@ -103,40 +151,59 @@ class Batch {
             this.widths.push(-l, d, -r, e, l, d, l, d, -r, e, r, e)
         }
     }
-    walk(a: Vec3[], b: Vec3[]) {
-        // Interpolate metre coordinates along both edges of each quad. The
-        // same station on either side makes the joints normal to curved walks.
+    walk(inner: Vec3[], outer: Vec3[]) {
+        const [a, b] = compactStrip(inner, outer)
+        if (a.length < 2 || a.length !== b.length) return
+        // One continuous cross section, not a second coplanar decal. Keep
+        // texture station and distance from the kerb continuous across the
+        // 12 mm raised guide and its bevels, even through changes of grade.
         while (this.paving.length < this.positions.length) this.paving.push(0, 0, 0)
-        let station = 0
-        const width = (i: number) => Math.hypot(b[i].x - a[i].x, b[i].y - a[i].y)
         const length = (p: Vec3, q: Vec3) => Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z)
-        for (let i = 1; i < Math.min(a.length, b.length); i++) {
-            const next = station + (length(a[i - 1], a[i]) + length(b[i - 1], b[i])) / 2
-            const u = width(i - 1),
-                v = width(i)
-            this.paving.push(
-                station,
-                0,
-                u,
-                next,
-                0,
-                v,
-                station,
-                u,
-                u,
-                station,
-                u,
-                u,
-                next,
-                0,
-                v,
-                next,
-                v,
-                v,
-            )
-            station = next
+        let station = 0
+        const section = (i: number) => {
+            const p = a[i], q = b[i]
+            const w = Math.hypot(q.x - p.x, q.y - p.y)
+            const height = 0.012 * Math.max(0, Math.min(1, (w - 1.46) / 0.03))
+            const half = w / 2
+            const inset = Math.min(0.17, half)
+            const top = Math.min(0.15, half)
+            const point = (across: number, rise = 0) => {
+                const t = w > 0 ? across / w : 0
+                const v = {
+                    x: p.x + t * (q.x - p.x),
+                    y: p.y + t * (q.y - p.y),
+                    z: p.z + t * (q.z - p.z) + rise,
+                }
+                return { v, s: station, across, w }
+            }
+            return [
+                point(0),
+                point(half - inset),
+                point(half - top, height),
+                point(half + top, height),
+                point(half + inset),
+                point(w),
+            ]
         }
-        this.strip(a, b, concrete, curbHeight)
+        type Corner = ReturnType<typeof section>[number]
+        const vertex = (p: Corner) => this.paving.push(p.s, p.across, p.w)
+        const triangle = (x: Corner, y: Corner, z: Corner) => {
+            this.triangle(x.v, y.v, z.v, concrete, curbHeight)
+            vertex(x)
+            vertex(y)
+            vertex(z)
+        }
+        let prev = section(0)
+        for (let i = 1; i < a.length; i++) {
+            station += (length(a[i - 1], a[i]) + length(b[i - 1], b[i])) / 2
+            const next = section(i)
+            const step = Math.max(prev[0].w, next[0].w) <= 1.46 ? 5 : 1
+            for (let k = 0; k < 5; k += step) {
+                triangle(prev[k], next[k], prev[k + step])
+                triangle(prev[k + step], next[k], next[k + step])
+            }
+            prev = next
+        }
         for (const line of [a, b, [a[0], b[0]], [a[a.length - 1], b[b.length - 1]]]) {
             this.strip(
                 line,
@@ -192,11 +259,11 @@ class Batch {
         once = false,
     ) {
         if (line.length < 2 || on <= 0) return
-        const [a, b] = edges(line, width, shift)
+        const [a, b, stations] = compactStrip(...edges(line, width, shift), line)
         let station = 0
-        for (let i = 1; i < line.length; i++) {
-            const p = line[i - 1],
-                q = line[i]
+        for (let i = 1; i < stations.length; i++) {
+            const p = stations[i - 1],
+                q = stations[i]
             const length = Math.hypot(q.x - p.x, q.y - p.y, q.z - p.z)
             if (length < 1e-6) continue
             const end = station + length
@@ -327,12 +394,19 @@ export function surfaces(view: NetworkView, center: Vector3) {
     for (const s of view.road_surfaces) {
         if (s.key.opposite || s.kind === 'sidewalk') continue
         if (s.kind === 'biking' || s.kind === 'bicycle') {
-            // Junction connectors share the asphalt patch with all other movements.
-            if (s.is_junction_lane) continue
-            markings.cycleSymbols(s)
+            // The crossing itself must remain paved even when its symbols
+            // end at the stop line, e.g. next to a right-turn slip lane.
+            if (!s.is_junction_lane) {
+                if (!s.cycle_shoulder) markings.cycleSymbols(s)
+                ground.cycleEdge(s)
+                continue
+            }
         }
         if (s.kind === 'driving' && !s.is_junction_lane) ground.driving(s, stops)
-        else ground.strip(s.inner_boundary, s.outer_boundary, materials[s.kind] ?? asphalt)
+        else {
+            const [a, b] = compactStrip(s.inner_boundary, s.outer_boundary)
+            ground.strip(a, b, materials[s.kind] ?? asphalt)
+        }
     }
     // Use exact varying boundaries where available. Standalone walking paths only supply a centre and width.
     for (const s of paths)
@@ -348,7 +422,11 @@ export function surfaces(view: NetworkView, center: Vector3) {
             const near = (t: Vec3, j: number) =>
                 a[j] &&
                 b[j] &&
-                Math.hypot((a[j].x + b[j].x) / 2 - t.x, (a[j].y + b[j].y) / 2 - t.y) < 0.2
+                Math.hypot(
+                    (a[j].x + b[j].x) / 2 - t.x,
+                    (a[j].y + b[j].y) / 2 - t.y,
+                    (a[j].z + b[j].z) / 2 - t.z,
+                ) < 0.2
             return (near(p, 0) && near(q, a.length - 1)) || (near(q, 0) && near(p, a.length - 1))
         })
         if (!matches) ground.walk(...edges(line, view.sidewalk_widths[i] ?? 1.8))

@@ -9,6 +9,8 @@ mod safety;
 mod shared;
 mod spawn;
 mod step;
+mod taper;
+mod turns;
 
 use clearance::Exit;
 use decision::{Decision, DecisionInputs};
@@ -92,7 +94,7 @@ const SIGNAL_STOP_MARGIN: f64 = 1.5;
 pub(super) const FOLLOW_MARGIN_M: f64 = 3.2;
 pub(super) const FOLLOW_CLEARANCE_M: f64 = 0.35;
 const CONFLICT_STOP_MARGIN: f64 = 0.35;
-const SAFETY_MARGIN_M: f64 = 0.15;
+pub(super) const SAFETY_MARGIN_M: f64 = 0.15;
 const MAX_ACCEL_JERK: f64 = 2.4;
 const TURN_SIGNAL_ANGLE: f64 = 0.25;
 const YIELD_RECOVERY_DELAY: f64 = 4.0;
@@ -135,10 +137,22 @@ impl World {
     }
 }
 
-pub(super) fn red_or_yellow(lane: &DirectedLane, signals: &JunctionSignalController) -> bool {
+fn aspect(lane: &DirectedLane, signals: &JunctionSignalController) -> Option<SignalColor> {
     lane.signal_junction_id
         .zip(lane.signal_group)
-        .is_some_and(|(id, group)| signals.lane_color(id, group, lane) != SignalColor::Green)
+        .map(|(id, group)| signals.lane_color(id, group, lane))
+}
+
+pub(super) fn red_or_yellow(lane: &DirectedLane, signals: &JunctionSignalController) -> bool {
+    aspect(lane, signals).is_some_and(|color| color != SignalColor::Green)
+}
+
+// The braking aim is behind the stripe. A bumper can overshoot the aim
+// while still waiting at red. On the first yellow tick a moving vehicle
+// may already be straddling the line after entering on green.
+fn past_signal_line(overhang: f64, advance: f64, color: Option<SignalColor>) -> bool {
+    overhang > 0.35
+        || (overhang > 0. && overhang + advance > 0.35 && color == Some(SignalColor::Yellow))
 }
 
 pub(super) type Occupant = (u64, f64, f64);
@@ -255,26 +269,37 @@ impl Vehicle {
 fn update_vehicle_motion(
     vehicle: &mut Vehicle,
     original: &Vehicle,
-    length: f64,
+    path: Option<&super::impacts::DrivenPath>,
+    world: &World,
     dt: f64,
     clipped: bool,
     limited: bool,
-) {
-    // Signed curvature of the actual path includes lateral motion and connector turns.
-    let delta = vehicle.pose.yaw - original.pose.yaw;
-    let dx = vehicle.pose.position.x - original.pose.position.x;
-    let dy = vehicle.pose.position.y - original.pose.position.y;
-    let travelled = dx.hypot(dy);
-    if travelled > 1e-5 {
-        let curvature = delta.sin().atan2(delta.cos()) / travelled;
-        let angle = (length * 0.62 * curvature).atan().clamp(-0.62, 0.62);
-        vehicle.steering_angle += (angle - vehicle.steering_angle) * (1. - (-dt / 0.13).exp());
+) -> Result<(), CoreError> {
+    let length = vehicle.dimensions(world.config).0;
+    let wheelbase = vehicle.wheelbase(length);
+    if vehicle.is_cyclist() {
+        let delta = vehicle.pose.yaw - original.pose.yaw;
+        let dx = vehicle.pose.position.x - original.pose.position.x;
+        let dy = vehicle.pose.position.y - original.pose.position.y;
+        let travelled = dx.hypot(dy);
+        if travelled > 1e-5 {
+            let curvature = delta.sin().atan2(delta.cos()) / travelled;
+            let angle = (length * 0.62 * curvature).atan().clamp(-0.62, 0.62);
+            vehicle.steering_angle += (angle - vehicle.steering_angle) * (1. - (-dt / 0.13).exp());
+        }
+    } else {
+        let yaw = if let Some(path) = path {
+            path.heading(world.network(), original, vehicle.pose, wheelbase, dt)?
+        } else {
+            super::steering::rolling_yaw(original.pose, vehicle.pose, wheelbase)
+        };
+        vehicle.steer_along(yaw, dt);
     }
-    let before = super::lane_velocity(original.pose, original.speed);
+    let before = original.road_velocity();
     if let Some(step) = &mut vehicle.longitudinal_step {
         step.swept_clipped = clipped;
     }
-    let after = super::lane_velocity(vehicle.pose, vehicle.speed);
+    let after = vehicle.road_velocity();
     vehicle.realized_acceleration = Vec3::new(
         (after.x - before.x) / dt,
         (after.y - before.y) / dt,
@@ -294,6 +319,7 @@ fn update_vehicle_motion(
         || vehicle.brake_fraction > 0.0
         || acceleration < -0.5
         || (limited && vehicle.speed < 0.35 && vehicle.speed <= original.speed);
+    Ok(())
 }
 
 fn lookahead_turn(network: &RoadNetwork, vehicle: &Vehicle) -> Result<f64, CoreError> {

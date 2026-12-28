@@ -17,7 +17,16 @@ export function useWalk(id: string) {
     const start = draft?.start
     const dest = draft?.destination
     const preview = useQuery({
-        queryKey: ['walk-preview', id, edit?.version.revision, start, dest],
+        queryKey: [
+            'walk-preview',
+            id,
+            edit?.version.revision,
+            start,
+            dest,
+            draft?.pickup,
+            draft?.dropoff,
+            draft?.bus_service,
+        ],
         enabled: !!start && !!dest,
         queryFn: () => {
             if (!start || !dest) throw new Error('Missing walking endpoints')
@@ -26,6 +35,9 @@ export function useWalk(id: string) {
                 name: 'preview',
                 start,
                 destination: dest,
+                pickup: draft?.pickup,
+                dropoff: draft?.dropoff,
+                bus_service: draft?.pickup || draft?.dropoff ? draft.bus_service : undefined,
                 pace: 'Auto',
                 speed_mps: null,
                 schedule: null,

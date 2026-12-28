@@ -4,6 +4,14 @@ use super::*;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+/// The second carriageway is cut at the same logical crossing as the first.
+#[derive(Clone, Copy)]
+pub(super) struct Opposite {
+    pub axis: usize,
+    pub station: f64,
+    pub half_median: f64,
+}
+
 pub(super) struct Contact {
     pub i: usize,
     pub j: usize,
@@ -14,7 +22,7 @@ pub(super) struct Contact {
     pub end_a: bool,
     pub end_b: bool,
     pub(super) median_offset: f64,
-    pub(super) divided: Option<(usize, f64, f64)>,
+    pub opposite: [Option<Opposite>; 2],
     anchor: Anchor,
 }
 
@@ -42,9 +50,23 @@ pub(super) fn contacts(
         .collect::<Result<Vec<_>, _>>()?;
     for (i, a) in axes.iter().enumerate() {
         for (j, b) in axes[..=i].iter().enumerate() {
-            if !a.auto_junctions && !b.auto_junctions {
-                continue;
-            }
+            // Automatic import may pair matching motorway sections even
+            // when an XODR has no elevation profile. Never synthesize a
+            // signalized crossing between those grade-separated decks.
+            // Cross a pair of explicitly grouped corridors only once, at
+            // the two medians, independently of their physical lane count.
+            let paired = match (divided.get(&i), divided.get(&j)) {
+                (Some(axis::Member::Forward(axis)), Some(axis::Member::Forward(_)))
+                    if i != j
+                        && ![a, b]
+                            .iter()
+                            .any(|r| r.types.iter().any(|t| t.kind == "motorway")) =>
+                {
+                    Some(axis)
+                }
+                _ if !a.auto_junctions && !b.auto_junctions => continue,
+                _ => None,
+            };
             if bounds[i]
                 .into_iter()
                 .zip(bounds[j])
@@ -54,7 +76,7 @@ pub(super) fn contacts(
             }
             // Evaluate a divided road once, on its median. Physical lane
             // contacts are expanded only after the logical junction exists.
-            let (i, a, j, b) = if divided.contains_key(&i) {
+            let (i, a, j, b) = if paired.is_none() && divided.contains_key(&i) {
                 (j, *b, i, *a)
             } else {
                 (i, *a, j, *b)
@@ -76,7 +98,19 @@ pub(super) fn contacts(
                         continue;
                     }
                 };
-                for (ordinal, hit) in axis.crossings(a, b, axes)?.into_iter().enumerate() {
+                let median = paired.map(|first| first.median(a));
+                let approach = median.as_ref().unwrap_or(a);
+                for (ordinal, hit) in axis.crossings(approach, b, axes)?.into_iter().enumerate() {
+                    let first = if let Some(first) = paired {
+                        let other = first.reverse_station(hit.at, approach, axes[first.reverse])?;
+                        Some(Opposite {
+                            axis: first.reverse,
+                            station: other,
+                            half_median: first.half,
+                        })
+                    } else {
+                        None
+                    };
                     result.push(Contact {
                         i,
                         j,
@@ -87,7 +121,14 @@ pub(super) fn contacts(
                         end_a: hit.at == 0. || hit.at == a.length,
                         end_b: false,
                         median_offset: hit.median_offset,
-                        divided: Some((axis.reverse, hit.other, axis.half)),
+                        opposite: [
+                            first,
+                            Some(Opposite {
+                                axis: axis.reverse,
+                                station: hit.other,
+                                half_median: axis.half,
+                            }),
+                        ],
                         anchor: Anchor {
                             ordinal,
                             number: ordinal,
@@ -121,7 +162,7 @@ pub(super) fn contacts(
                     end_a,
                     end_b,
                     median_offset: 0.,
-                    divided: None,
+                    opposite: [None, None],
                     anchor: Anchor {
                         ordinal,
                         number: ordinal,
@@ -233,7 +274,7 @@ impl JunctionIds {
         structural: bool,
     ) -> Result<(), CoreError> {
         let mut groups = BTreeMap::<String, Vec<Anchor>>::new();
-        if layout.roads.iter().any(|r| r.auto_junctions) {
+        if layout.divided_roads.len() >= 2 || layout.roads.iter().any(|r| r.auto_junctions) {
             layout.validate_authoring()?;
             let axes: Vec<_> = layout
                 .roads

@@ -1,5 +1,6 @@
 import { OutlineFilter, PanelTitle, Section } from '@/shell/PanelTools'
 import { InitialVehicles } from './InitialVehicles'
+import { FlowService } from './FlowService'
 import { SafetyStudy } from './SafetyStudy'
 import { CurbStops } from './CurbStops'
 import { useUI } from '@/store/uiStore'
@@ -22,7 +23,8 @@ import {
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { flowKey } from './useTraffic'
-import type { LaneKey, PlannedFlow } from '@/generated'
+import { laneLabel as lane } from './signalPreview'
+import type { PlannedFlow } from '@/generated'
 import { Hint } from '@/shell/Actions'
 import type { WorkspaceData } from '@/shell/useWorkspace'
 import { Button } from '@/components/ui/button'
@@ -41,13 +43,6 @@ import './traffic.css'
 
 type Props = { data: WorkspaceData }
 export type Editor = WorkspaceData['traffic']
-const lane = (k: LaneKey) =>
-    'R' +
-    k.road_id +
-    (k.section_index ? '·' + k.section_index : '') +
-    '/' +
-    k.lane_id +
-    (k.opposite ? ' ↺' : '')
 function Action({
     label,
     disabled,
@@ -389,6 +384,7 @@ function FlowFields({ editor: e, flow: f }: { editor: Editor; flow: PlannedFlow 
                 <p>{t('Duplicate entry, exit and routing policy')}</p>
             ) : null}
             <h4>{t('Departures')}</h4>
+            <FlowService editor={e} flow={f} edit={edit} />
             <Numeric
                 label={t('Flow rate')}
                 unit={t('veh/h')}
@@ -412,20 +408,29 @@ function FlowFields({ editor: e, flow: f }: { editor: Editor; flow: PlannedFlow 
                 hint={t('Continuous')}
             />
             <div className="flex gap-1 my-2">
-                {(['fixed', 'adaptive'] as const).map((policy) => (
+                {(['fixed', 'adaptive', 'adaptive_road'] as const).map((policy) => (
                     <Button
                         key={policy}
                         size="xs"
                         className="flex-1"
-                        disabled={policy === 'adaptive' && plan.model === 'CarlaTm'}
+                        disabled={
+                            policy !== 'fixed' && (plan.model === 'CarlaTm' || !!f.stops?.length)
+                        }
                         variant={f.policy === policy ? 'secondary' : 'outline'}
                         aria-pressed={f.policy === policy}
                         onClick={() => edit({ policy })}
                     >
-                        {t(policy === 'fixed' ? 'Fixed route' : 'Adaptive route')}
+                        {t(
+                            policy === 'fixed'
+                                ? 'Fixed route'
+                                : policy === 'adaptive'
+                                  ? 'Adaptive route'
+                                  : 'Road exit',
+                        )}
                     </Button>
                 ))}
             </div>
+            {f.policy === 'adaptive_road' && <p>{t('Road exit explanation')}</p>}
             {e.draft && (
                 <div className="flex justify-end gap-1 mt-4">
                     <Button size="xs" variant="ghost" onClick={() => e.inspect(index)}>
@@ -453,15 +458,17 @@ export function TrafficInspector({ data }: Props) {
         <aside>
             <PanelTitle
                 panel="inspector"
-                title={e.event
-                    ? t('Experiment event')
-                    : e.walk.edit
-                      ? t('Pedestrian route')
-                      : flow
-                        ? t('OD flow')
-                        : junction != null
-                          ? t('Junction') + ' ' + junction
-                          : t('Traffic plan')}
+                title={
+                    e.event
+                        ? t('Experiment event')
+                        : e.walk.edit
+                          ? t('Pedestrian route')
+                          : flow
+                            ? t('OD flow')
+                            : junction != null
+                              ? t('Junction') + ' ' + junction
+                              : t('Traffic plan')
+                }
             />
             {subview && plan && (
                 <div className="inspector-back">
@@ -497,7 +504,7 @@ export function TrafficInspector({ data }: Props) {
                     (e.event ? (
                         <PlanEventEditor data={data} />
                     ) : e.walk.edit ? (
-                        <WalkFields editor={e} />
+                        <WalkFields editor={e} view={data.network.data} />
                     ) : flow ? (
                         <FlowFields editor={e} flow={flow} />
                     ) : junction != null && !timing ? (

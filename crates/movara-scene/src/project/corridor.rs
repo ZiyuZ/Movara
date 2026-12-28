@@ -12,7 +12,9 @@ fn carriageway(r: &AuthoredRoad) -> bool {
         && r.geometries.len() == 1
         && r.geometries[0].kind == PlanGeometryKind::Line
         && r.lane_sections.iter().all(|s| {
-            s.left.iter().all(|l| l.lane_type == "shoulder")
+            s.left
+                .iter()
+                .all(|l| matches!(l.lane_type.as_str(), "shoulder" | "sidewalk"))
                 && s.right.iter().any(|l| l.lane_type == "driving")
         })
 }
@@ -31,7 +33,9 @@ fn candidates(layout: &ProjectLayout, automatic: bool) -> Vec<DividedRoad> {
                 && carriageway(r)
                 && (!automatic
                     || (r.types.iter().any(|t| t.kind == "motorway")
-                        && r.lane_sections.iter().all(|s| !s.left.is_empty())))
+                        && r.lane_sections
+                            .iter()
+                            .all(|s| s.left.iter().any(|l| l.lane_type == "shoulder"))))
         })
         .collect();
     let mut matches = Vec::new();

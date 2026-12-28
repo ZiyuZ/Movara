@@ -3,6 +3,7 @@ mod cross_paths;
 mod crosswalk;
 mod links;
 mod outlines;
+mod rails;
 mod signals;
 
 use links::lane_edges;
@@ -64,12 +65,14 @@ impl RoadNetwork {
         }
         let mut network = Self {
             name: map.name.clone(),
+            static_objects: Vec::new(),
             view: super::NetworkView {
                 plaza_walks: Vec::new(),
                 bounds_min: Vec3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY),
                 bounds_max: Vec3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY),
                 road_surfaces: Vec::new(),
                 guardrails: Vec::new(),
+                street_posts: None,
                 junction_corners: BTreeMap::new(),
                 road_markings: Vec::new(),
                 sidewalks: Vec::new(),
@@ -85,6 +88,7 @@ impl RoadNetwork {
             entry_lanes: Vec::new(),
             exit_lanes: Vec::new(),
             sidewalk_keys: Vec::new(),
+            sidewalk_profiles: BTreeMap::new(),
             sidewalk_links: Vec::new(),
             signalized_junctions: Vec::new(),
         };
@@ -182,11 +186,9 @@ impl RoadNetwork {
                         polyline
                             .try_reserve_exact(steps + 1)
                             .map_err(|err| parameter_error("sample_step_m", err.to_string()))?;
-                        if driving {
-                            widths
-                                .try_reserve_exact(steps + 1)
-                                .map_err(|err| parameter_error("sample_step_m", err.to_string()))?;
-                        }
+                        widths
+                            .try_reserve_exact(steps + 1)
+                            .map_err(|err| parameter_error("sample_step_m", err.to_string()))?;
                         let mut min_width = f64::INFINITY;
                         for index in 0..=steps {
                             let step = if forward { index } else { steps - index };
@@ -199,8 +201,8 @@ impl RoadNetwork {
                             network.include_bound(sample.position);
                             polyline.push(sample.position);
                             min_width = min_width.min(sample.width);
+                            widths.push(sample.width);
                             if driving {
-                                widths.push(sample.width);
                                 stations.push(s);
                             }
                         }
@@ -269,6 +271,11 @@ impl RoadNetwork {
                                 section_index,
                                 lane_id: lane.id,
                             });
+                            if widths.iter().any(|w| *w > min_width + 1e-6) {
+                                network
+                                    .sidewalk_profiles
+                                    .insert(network.view.sidewalks.len(), widths);
+                            }
                             network.view.sidewalks.push(polyline);
                             network.view.sidewalk_widths.push(min_width);
                         }
@@ -276,6 +283,7 @@ impl RoadNetwork {
                 }
             }
             for object in road.objects.iter().filter(|o| !o.invalidated) {
+                rails::read(road, object, sample_step_m, &mut network.view.guardrails)?;
                 if let Some(kind) = object.pavement {
                     let (center, heading) =
                         road_marker(road, object.s, object.t, object.z_offset, object.hdg)?;
@@ -373,7 +381,9 @@ impl RoadNetwork {
                         network.include_bound(corner);
                     }
                 }
-                let landings = if object.crossing_owner.is_some() {
+                let landings = if object.crossing_owner.is_some()
+                    && object.crossing_owner != Some(crate::road_layout::CrossingOwner::Refuge)
+                {
                     let section = road
                         .lane_sections
                         .partition_point(|s| s.s <= object.s)
@@ -489,6 +499,7 @@ impl RoadNetwork {
                     junction_id: None,
                     approach: None,
                     approach_lanes,
+                    mast: None,
                     stop_line: signal.stop_line,
                     sign,
                     conditional,
@@ -772,7 +783,22 @@ impl RoadNetwork {
                 network.exit_lanes.push(lane.index);
             }
         }
+        // At a zero-width tip the centre of the pavement lies on the edge
+        // of the adjacent lane. Placement and driving clients need the
+        // same blended path as the simulation. Avoid duplicating all other
+        // lane samples on the wire.
+        for surface in &mut network.view.road_surfaces {
+            if let Some(&i) = indices.get(&surface.key) {
+                let lane = &network.driving_lanes[i];
+                if lane.taper_lane == Some(lane.key.lane_id)
+                    || (lane.road_s_direction > 0.) != (lane.key.lane_id < 0)
+                {
+                    surface.travel_path = Some(lane.polyline.clone());
+                }
+            }
+        }
         network.compile_corners(map)?;
+        network.view.place_signal_masts();
         network.compile_turn_permissions(map, &indices)?;
         network.compile_posted_access();
 

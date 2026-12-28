@@ -1,0 +1,4 @@
+# CPython 3.11+ for scripts/drive_route.py
+numpy>=2.0,<3
+shapely>=2.1,<3
+websockets>=15,<18

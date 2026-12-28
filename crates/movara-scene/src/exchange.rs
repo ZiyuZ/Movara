@@ -42,6 +42,8 @@ impl RoadProject {
                 warnings.push(format!("Source-only element <{tag}> omitted ({n})"));
             }
         }
+        projection::group_signals(&mut layout);
+        crate::compile::guardrails::project(self.layout(), &mut layout, &build.spans, net)?;
         // Preserve unresolved bindings in the source project. A static file must not point at an absent controller.
         for j in &mut layout.junctions {
             j.context.controllers.retain(|binding| {
@@ -136,6 +138,11 @@ impl RoadProject {
         x.stations(&layout.context);
         x.end();
         let xml = x.finish(&layout.context);
+        // Procedural strips become editable flags again on import. Verify
+        // them in world coordinates alongside the authored object checks.
+        for (road, source) in layout.roads.iter_mut().zip(&resolved.roads) {
+            road.objects.truncate(source.objects.len());
+        }
         let restored = Self::from_xodr("export", xml.clone())?;
         let restored_build = restored.build()?;
         let restored_layout = restored_build.resolved(&restored)?;
@@ -251,6 +258,9 @@ impl RoadProject {
             .network
             .as_ref()
             .ok_or_else(|| invalid("Empty road network after export"))?;
+        if net.view.guardrails != other.view.guardrails {
+            return Err(invalid("Guardrail geometry changed on OpenDRIVE reimport"));
+        }
         if ids.changed() {
             // Check in both namespaces. First compile what another reader will
             // see. Then restore the project's names for a strict comparison.

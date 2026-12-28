@@ -7,10 +7,12 @@ pub mod entity;
 pub mod environment;
 pub mod error;
 pub mod events;
+pub mod fleet;
 pub mod math;
 pub mod network;
 pub mod opendrive;
 pub mod road_layout;
+pub mod scenery;
 pub mod schema;
 pub mod session;
 pub mod sight;
@@ -31,11 +33,13 @@ pub use events::{
     EventAction, EventEngine, EventPhase, LaneSide, ScenarioEvent, TargetFilter, TargetResolution,
     TargetRole, TargetSelector, Trigger, TriggerEdge, ZoneShape,
 };
+pub use fleet::{DoorState, FleetEntry, Headsign, VehicleDoor, VehicleModel};
 pub use math::{DeterministicRng, Pose3, Vec2, Vec3};
 pub use network::conflict_graph::{ConflictGraph, ConflictKind, ConflictZone};
 pub use network::{
     Crosswalk3D, DirectedLane, GuardrailKind, GuardrailRun, LaneKey, NetworkView, RoadNetwork,
-    SignalMarker3D, SignalizedJunction, TrafficSign, are_vertically_separated,
+    SignalMarker3D, SignalMast, SignalizedJunction, StreetPosts, TrafficSign,
+    are_vertically_separated,
 };
 pub use opendrive::{XodrDocument, parse_xodr, parse_xodr_file};
 pub use road_layout::{
@@ -43,6 +47,7 @@ pub use road_layout::{
     LaneDirection, LaneLayer, LaneLinks, LaneSection, LaneSpec, LinkElementType, PlanGeometry,
     PlanGeometryKind, RoadLayout, RoadLinkTarget, RoadObjectSpec, RoadSpec, SignalSpec,
 };
+pub use scenery::{StaticContact, StaticKind, StaticObject};
 pub use schema::{Command, CommandOutcome, CommandResult, DomainEvent, StepResult, WorldSnapshot};
 pub use session::Session;
 pub use signal::{

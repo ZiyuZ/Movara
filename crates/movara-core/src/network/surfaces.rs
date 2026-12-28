@@ -13,12 +13,21 @@ use serde::{Deserialize, Serialize};
 pub struct RoadSurface {
     pub key: LaneKey,
     pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub cycle_shoulder: Option<bool>,
     pub is_junction_lane: bool,
     pub junction_id: Option<u64>,
     /// Reference stations relative to the lane section, paired with both edges.
     pub stations: Vec<f64>,
     pub inner_boundary: Vec<Vec3>,
     pub outer_boundary: Vec<Vec3>,
+    /// Primary travel direction, sampled on the traffic path. Present on
+    /// tapers and lanes where the sign alone would give the wrong direction.
+    /// The surface still describes the physical pavement in increasing s.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub travel_path: Option<Vec<Vec3>>,
 }
 
 /// One source record on lane zero or the outside edge of its owning lane.
@@ -270,6 +279,8 @@ impl RoadNetwork {
                 if !lane.widths.is_empty() {
                     self.view.road_surfaces.push(RoadSurface {
                         key: key(lane),
+                        cycle_shoulder: (lane.lane_type == "biking" && lane.automatic_shoulder())
+                            .then_some(true),
                         kind: if lane.lane_type == "walking" {
                             "sidewalk".into()
                         } else {
@@ -280,6 +291,7 @@ impl RoadNetwork {
                         stations: stations.iter().map(|s| s.local).collect(),
                         inner_boundary: inner,
                         outer_boundary: outer,
+                        travel_path: None,
                     });
                 }
                 inner = next;

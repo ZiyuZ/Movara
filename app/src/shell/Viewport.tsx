@@ -1,5 +1,7 @@
+import { ProjectModel } from '@/api/modelFiles'
 import { demo } from '@/wasm/transport'
 import { DemoHandoff, DemoIntro } from '@/wasm/DemoIntro'
+import { useBackground } from '@/store/background'
 import { downloadSize } from '@/lib/bytes'
 import { useDownloads } from '@/store/downloads'
 import { ProfileChart } from '@/road/ProfileChart'
@@ -11,11 +13,20 @@ import { ViewportContextMenu } from './ContextMenu'
 import { DrivePip } from './DrivePip'
 import { EditorFeedback } from './Messages'
 import { DriveHud } from './DriveHud'
-import { FilePlus2, Grid2x2, LocateFixed } from 'lucide-react'
+import { Directions, DrivingRoutes, type GuidedRun } from './DrivingRoutes'
+import type { Viewpoint } from '@/generated'
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import { FilePlus2, Grid2x2, LocateFixed, Camera, Satellite, Keyboard } from 'lucide-react'
+import { AerialOverview, MapAttribution, useProjectMap } from './AerialOverview'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { usePreferences } from '@/store/preferences'
-import { readouts, navigate, changeView, useCamera, setProjection } from '@/store/camera'
-import { lazy, Suspense, useCallback, useRef, useState } from 'react'
+import { lookAt, readouts, navigate, changeView, useCamera, setProjection } from '@/store/camera'
+import { lazy, Suspense, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ArrowUpRight, FolderOpen, Maximize, LoaderCircle } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { useUI } from '@/store/uiStore'
@@ -48,6 +59,24 @@ function Welcome({ data }: { data: WorkspaceData }) {
                     {t('Open file')}
                 </Button>
             </div>
+            {!!data.folders.length && <h4>{t('Local projects')}</h4>}
+            {data.folders.map((item) => (
+                <Button
+                    key={item.key}
+                    variant="outline"
+                    className="example"
+                    disabled={data.load.isPending}
+                    onClick={() => data.openFolder(item)}
+                    title={item.path}
+                >
+                    <FolderOpen className="local-folder" />
+                    <span className="min-w-0 truncate">
+                        {item.title}
+                        <small className="truncate">{item.description || item.path}</small>
+                    </span>
+                    <ArrowUpRight className="ml-auto shrink-0" />
+                </Button>
+            ))}
             <h4>{t('Example projects')}</h4>
             {samples.map((s, i) => (
                 <Button
@@ -75,47 +104,92 @@ function Welcome({ data }: { data: WorkspaceData }) {
 
 function LoadingProgress() {
     const { t } = useTranslation()
-    const { owner, phase, loaded, total } = useLoading()
-    const preparing = usePreparation(preparingView)
-    const { received, total: bytes, pending } = useDownloads()
-    const preload = usePreparation((s) => s.preload)
-    const show = owner && !preparing && !preload
+    const foreground = usePreparation()
+    const loading = useLoading()
+    const stream = useBackground((s) => s.current)
+    const downloads = useDownloads()
+    const waiting = foreground.effect
+    if (preparingView(foreground) || foreground.preload) return null
+    const task =
+        stream?.phase === 'Packaging project' || stream?.phase === 'Downloading package'
+            ? stream
+            : waiting
+              ? {
+                    phase: waiting.phase,
+                    total: 100,
+                    loaded: { requested: 15, rendering: 55, submitted: 85 }[waiting.stage],
+                }
+              : loading.owner
+                ? loading
+                : stream
+    if (!task) return null
+    const { phase, loaded, total } = task
+    const detail =
+        phase === 'Downloading package'
+            ? downloadSize(loaded, total)
+            : task === loading && downloads.pending
+              ? downloadSize(downloads.received, downloads.total)
+              : !waiting && total > 1
+                ? loaded + ' / ' + total
+                : ''
     return (
         <div
-            aria-hidden={!show}
-            className={`pointer-events-none absolute inset-x-0 top-0 z-30 transition-opacity duration-300 ${show ? 'opacity-100' : 'opacity-0'}`}
+            className="background-progress pointer-events-none w-full overflow-hidden rounded-sm border bg-background/90 shadow-sm text-[11px] tabular-nums text-foreground"
+            role="progressbar"
+            aria-label={t(phase)}
+            aria-valuenow={total ? loaded : undefined}
+            aria-valuemax={total || undefined}
         >
-            <div
-                className="h-0.5 bg-muted"
-                role="progressbar"
-                aria-label={t(phase)}
-                aria-valuenow={loaded}
-                aria-valuemax={total || 1}
-            >
+            <div className="flex items-center justify-between gap-1 px-2 py-1">
+                <span className="truncate">{t(phase)}</span>
+                {detail && <span className="shrink-0 text-muted-foreground">{detail}</span>}
+            </div>
+            <div className="h-0.5 bg-muted">
                 <div
-                    className="h-full origin-left bg-primary transition-transform"
-                    style={{ transform: `scaleX(${(loaded + 0.25) / (total + 0.25)})` }}
+                    className={
+                        total
+                            ? 'h-full origin-left bg-primary transition-transform'
+                            : 'package-progress h-full w-1/3 bg-primary'
+                    }
+                    style={
+                        total ? { transform: `scaleX(${Math.min(loaded / total, 1)})` } : undefined
+                    }
                 />
             </div>
-            <span className="asset-status mx-auto block w-fit bg-background/90 px-2 py-1 text-[11px] tabular-nums text-foreground">
-                {t(phase)}
-                {pending ? (
-                    <span className="ml-2 font-mono">{downloadSize(received, bytes)}</span>
-                ) : (
-                    total > 1 && `  ${loaded} / ${total}`
-                )}
-            </span>
         </div>
     )
 }
 export function Viewport({ data }: { data: WorkspaceData }) {
     const { t } = useTranslation()
-    const { projectId, mode } = useUI()
+    const { projectId, mode, runId, entityId, egoEntityId, role } = useUI()
+    const [guide, launch] = useState<GuidedRun>()
+    const navigating =
+        mode === 'drive' &&
+        guide &&
+        guide.runId === runId &&
+        (entityId ?? egoEntityId) === guide.vehicle
     const drivePip = usePreferences((s) => s.drivePip)
     const viewportRef = useRef<HTMLDivElement>(null)
     const [tourRun, setTourRun] = useState<string>()
     const dismissTour = useCallback(() => setTourRun(undefined), [])
     const view = data.empty ? undefined : data.network.data
+    const name = data.active?.name
+    const projectModel = useMemo(
+        () => (name ? new ProjectModel(name, projectId) : undefined),
+        [name, projectId],
+    )
+    const city = usePreferences((s) => s.city && s.scenery === 'project')
+    const opening = useCamera((s) => s.projection !== '2d')
+    const start3D =
+        city &&
+        opening &&
+        (mode === 'drive' || (mode === 'simulate' && !!data.active?.viewpoints?.length))
+    useLayoutEffect(() => {
+        if (start3D) return projectModel?.prefetch()
+    }, [start3D, projectModel])
+    const basemap = useProjectMap(name)
+    const satellite = usePreferences((s) => s.satellite)
+    const aerial = satellite ? basemap : undefined
     const { edit, preview, pick } = data.traffic.walk
     const walking = mode === 'traffic' && edit
     const route = walking
@@ -123,6 +197,7 @@ export function Viewport({ data }: { data: WorkspaceData }) {
         : data.traffic.flow
           ? data.traffic.preview.data?.points
           : undefined
+    const preparing = usePreparation(preparingView)
     const busy =
         data.network.isFetching ||
         data.load.isPending ||
@@ -133,16 +208,24 @@ export function Viewport({ data }: { data: WorkspaceData }) {
             {projectId || view || data.network.isFetching ? (
                 <Suspense fallback={<div />}>
                     <NetworkCanvas
-                        projectName={data.active?.name}
+                        projectModel={projectModel}
+                        aerial={aerial}
                         editor={mode === 'road' ? data.road : undefined}
                         view={view}
                         points={walking && walking.picking ? undefined : route}
                         walk={
-                            walking && (walking.picking || !route?.length)
+                            walking &&
+                            (walking.picking ||
+                                !route?.length ||
+                                walking.draft.pickup ||
+                                walking.draft.dropoff)
                                 ? {
                                       pick: walking.picking ? pick : undefined,
                                       start: walking.draft.start,
                                       destination: walking.draft.destination,
+                                      pickup: walking.draft.pickup,
+                                      dropoff: walking.draft.dropoff,
+                                      showRoute: !!route?.length && !walking.picking,
                                   }
                                 : undefined
                         }
@@ -178,11 +261,25 @@ export function Viewport({ data }: { data: WorkspaceData }) {
                 />
             )}
             <MirrorFrame />
+            <div className="scene-corner pointer-events-none absolute top-3 flex flex-col gap-2">
+                {navigating && view && <Directions key={guide.runId} run={guide} view={view} />}
+                <LoadingProgress />
+            </div>
             {demo && <DemoIntro data={data} onFinish={setTourRun} />}
-            <LoadingProgress />
             <Preparation />
+            {aerial && view && <MapAttribution map={aerial} />}
+            <AerialOverview
+                key={projectId}
+                view={view}
+                map={aerial}
+                title={data.active?.name ? t(data.active.name) : undefined}
+                target={data.active?.viewpoints?.[0]?.target}
+            />
             {busy ? (
-                <LoaderCircle className="absolute top-1/2 left-1/2 animate-spin text-primary" />
+                !preparing &&
+                !data.pack && (
+                    <LoaderCircle className="absolute top-1/2 left-1/2 animate-spin text-primary" />
+                )
             ) : data.network.error ? (
                 <div className="overlay flex items-center gap-2 bg-background p-3" role="alert">
                     <p>{diagnostic(data.network.error)}</p>
@@ -206,8 +303,19 @@ export function Viewport({ data }: { data: WorkspaceData }) {
             {view && !data.empty && (
                 <div className="viewport-controls">
                     <EditorFeedback />
-                    <ViewTools editor={mode === 'road' ? data.road : undefined} />
-                    {mode === 'drive' && <DriveHud data={data} />}
+                    <ViewTools
+                        hasBasemap={!!basemap}
+                        editor={mode === 'road' ? data.road : undefined}
+                        viewpoints={data.active?.viewpoints}
+                        routes={
+                            data.active?.has_drive_guides &&
+                            role !== 'observer' &&
+                            (mode === 'simulate' || mode === 'drive') && (
+                                <DrivingRoutes data={data} onLaunch={launch} />
+                            )
+                        }
+                    />
+                    {mode === 'drive' && <DriveHud data={data} guided={navigating} />}
                     {demo && tourRun && (
                         <DemoHandoff data={data} run={tourRun} dismiss={dismissTour} />
                     )}
@@ -221,7 +329,13 @@ export function Viewport({ data }: { data: WorkspaceData }) {
 }
 function MirrorFrame() {
     return (
-        <div className="mirrors" aria-hidden ref={(el) => { readouts.mirror = el }}>
+        <div
+            className="mirrors"
+            aria-hidden
+            ref={(el) => {
+                readouts.mirror = el
+            }}
+        >
             <div className="mirror-frame center" />
             <div className="mirror-frame wing left" />
             <div className="mirror-frame wing right" />
@@ -229,12 +343,44 @@ function MirrorFrame() {
     )
 }
 
-function ViewTools({ editor }: { editor?: WorkspaceData['road'] }) {
+function goToViewpoint({ eye, target }: Viewpoint) {
+    setProjection('3d')
+    lookAt(eye, target)
+}
+
+function ViewTools({
+    editor,
+    viewpoints,
+    routes,
+    hasBasemap,
+}: {
+    hasBasemap: boolean
+    editor?: WorkspaceData['road']
+    viewpoints?: Viewpoint[]
+    routes?: React.ReactNode
+}) {
     const { t } = useTranslation()
     const showScale = usePreferences((s) => s.scale)
+    const satellite = usePreferences((s) => s.satellite)
     const { view, street, projection } = useCamera()
     const follow = view === 'chase' || view === 'hood'
     const { entityId, junctionId, mode, egoEntityId } = useUI()
+    const { projectId, sessionId } = useUI()
+    // Only select the opening view on a fresh simulation. Keep an operator's
+    // manual camera intact across data refreshes, selection and plan edits.
+    const first = viewpoints?.[0]
+    useLayoutEffect(() => {
+        const camera = useCamera.getState()
+        if (
+            first &&
+            mode === 'simulate' &&
+            camera.projection === 'auto' &&
+            camera.view === 'perspective' &&
+            !camera.target
+        ) {
+            goToViewpoint(first)
+        }
+    }, [mode, projectId, sessionId, first])
     if (follow && mode === 'drive' && (egoEntityId != null || entityId != null)) return null
     return (
         <>
@@ -245,6 +391,11 @@ function ViewTools({ editor }: { editor?: WorkspaceData['road'] }) {
                     readouts.scale = el
                 }}
             />
+            {view === 'fly' && (
+                <span className="rounded border bg-background/95 px-2 py-1 text-xs shadow-sm" role="status">
+                    {t('Fly keys')}
+                </span>
+            )}
             <div className="view-tools">
                 <Hint label={t('Reset north')}>
                     <Button
@@ -278,9 +429,36 @@ function ViewTools({ editor }: { editor?: WorkspaceData['road'] }) {
                         <span className={'layer-dot ' + (street ? 'street' : 'map')} />
                         {t('Auto')}
                     </ToggleGroupItem>
-                    <ToggleGroupItem value="2d" title={t('Map')}>2D</ToggleGroupItem>
-                    <ToggleGroupItem value="3d" title={t('3D street')}>3D</ToggleGroupItem>
+                    <ToggleGroupItem value="2d" title={t('Map')}>
+                        2D
+                    </ToggleGroupItem>
+                    <ToggleGroupItem value="3d" title={t('3D street')}>
+                        3D
+                    </ToggleGroupItem>
                 </ToggleGroup>
+                {mode !== 'drive' && street && (
+                    <Hint label={t('Fly keys')}>
+                        <Button size="xs" variant="ghost" aria-pressed={view === 'fly'}
+                            aria-label={t('Fly camera')}
+                            onClick={() => changeView(view === 'fly' ? 'perspective' : 'fly')}>
+                            <Keyboard />
+                            <span className="hidden sm:inline">{t('Fly camera')}</span>
+                        </Button>
+                    </Hint>
+                )}
+                {hasBasemap && !street && !follow && (
+                    <Hint label={t('Satellite basemap')}>
+                        <Button
+                            variant="ghost"
+                            size="icon-xs"
+                            aria-label={t('Satellite basemap')}
+                            aria-pressed={satellite}
+                            onClick={() => usePreferences.setState({ satellite: !satellite })}
+                        >
+                            <Satellite />
+                        </Button>
+                    </Hint>
+                )}
                 {!follow && projection === '2d' && (
                     <Hint label={t('Lock orthographic projection')}>
                         <Button
@@ -293,6 +471,24 @@ function ViewTools({ editor }: { editor?: WorkspaceData['road'] }) {
                             <Grid2x2 />
                         </Button>
                     </Hint>
+                )}
+                {routes}
+                {first && !follow && (
+                    <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                            <Button variant="ghost" size="xs" aria-label={t('Camera views')}>
+                                <Camera />
+                                <span className="hidden sm:inline">{t('Camera views')}</span>
+                            </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end" side="top">
+                            {viewpoints.map((v) => (
+                                <DropdownMenuItem key={v.name} onSelect={() => goToViewpoint(v)}>
+                                    {v.name}
+                                </DropdownMenuItem>
+                            ))}
+                        </DropdownMenuContent>
+                    </DropdownMenu>
                 )}
                 <Hint label={t('Fit network')}>
                     <Button
@@ -331,24 +527,6 @@ function Preparation() {
     const active = preparingView(preparation)
     const waiting = useUI((s) => s.waitingForView && !s.paused && !s.faulted)
     const { received, total, pending } = useDownloads()
-    if (!active && preparation.effect) {
-        const { phase, stage } = preparation.effect
-        const progress = { requested: 15, rendering: 55, submitted: 85 }[stage]
-        return (
-            <div
-                key="weather-effect"
-                role="progressbar"
-                aria-label={t(phase)}
-                aria-valuenow={progress}
-                className="pointer-events-none absolute inset-x-0 top-0 z-10 text-[11px]"
-            >
-                <div className="h-0.5 bg-primary transition-[width]" style={{ width: progress + '%' }} />
-                <span className="weather-status mx-auto mt-14 block w-fit rounded-sm bg-popover/90 px-2 py-1">
-                    {t(phase)}
-                </span>
-            </div>
-        )
-    }
     const assets = phase === 'Loading materials and trees'
     const downloading =
         pending > 0 &&

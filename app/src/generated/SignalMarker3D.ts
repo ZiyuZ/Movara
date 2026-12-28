@@ -3,6 +3,7 @@ import type { ApproachDirection } from "./ApproachDirection";
 import type { ConditionalSign } from "./ConditionalSign";
 import type { SignalGroup } from "./SignalGroup";
 import type { SignalLane } from "./SignalLane";
+import type { SignalMast } from "./SignalMast";
 import type { SignalReference } from "./SignalReference";
 import type { TrafficSign } from "./TrafficSign";
 import type { Vec3 } from "./Vec3";
@@ -15,6 +16,11 @@ export type SignalMarker3D = { signal_type: string, stop_line: boolean, id: stri
  * Height of the signal's reference point above the road surface.
  */
 z_offset: number, sign: TrafficSign | null, conditional?: ConditionalSign, junction_id?: number | null, approach?: ApproachDirection | null, approach_lanes?: Array<SignalLane>,
+/**
+ * Resolved support for a ground-level binding spanning several lanes.
+ * The original signal station and validity still define the stop line.
+ */
+mast?: SignalMast,
 /**
  * Indices into RoadNetwork::driving_lanes at the signal station.
  */

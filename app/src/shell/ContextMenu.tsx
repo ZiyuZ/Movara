@@ -184,6 +184,7 @@ export function ViewportContextMenu({
         let armed: { x: number; y: number; time: number } | null = null
 
         function isBlocked() {
+            if (useCamera.getState().view === 'fly') return true
             const { data: d, view: v } = latest.current
             if (!v || d.empty || d.welcome) return true
             const ui = useUI.getState()

@@ -1,4 +1,6 @@
 import { motorcycle } from '@/store/actorAssets'
+import type { ProjectMap } from '@/lib/orthophoto'
+import { AerialLayer } from './AerialLayer'
 import { lightState } from '@/traffic/signalPreview'
 import { initInstanceColors } from './instanceColors'
 import { Crossings } from './Crossings'
@@ -63,7 +65,7 @@ function ReferenceGrid({ dark, y }: { dark: boolean; y: number }) {
         return mix(minor, color(dark ? '#3b4852' : '#cbd8df'), line(50))
     }, [dark])
     return (
-        <mesh position-y={y} rotation={[-Math.PI / 2, 0, 0]} renderOrder={-1}>
+        <mesh position-y={y} rotation={[-Math.PI / 2, 0, 0]} renderOrder={-4}>
             <planeGeometry args={[12000, 12000]} />
             {/* The grid colors are baked into the compiled node material. */}
             <Basic
@@ -285,7 +287,10 @@ function MapSymbols({ view, center, amount }: MapProps & { amount: React.RefObje
         const { meshes, position, put } = pool
         for (const mesh of meshes.values()) mesh.count = 0
         const scale = 2 / Math.max(1, size.height) / camera.projectionMatrix.elements[5]
-        const px = scale * ('isOrthographicCamera' in camera ? 1 : Math.max(1, camera.position.y))
+        const metres = scale * ('isOrthographicCamera' in camera ? 1 : Math.max(1, camera.position.y))
+        // At district scale, 13 screen pixels can be wider than an entire
+        // crossing. Keep the approach lamps on their own sides of the box.
+        const px = metres <= 0.7 ? metres : 0.7 + 0.37 * Math.log1p((metres - 0.7) / 0.37)
         const mode = useUI.getState().mode
         const sample = mode === 'simulate' || mode === 'drive' ? sampleForRender() : undefined
         const snap = sample?.to.snapshot
@@ -391,7 +396,7 @@ function MapSymbols({ view, center, amount }: MapProps & { amount: React.RefObje
                     put('rider', tint, position, l, w, yaw, owner)
                 } else if (e.kind !== 'Pedestrian' && 'Rectangle' in e.footprint) {
                     const ego = e.kind === 'EgoVehicle'
-                    l = Math.max(e.footprint.Rectangle.length, (ego ? 13 : 8) * px)
+                    l = Math.max(e.footprint.Rectangle.length, ego ? 13 * metres : 8 * px)
                     const w = Math.max(e.footprint.Rectangle.width, l * 0.45)
                     put(
                         'outline',
@@ -415,7 +420,7 @@ function MapSymbols({ view, center, amount }: MapProps & { amount: React.RefObje
                         'halo',
                         hit ? collision : colors.selected,
                         position,
-                        l + 6 * px,
+                        Math.max(l + 6 * px, 13 * metres),
                         undefined,
                         0,
                         owner,
@@ -471,7 +476,8 @@ export function Map2DLayer({
     layers,
     active,
     amount,
-}: MapProps & Layers & { active: boolean; amount: React.RefObject<number> }) {
+    aerial,
+}: MapProps & Layers & { active: boolean; amount: React.RefObject<number>; aerial?: ProjectMap }) {
     const dark = useTheme((s) => s.theme === 'dark')
     const scene = useThree((s) => s.scene)
     useLayoutEffect(() => {
@@ -487,6 +493,9 @@ export function Map2DLayer({
                 <color attach="background" args={[dark ? '#1d262e' : '#edf1f3']} />
                 <Guardrails view={view} center={center} flat />
                 <ReferenceGrid dark={dark} y={view.bounds_min.z - center.y - 1} />
+                {aerial && (
+                    <AerialLayer active={active} map={aerial} center={center} y={view.bounds_min.z - center.y - 0.75} />
+                )}
                 <MapRoads layers={layers} />
                 <MapSymbols view={view} center={center} amount={amount} />
                 <Crossings view={view} center={center} street={false} />

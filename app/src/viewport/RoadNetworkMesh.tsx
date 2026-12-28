@@ -1,3 +1,4 @@
+import { groundPlane, type SceneGround } from './sceneGround'
 import type { WetLights } from './wetLights'
 import { sampleForRender } from './pose'
 import type { Scans } from './streetAssets'
@@ -27,9 +28,13 @@ export function RoadNetworkMesh({
     center,
     layers,
     site,
+    ground,
     scans,
     reflections,
-}: MapProps & Layers & { site?: SitePlan; scans?: Scans; reflections?: WetLights }) {
+}: MapProps & Layers & { ground?: SceneGround; site?: SitePlan; scans?: Scans; reflections?: WetLights }) {
+    const plane = useMemo(() => groundPlane(center, ground), [center, ground])
+    const daylight = useMemo(() => (ground?.tint ? new Color(ground.tint) : day), [ground?.tint])
+    useEffect(() => () => plane.dispose(), [plane])
     const land = useMemo(() => (site ? siteTexture(site) : undefined), [site])
     useEffect(
         () => () => {
@@ -80,7 +85,7 @@ export function RoadNetworkMesh({
         water.value = env?.puddle_cover ?? 0
         frost.value = env?.snow_cover ?? 0
         terrain.current?.color.lerpColors(
-            dark ? landscape : day,
+            dark ? landscape : daylight,
             dark ? map : paper,
             useCamera.getState().projection === '3d'
                 ? 0
@@ -93,10 +98,10 @@ export function RoadNetworkMesh({
             <mesh
                 renderOrder={-1}
                 rotation={[-Math.PI / 2, 0, 0]}
-                position-y={view.bounds_min.z - center.y - 0.06}
+                geometry={plane}
+                position-y={(ground?.level ?? view.bounds_min.z) - center.y - 0.06}
                 receiveShadow
             >
-                <planeGeometry args={[12000, 12000, 64, 64]} />
                 <Standard
                     key={(land?.illumination.uuid ?? '') + scans?.grass.uuid}
                     normalNode={lawnNormal}

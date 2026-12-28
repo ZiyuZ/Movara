@@ -167,8 +167,8 @@ Rust 的 `RoadProject::build` 和 `transact_build` 返回 `SceneBuild`。工作�
 | HTTP 路径 | 方法和结果 |
 | --- | --- |
 | `/api/health` | `GET` 返回 `status`、`protocol_version`、`projects` 和 `sessions` 两项计数 |
-| `/api/assets/manifest` | `GET` 返回 `AssetManifest`，按 `vehicles`、`two_wheelers`、`pedestrians`、`animations` 分组列出 GLB 相对路径，`scenes` 将工程名映射到专属场景的 GLB 相对路径 |
-| `/api/assets/{*path}` | `GET` 按清单路径读取 `model/gltf-binary`，浏览器使用 `no-cache` 重新验证 |
+| `/api/assets/manifest` | `GET` 返回 `AssetManifest`，包括车辆、两轮车、人物、动画、`scenes` 和 `orthophotos`。传 `project_id` 读取该工程的独立素材，避免混用同名场景。 |
+| `/api/assets/{*path}` | `GET` 按清单路径读取 GLB、底图索引或 WebP。包内路径位于 `packages/{project_id}/` 下。 |
 | `/api/projects` | `GET` 列出工程。`POST` 加载工程，返回 `project_id`、`revision`、`editable`、名称和路网统计 |
 | `/api/projects/{id}/network-view` | `GET` 返回可直接绘制的 `NetworkView` |
 | `/api/projects/{id}/road-state` | `GET` 返回编辑权限、修订、撤销与重做状态、道路与路口摘要、审查提示。`lane_profiles` 包含逐车道宽度与限速，`width_spans` 给出路段桩号区间。`contacts[].station` 给出路口车道端点在道路参考线上的桩号，单位为米。`movements[].conflicts` 索引同一路口的连接列表 |
@@ -177,6 +177,8 @@ Rust 的 `RoadProject::build` 和 `transact_build` 返回 `SceneBuild`。工作�
 | `/api/projects/{id}/review/lanes` | `POST` 提交改变车道数的 `edits`，预检路口连接和转向限制的映射 |
 | `/api/projects/{id}/review/tapers` | `GET` 指定 `design_kmh`，按 DB 4201/T 702-2024 审查渐变段，返回长度与建议值 |
 | `/api/projects/{id}/export/project` | `GET` 返回含历史记录的 v3 工程 JSON |
+| `/api/projects/{id}/export/package` | `GET` 返回 `application/zip` 格式的完整工程包。首项是未压缩的 `manifest.json`，后续为 `static/` 路网及场景和 `dynamic/` 交通方案及车型。 |
+| `/api/projects/import/package` | `POST` 直接发送 ZIP 字节，返回新工程的 `ProjectInfo`。查询参数 `part=all`（默认）、`static` 或 `traffic`。仅交通模式可传 `target=<工程 UUID>&revision=<修订号>` 选择同构路网。限制为压缩包 256 MiB、单项 128 MiB、展开总量 512 MiB、8192 项。 |
 | `/api/projects/{id}/export/xodr` | `GET` 返回 OpenDRIVE 1.9 的 `xml` 与 `warnings` |
 | `/api/projects/{id}/signal-cycle/{junction}` | `POST` 传入 `JunctionTiming`，模板用 `phase_order` 指定绿灯排列，自定义方案用 `stages` 指定放行矩阵。按固定周期返回各灯段起点的 `JunctionSignalSnapshot` 数组。`remaining_s` 表示该段完整时长，客户端按相位差定位起点。预览不修改工程与会话 |
 | `/api/projects/{id}/review/signals/{junction}` | `POST` 传入 `JunctionTiming`，校验阶段冲突及当前路网的车道、过街方向覆盖。有效草稿返回 JSON `null`，配时问题返回诊断字符串。保存交通方案时重新校验 |

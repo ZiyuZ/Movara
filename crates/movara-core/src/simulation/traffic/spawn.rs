@@ -7,8 +7,15 @@ impl Vehicle {
         &mut self,
         config: WorldConfig,
         lane: &crate::DirectedLane,
+        fleet: &[crate::FleetEntry],
     ) {
         use crate::VehicleBody::*;
+        if !fleet.is_empty() {
+            if !lane.is_junction_lane {
+                self.fit_body(fleet[((self.id - 1) % fleet.len() as u64) as usize], lane);
+            }
+            return;
+        }
         if !config.urban_fleet || lane.is_junction_lane {
             return;
         }
@@ -25,9 +32,30 @@ impl Vehicle {
             21 => Ambulance,
             _ => return,
         };
-        let (length, width, _) = body.dimensions();
+        self.fit_body(crate::FleetEntry::Body(body), lane);
+    }
+
+    pub(in crate::simulation) fn fit_body(
+        &mut self,
+        entry: crate::FleetEntry,
+        lane: &crate::DirectedLane,
+    ) -> bool {
+        let (length, width, body, model) = match entry {
+            crate::FleetEntry::Model(m) => {
+                let (l, w, _, _) = m.dimensions();
+                (l, w, m.body(), Some(m))
+            }
+            crate::FleetEntry::Body(b) => {
+                let (l, w, _) = b.dimensions();
+                (l, w, Some(b), None)
+            }
+        };
         if lane.length >= length * 2. && lane.widths.iter().all(|w| *w >= width + 0.35) {
-            self.vehicle_body = Some(body);
+            self.vehicle_body = body;
+            self.vehicle_model = model;
+            true
+        } else {
+            false
         }
     }
 }
@@ -199,8 +227,9 @@ impl World {
                         lane.index,
                         s,
                     )?;
-                    candidate.assign_body(self.config, lane);
+                    candidate.assign_body(self.config, lane, &self.traffic.fleet);
                     if !spawn_is_clear(self.config, &candidate, road_users())
+                        || self.map.blocks_crosswalk(&candidate, self.config)
                         || self.spawn_obstructed(
                             &candidate,
                             self.pedestrians.walkers.iter().chain(&path_riders),
@@ -229,10 +258,12 @@ impl World {
         mut sidewalk_users: impl Iterator<Item = &'a Pedestrian>,
     ) -> bool {
         let (pose, shape, height) = body(vehicle, self.config);
-        self.environment
-            .hazards
-            .iter()
-            .any(|hazard| hazard.overlaps(pose, shape, height))
+        self.map.static_overlap(pose, shape, height).is_some()
+            || self
+                .environment
+                .hazards
+                .iter()
+                .any(|hazard| hazard.overlaps(pose, shape, height))
             || sidewalk_users.any(|user| {
                 !are_vertically_separated(
                     pose.position.z,
@@ -247,6 +278,14 @@ impl World {
     /// target_vehicle_count = 0 and retry the same departure if blocked.
     /// Failed attempts consume neither an entity ID nor a random draw.
     pub fn try_enter_vehicle(&mut self, lane_index: usize) -> Result<Option<u64>, CoreError> {
+        self.enter_model(lane_index, None)
+    }
+
+    pub(in crate::simulation) fn enter_model(
+        &mut self,
+        lane_index: usize,
+        model: Option<crate::VehicleModel>,
+    ) -> Result<Option<u64>, CoreError> {
         let path_riders: Vec<_> = self.path_riders().collect();
         if !self.map.network.is_motor_entry(lane_index) {
             return Err(parameter_error(
@@ -261,7 +300,7 @@ impl World {
         let id = self.next_entity_id;
         let Some(car) = self.entry_candidate(
             lane_index,
-            id,
+            (id, model),
             &occupants,
             &self.traffic.vehicles,
             &self.traffic.cyclists,
@@ -280,7 +319,7 @@ impl World {
     pub(super) fn entry_candidate<'a>(
         &self,
         lane_index: usize,
-        id: u64,
+        (id, model): (u64, Option<crate::VehicleModel>),
         occupants: &LaneOccupants,
         vehicles: &[Vehicle],
         cyclists: &[Vehicle],
@@ -296,7 +335,7 @@ impl World {
         let clearance = self
             .config
             .min_spawn_clearance_m
-            .max(self.config.vehicle_length + gap);
+            .max(model.map_or(self.config.vehicle_length, |m| m.dimensions().0) + gap);
         if occupants[lane_index].iter().any(|&(_, s, _)| s < clearance)
             || self
                 .map
@@ -316,7 +355,17 @@ impl World {
             lane_index,
             0.0,
         )?;
-        candidate.assign_body(self.config, &self.map.network.driving_lanes[lane_index]);
+        let lane = &self.map.network.driving_lanes[lane_index];
+        if let Some(model) = model {
+            if !candidate.fit_body(crate::FleetEntry::Model(model), lane) {
+                return Err(parameter_error(
+                    "model",
+                    "Vehicle does not fit the entry lane",
+                ));
+            }
+        } else {
+            candidate.assign_body(self.config, lane, &self.traffic.fleet);
+        }
         // An entry may begin inside a crossing. Two non-overlapping
         // cars inserted there can still block each other's exits.
         if self
@@ -417,7 +466,7 @@ impl World {
                 }
                 if let Some(candidate) = self.entry_candidate(
                     lane_index,
-                    *next_entity_id,
+                    (*next_entity_id, None),
                     occupants,
                     vehicles,
                     cyclists,
@@ -509,12 +558,16 @@ impl Vehicle {
     ) -> Self {
         Self {
             vehicle_body: None,
+            vehicle_model: None,
+            headsign: None,
+            doors: None,
             planned: None,
             curb_remaining: 0.,
             rider: None,
             id,
             kind: EntityKind::BackgroundVehicle,
             steering_angle: 0.,
+            course: None,
             lane_index,
             s_along_lane: s,
             speed,

@@ -8,4 +8,13 @@ export type SpeedBoard = { station: number, side: number, face?: BoardFace,
 /**
  * None lifts the posted limit when the face is unspecified.
  */
-kph: number | null, };
+kph: number | null,
+/**
+ * Inclusive OpenDRIVE lane ranges. An absent list applies to the
+ * complete carriageway. Keep separate ranges separate when editing.
+ */
+validity: Array<[number, number]>,
+/**
+ * Sign centre above the road. None uses the standard mounting.
+ */
+height_m?: number, };

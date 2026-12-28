@@ -60,6 +60,7 @@ impl Session {
             entities: traffic.entity_snapshots(),
             impacts: traffic.impacts().to_vec(),
             active_contacts: traffic.ego_contacts().to_vec(),
+            static_contact: traffic.static_contact(),
             walking_policy: traffic.walking_policy(),
             environment: *traffic.environment(),
             hazards: traffic.hazards().to_vec(),
@@ -91,6 +92,7 @@ impl Session {
 
     pub fn submit_command(&mut self, command: Command) -> Result<CommandResult, CoreError> {
         if let Command::SetEgoControl { entity_id, .. }
+        | Command::SetEgoDoor { entity_id, .. }
         | Command::SyncExternalPose { entity_id, .. }
         | Command::ClearContact { entity_id } = &command
             && Some(*entity_id) != self.ego_entity_id()
@@ -166,6 +168,7 @@ impl Session {
                 traffic.set_ego_control_mode(entity_id, mode)?
             }
             Command::SetEgoControl { control, .. } => traffic.set_ego_control(control)?,
+            Command::SetEgoDoor { door, open, .. } => traffic.set_ego_door(door, open)?,
             Command::SyncExternalPose {
                 pose,
                 linear_velocity,

@@ -9,6 +9,22 @@ pub(super) struct Hold {
     pub blocker: Option<u64>,
 }
 
+fn committed_to_cross(
+    distance: f64,
+    overhang: f64,
+    speed: f64,
+    dt: f64,
+    color: Option<SignalColor>,
+) -> bool {
+    // Reserve conflicts for vehicles rolling beyond the braking aim and for
+    // anyone already in the intersection. A car stopped on its own red at
+    // the stripe must not consume the entire opposing protected phase.
+    distance < -0.3
+        && (speed > 0.15
+            || color.is_none_or(|c| c == SignalColor::Green)
+            || past_signal_line(overhang, speed * dt, color))
+}
+
 impl World {
     /// A cycle is evidence of competing reservations, not clearance to move.
     /// Release just one edge, only while its blocker stays stopped. The ordinary
@@ -101,6 +117,7 @@ impl World {
         let lane = &self.map.network.driving_lanes[c.lane_index];
         let (length, width, height) = c.dimensions(self.config);
         let filter = SweptObbSafetyFilter {
+            scenery: Some(&self.map.scenery),
             footprint: Footprint::Rectangle { length, width },
             clearance: Footprint::Rectangle {
                 length: length + 0.2,
@@ -150,8 +167,13 @@ impl World {
             let [next] = lane.successors.as_slice() else {
                 return None;
             };
-            if lane.is_junction_lane
-                || lanes[*next].is_junction_lane
+            // Two consecutive junctions may leave less than a bus length
+            // between their connectors. A driver already on the first
+            // connector can see the departure lane ahead and must start
+            // braking there. Never look through a second connector.
+            if lanes[*next].is_junction_lane
+                || (lane.is_junction_lane
+                    && self.traffic_model() != TrafficModelPreset::MovaraNative)
                 || offset - car.s_along_lane >= horizon
                 || path.is_some_and(|p| p.get(hop) != Some(next))
             {
@@ -167,6 +189,7 @@ impl World {
         cars: &mut [Vehicle],
         occupied: &LaneOccupants,
         signals: &JunctionSignalController,
+        dt: f64,
     ) -> BTreeMap<u64, Hold> {
         let lanes = &self.map.network.driving_lanes;
         let mut pending = Vec::new();
@@ -241,12 +264,25 @@ impl World {
             let length = c.dimensions(self.config).0;
             let stop = offset + self.signal_stop(lane, length);
             let distance = stop - c.s_along_lane;
-            let red = red_or_yellow(lane, signals);
-            let committed = distance < -0.3;
+            let color = aspect(lane, signals);
+            let red = color.is_some_and(|c| c != SignalColor::Green);
+            let overhang = c.s_along_lane - offset - self.signal_line(lane, length);
+            let committed = committed_to_cross(distance, overhang, c.speed, dt, color);
+            // A braking vehicle can overrun its waiting point. An overrun
+            // must not cancel a prior refusal, otherwise it accelerates into
+            // the very stream it was braking for. Retry the same request
+            // until the crossing and its exit actually clear.
+            let waiting = c.junction_grant.is_none()
+                && c.longitudinal_step.as_ref().is_some_and(|step| {
+                    matches!(
+                        step.stop_reason,
+                        Some(StopReason::JunctionQueue | StopReason::BlockedExit)
+                    )
+                });
             let yields = self.signals.lane_signs[next].must_yield(0., lanes[next].length);
             // A yield approach can request a gap before the priority stream
             // comes into range. Recheck while a comfortable stop is possible.
-            if committed
+            if (committed && !waiting)
                 || (front
                     && c.junction_grant == Some(next)
                     && (!yields || distance <= c.speed.powi(2) / (2. * self.apparent_decel(c)))
@@ -274,7 +310,12 @@ impl World {
                 continue;
             }
             pending.push((
-                (red, yields, since.to_bits(), c.id),
+                (
+                    red && !past_signal_line(overhang, c.speed * dt, color),
+                    yields,
+                    since.to_bits(),
+                    c.id,
+                ),
                 i,
                 lane.index,
                 next,
@@ -304,14 +345,35 @@ impl World {
                     if zone.kind == ConflictKind::Merging && zone.my_s_enter > CROSS_LANE_RANGE_M {
                         return None;
                     }
-                    // Reserve the entrance neighborhood only. Long connectors
-                    // may cross several independent queues farther downstream.
+                    // At a wide signalized junction the previous stream can
+                    // still be clearing a crossing in the far half when the
+                    // next receives green. Reserve that crossing even if it
+                    // lies beyond both drivers' current braking distances.
+                    // Do not serialize unrelated downstream junctions or
+                    // parallel traffic on the same approach.
+                    let same_box = zone.kind == ConflictKind::Crossing
+                        && self.traffic_model() == TrafficModelPreset::MovaraNative
+                        && !lanes[other].bicycle_only
+                        && lanes[arm].signal_junction_id.is_some_and(|id| {
+                            lanes[next].junction_id == Some(id)
+                                && lanes[other].junction_id == Some(id)
+                        });
                     let approach = |index: usize| {
-                        (lanes[index].speed_limit.max(5.) * 2.5).min(2. * CROSS_LANE_RANGE_M)
+                        let speed = lanes[index].speed_limit.max(5.);
+                        let distance = (speed * 2.5).min(2. * CROSS_LANE_RANGE_M);
+                        if zone.kind == ConflictKind::Crossing
+                            && self.traffic_model() == TrafficModelPreset::MovaraNative
+                        {
+                            // Include the far lanes of a wide junction when
+                            // a fast approach requires more than 25 m to brake.
+                            distance.max(super::priority::crossing_range(speed, 3.5))
+                        } else {
+                            distance
+                        }
                     };
                     if !lanes[other].is_junction_lane
                         || (signed_priority && zone.kind != ConflictKind::Crossing)
-                        || zone.my_s_enter > approach(next)
+                        || (!same_box && zone.my_s_enter > approach(next))
                     {
                         return None;
                     }
@@ -320,7 +382,8 @@ impl World {
                         .iter()
                         .find(|&&(_, s, speed)| {
                             s <= zone.other_s_exit + 0.5
-                                && (zone.other_s_enter <= approach(other)
+                                && (same_box
+                                    || zone.other_s_enter <= approach(other)
                                     || s + speed * 2.5 + 0.5 >= zone.other_s_enter)
                         })
                         .map(|r| r.0)
@@ -328,9 +391,10 @@ impl World {
                             grants
                                 .get(&other)
                                 .copied()
-                                .filter(|_| zone.other_s_enter <= approach(other))
+                                .filter(|_| same_box || zone.other_s_enter <= approach(other))
                         })
-                });
+                })
+                .or_else(|| self.adjacent_turn_blocker(&cars[i], &lanes[next], occupied, &grants));
             let exit = self.junction_exit_from(&cars[i], arm, next, occupied);
             let exit_open = exit == Exit::Clear;
             if conflict.is_some() || !exit_open {
@@ -364,5 +428,89 @@ impl World {
             }
         }
         holds
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bus_on_a_connector_can_prepare_for_the_next_stop_line() {
+        use crate::simulation::population::{Location, PlacedVehicle, Population};
+        use crate::{RoadNetwork, VehicleModel, WorldConfig, parse_xodr};
+        // Two junction connectors separated by less than one bus length.
+        let mut xml = String::from(r#"<OpenDRIVE><header revMajor="1" revMinor="8"/>"#);
+        for (i, x, len) in [(0, 0., 30.), (1, 30., 26.), (2, 56., 10.2), (3, 66.2, 20.)] {
+            xml.push_str(&format!(r#"<road id="{i}" length="{len}" junction="-1">
+                <planView><geometry s="0" x="{x}" y="0" hdg="0" length="{len}"><line/></geometry></planView>
+                <lanes><laneSection s="0"><right><lane id="-1" type="driving">
+                <width sOffset="0" a="3.5" b="0" c="0" d="0"/>
+                </lane></right></laneSection></lanes></road>"#));
+        }
+        xml.push_str("</OpenDRIVE>");
+        let mut road = RoadNetwork::from_xodr(&parse_xodr(&xml).unwrap(), 2.).unwrap();
+        for (i, lane) in road.driving_lanes.iter_mut().enumerate() {
+            lane.is_junction_lane = i % 2 == 1;
+            if i < 3 {
+                lane.successors.push(i + 1);
+            }
+            if i > 0 {
+                lane.predecessors.push(i - 1);
+            }
+        }
+        let mut population = Population::default();
+        population.vehicles.push(PlacedVehicle {
+            model: Some(VehicleModel::HigerA10),
+            headsign: None,
+            name: "Bus".into(),
+            start: Location {
+                key: road.driving_lanes[0].key.clone(),
+                x: 18.,
+                y: -1.75,
+            },
+            speed_mps: 10.,
+            exit: None,
+            stops: None,
+            curb_stop: None,
+        });
+        let config = WorldConfig {
+            target_vehicle_count: 0,
+            target_pedestrian_count: Some(0),
+            target_cyclist_count: Some(0),
+            traffic_model: TrafficModelPreset::MovaraNative,
+            ..Default::default()
+        };
+        let mut world =
+            World::new_with_population(road, config, 42, vec![], &population, (vec![], 20))
+                .unwrap();
+        assert_eq!(world.approach_sections(&world.vehicles()[0]).count(), 0);
+        for _ in 0..100 {
+            world.step(0.05).unwrap();
+            if world.vehicles()[0].lane_index == 1 {
+                break;
+            }
+        }
+        assert_eq!(world.vehicles()[0].lane_index, 1);
+        let sections = world
+            .approach_sections(&world.vehicles()[0])
+            .map(|(lane, s)| (lane.index, s))
+            .collect::<Vec<_>>();
+        assert_eq!(sections, vec![(2, 26.)]);
+    }
+
+    #[test]
+    fn a_stopped_red_approach_cannot_hold_the_protected_crossing() {
+        use SignalColor::*;
+        // A 0.5 m stand-off. The car stopped 0.4 m beyond the driver's aim.
+        assert!(!committed_to_cross(-0.4, -0.1, 0., 0.05, Some(Red)));
+        assert!(!committed_to_cross(-0.5, 0., 0., 0.05, Some(Yellow)));
+        assert!(committed_to_cross(-0.4, -0.1, 0., 0.05, Some(Green)));
+        assert!(committed_to_cross(-0.4, -0.1, 0., 0.05, None));
+        // Retain protection for an overshoot or a moving straddler.
+        assert!(committed_to_cross(-0.9, 0.4, 0., 0.05, Some(Red)));
+        assert!(committed_to_cross(-0.4, -0.1, 7., 0.05, Some(Red)));
+        assert!(past_signal_line(0.1, 0.36, Some(Yellow)));
+        assert!(!past_signal_line(0.1, 0., Some(Yellow)));
     }
 }

@@ -41,7 +41,14 @@ impl World {
             &mut pedestrians,
             dt,
         )?;
-        let impacts = self.settle_motion(dt, &mut motion, &mut pedestrians, samples)?;
+        let contacts = self.settle_motion(dt, &mut motion, &mut pedestrians, samples)?;
+        if self.pedestrian_model() == crate::simulation::PedestrianModel::MovaraNative {
+            for (previous, person) in self.pedestrians.walkers.iter().zip(&mut pedestrians) {
+                if !self.ego.drives(person.id) {
+                    person.record_walk_motion(previous, dt);
+                }
+            }
+        }
         for car in &mut motion.vehicles {
             car.commit_trip(self, &mut motion.trip_events)?;
         }
@@ -65,7 +72,7 @@ impl World {
         let cyclists =
             self.replenish_cyclists(&mut next_entity_id, &vehicles, cyclists, &pedestrians)?;
 
-        self.update_ego_contact(&vehicles, &cyclists, &pedestrians, &impacts);
+        self.update_ego_contact(&vehicles, &cyclists, &pedestrians, &contacts.impacts);
         // Publish warning lights on the impact tick itself, including external contacts.
         for car in &mut vehicles {
             if car.accident.is_some()
@@ -79,7 +86,8 @@ impl World {
         self.traffic.native_drivers = drivers;
         self.ego = ego;
         self.ego.finish_step(!self.contacts.ego_contacts.is_empty());
-        self.contacts.last_impacts = impacts;
+        self.contacts.last_impacts = contacts.impacts;
+        self.contacts.static_stops = contacts.static_stops;
         self.traffic.trip_events = motion.trip_events;
         self.traffic.entry_rng = entry_rng;
         self.signals.controller = signals;
@@ -92,6 +100,7 @@ impl World {
         self.refresh_ego();
         self.traffic.cyclists = cyclists;
         self.pedestrians.walkers = pedestrians;
+        self.complete_pickups();
         Ok(TrafficStepStats {
             active_count: self.traffic.vehicles.len(),
             spawned_count,
@@ -155,9 +164,9 @@ impl World {
         motion: &mut ProposedMotion,
         pedestrians: &mut [Pedestrian],
         samples: Vec<crate::contact::PoseSample>,
-    ) -> Result<Vec<crate::simulation::ContactImpact>, CoreError> {
+    ) -> Result<crate::simulation::impacts::ResolvedContacts, CoreError> {
         if self.traffic_model() != TrafficModelPreset::MovaraNative && samples.is_empty() {
-            return Ok(Vec::new());
+            return Ok(Default::default());
         }
         let ProposedMotion {
             vehicles,
@@ -170,7 +179,7 @@ impl World {
             despawned_count,
             ..
         } = motion;
-        let impacts = self.resolve_impacts(vehicles, cyclists, pedestrians, paths, dt, samples)?;
+        let contacts = self.resolve_impacts(vehicles, cyclists, pedestrians, paths, dt, samples)?;
         for vehicle in vehicles.iter_mut() {
             let length = vehicle.dimensions(self.config).0;
             if let Some(step) = vehicle
@@ -201,6 +210,7 @@ impl World {
                 }
             }
         }
+        leaving.retain(|id| !contacts.static_stops.contains_key(id));
         if !leaving.is_empty() {
             for car in vehicles
                 .iter()
@@ -212,7 +222,8 @@ impl World {
         let before = vehicles.len();
         vehicles.retain(|car| !leaving.contains(&car.id) || car.accident.is_some());
         *despawned_count += before - vehicles.len();
-        if !impacts.is_empty() || !leaving.is_empty() {
+        if !contacts.impacts.is_empty() || !contacts.static_stops.is_empty() || !leaving.is_empty()
+        {
             occupants.iter_mut().for_each(Vec::clear);
             for v in vehicles.iter().filter(|v| !self.ego.drives(v.id)).chain(
                 cyclists
@@ -222,7 +233,7 @@ impl World {
                 occupy(&self.map.network, occupants, v);
             }
         }
-        Ok(impacts)
+        Ok(contacts)
     }
 
     pub(super) fn update_ego_contact(

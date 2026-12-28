@@ -148,13 +148,16 @@ export function groundNodes(
             .mul(-0.39)
             .add(1),
     )
-    const edgeWidth = fwidth(tile.y).max(0.001)
+    // Furniture occupies the kerb strip. Follow the walking centreline
+    // (including width transitions) so the guide stays between obstacles.
+    const fromGuide = tile.y.sub(tile.z.mul(0.5))
+    const edgeWidth = fwidth(fromGuide).max(0.001)
     const band = smoothstep(
         edgeWidth.negate(),
         edgeWidth,
-        tile.y.sub(0.8).abs().sub(0.15),
+        fromGuide.abs().sub(0.15),
     ).oneMinus()
-    const rib = tile.y.sub(0.65).div(0.075).fract().sub(0.5)
+    const rib = fromGuide.div(0.075).fract().sub(0.5)
     const relief = smoothstep(0.13, 0.22, rib.abs())
         .oneMinus()
         .mul(rib.mul(-1.15).add(0.07))
@@ -164,7 +167,7 @@ export function groundNodes(
         .mul(joint(tile.x.div(0.3)).mul(-0.29).add(1))
     const slab = curb.select(
         granite,
-        mix(brick, tactile, tile.z.greaterThanEqual(1.5).select(band, 0)),
+        mix(brick, tactile, band.mul(smoothstep(1.46, 1.49, tile.z))),
     )
     const paint = attribute('color', 'vec3')
     const asphalt = paint.r.lessThan(0.1)

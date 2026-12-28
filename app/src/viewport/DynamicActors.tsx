@@ -19,6 +19,8 @@ import { recorder } from '@/store/recorder'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { extend, useFrame, type ThreeEvent } from '@react-three/fiber'
 import { VehicleGeometry, WheelGeometry } from './VehicleGeometry'
+import { ContactShade } from './ContactShade'
+import { packColor } from './backpacks'
 import {
     SpotLight,
     MathUtils,
@@ -42,6 +44,7 @@ import { useUI } from '@/store/uiStore'
 import { followEye, indicatorLit, interpolate, observedActor, sampleForRender } from './pose'
 
 const Shell = extend(VehicleGeometry)
+const Shade = extend(ContactShade)
 const Wheel = extend(WheelGeometry)
 const jacket = [
     [0, -0.49],
@@ -73,6 +76,7 @@ const chassis = {
 } satisfies Record<Style, React.JSX.Element>
 const parts = {
     ...chassis,
+    shade: <Shade />,
     jacket: <latheGeometry args={[jacket, 16]} />,
     body: <Shell args={['body']} />,
     cabin: <Shell args={['glass']} />,
@@ -80,6 +84,8 @@ const parts = {
     cylinder: <cylinderGeometry args={[0.5, 0.5, 1, 14]} />,
     rim: <torusGeometry args={[0.458, 0.042, 4, 16]} />,
     wheel: <Wheel args={[false]} />,
+    distant: <boxGeometry />,
+    distantRound: <cylinderGeometry args={[0.5, 0.46, 1, 7]} />,
     lamp: <boxGeometry />,
     limb: <cylinderGeometry args={[0.47, 0.39, 1, 12]} />,
     head: <sphereGeometry args={[0.5, 12, 9]} />,
@@ -91,6 +97,7 @@ const parts = {
 type Part = keyof typeof parts
 const keys = Object.keys(parts) as Part[]
 const capacity = {
+    shade: 7,
     step: 1,
     courier: 1,
     sport: 1,
@@ -104,6 +111,8 @@ const capacity = {
     cylinder: 4,
     rim: 2,
     wheel: 6,
+    distant: 8,
+    distantRound: 5,
     lamp: 10,
     limb: 22,
     head: 19,
@@ -115,6 +124,8 @@ const capacity = {
 const sides = [-1, 1]
 const tandem = [-1, -0.62, 1]
 const neutral = new Color(1, 1, 1)
+const groundShade = new Color('#06090d')
+const packTint = new Color()
 const dark = new Color('#192431'),
     tire = new Color('#16191d')
 const red = new Color(5.4, 0.004, 0.002),
@@ -146,12 +157,17 @@ class Actors {
 
     close = true
     id = 0
+    shoe = (x: number, z: number, length: number, width: number) =>
+        this.add('shade', groundShade, x, 0.033, z, length, 1, width)
+    tireContact = (x: number, z: number, length: number, width: number) =>
+        this.add('shade', groundShade, x, 0.018, z, length, 1, width)
     bind(key: Part, mesh: InstancedMesh | null) {
         if (!mesh) {
             this.meshes.delete(key)
             return
         }
         initInstanceColors(mesh)
+        if (key === 'shade') mesh.raycast = () => {}
         mesh.count = 0
         mesh.instanceMatrix.setUsage(DynamicDrawUsage)
         this.meshes.set(key, mesh)
@@ -183,6 +199,48 @@ class Actors {
         mesh.setColorAt(index, color)
         const ids = this.ids.get(part)
         if (ids) ids[index] = this.id
+    }
+    // Outside the model library's full-detail radius, retain selectable
+    // silhouettes, lights and gait. Never draw thousands of distant wheels,
+    // hands and faces in each shadow cascade.
+    far(e: EntitySnapshot, travel: number, blink: boolean, lowBeam: boolean) {
+        const h = e.height
+        if (e.kind === 'Pedestrian') {
+            const phase = Math.sin(travel * 2 * Math.PI / (h * .79))
+            const pace = Math.min(1,Math.abs(e.speed)) * .32
+            for (const side of sides)
+                this.add('distant', e.id % 3 === 0 ? colors.denim : dark, side * pace * phase * .26,
+                    h*.245, side*.09, .145, h*.49, .15, 0, side * phase * pace)
+            this.add('distantRound', coatColor(e.id),0,h*.657,0,.34,h*.42,.49)
+            this.add('distantRound', hairColors[e.id % hairColors.length],.03,h*.925,0,.22,h*.15,.22)
+            return
+        }
+        if(e.kind==='Cyclist'||motorcycle(e.vehicle_body)) {
+            const powered = e.kind !== 'Cyclist'
+            const r=powered?.25:.32
+            for (const side of sides)
+                this.add('distantRound', tire,side*.57,r,0,r*2,powered?.15:.069,r*2,Math.PI/2)
+            this.add('distant',frameColor(e),0,.53,0,1.21,powered?.45:.17,powered?.46:.16)
+            this.add('distant',dark,-.05,.75,0,.33,.5,.41)
+            this.add('distantRound',coatColor(e.id),-.05,1.164,0,.36,.65,.47,0,-.28)
+            this.add('distantRound',powered?colors.helmet:hairColors[e.id%hairColors.length],.11,1.57,0,.25,.25,.25)
+            return
+        }
+        if (!('Rectangle' in e.footprint)) return
+        const {length:l,width:w}=e.footprint.Rectangle
+        const bus=e.vehicle_body==='CityBus'
+        const paint=bus ? colors.transit : carColor(e.id)
+        const tall=bus || h>2
+        const cabin=tall?l*.987:l*.64
+        this.add('distant',dark,0,h*.2,0,l*.85,h*.39,w*.97)
+        this.add('distant',paint,0,h*.461,0,l,h*.408,w)
+        this.add('distant',dark,tall?0:-l*.052,h*.796,0,cabin,h*.268,w*.918)
+        this.add('distant',paint,tall?0:-l*.056,h*.955,0,cabin*(tall?1:.79),h*.09,w*.9)
+        for(const side of sides){
+            const signal=blink&&(side<0 ? e.left_blinker : e.right_blinker)
+            if (lowBeam||signal) this.add('lamp',signal?amber:whiteLight,l*.5,h*.46,w*.356*side,.048,.118,.32)
+            if (lowBeam||signal||e.brake_light) this.add('lamp',signal?amber:e.brake_light?red:runningLight,-l*.5,h*.5,w*.356*side,.048,.12,.34)
+        }
     }
     // Keep the silhouette and wheelbase of large vehicles while their GLB
     // streams in, and when the user chooses the lightweight renderer.
@@ -722,15 +780,15 @@ class Actors {
         )
         this.add('limb', skin, shoulderX, hip + h * 0.328, 0, 0.133, 0.154, 0.121, 0, -lean)
         this.face(e.id, shoulderX + 0.027, hip + h * 0.41)
-        if (e.id % 3 === 1) {
+        if (e.backpack || e.id % 3 === 1) {
             this.add(
                 'head',
-                dark,
+                e.backpack ? packTint.setHex(packColor(e.id)) : dark,
                 shoulderX * 0.4 - 0.154,
                 hip + h * 0.163,
                 0,
                 0.167,
-                0.414,
+                e.backpack === 'Daypack' ? 0.338 : 0.414,
                 0.346,
                 0,
                 -lean,
@@ -944,23 +1002,31 @@ export function DynamicActors({
     reflections?: WetLights
 }) {
     const folder = useActorFolder((s) => s.folder)
+    const projectId = useUI((s) => s.projectId)
     const quality = usePreferences((s) => s.modelQuality)
     const carlaCars = usePreferences((s) => s.modelQuality === 'bundled' && s.carlaCars)
     const detailedVehicle = usePreferences((s) => s.detailedVehicle) && !carlaCars
     const running = useUI((s) => s.mode === 'drive' || s.mode === 'simulate')
+    // Start lazily, then keep the decoded templates for this project. begin()
+    // drops per-run occupants and skeletons independently of the library.
+    const [libraryRequested, requestLibrary] = useState(running)
+    useEffect(() => {
+        if (running) requestLibrary(true)
+    }, [running])
+    const enabled = libraryRequested || running
     const [models, setModels] = useState<ModelLibrary>()
     const staged = useRef(false)
     useEffect(() => {
         staged.current = false
-        if (quality === 'geometry' || !running) {
+        if (quality === 'geometry' || !enabled) {
             setModels(undefined)
             return
         }
-        const library = new ModelLibrary(folder)
+        const library = new ModelLibrary(folder, projectId)
         setModels(library)
         void library.start(quality === 'bundled')
         return () => library.dispose()
-    }, [quality, running, folder])
+    }, [quality, enabled, folder, projectId])
     const spray = useMemo(tireSpray, [])
     useEffect(() => () => spray.dispose(), [spray])
     const beams = useMemo(lowBeams, [])
@@ -1053,6 +1119,18 @@ export function DynamicActors({
             const modelDistanceSq = root.position.distanceToSquared(destination)
             actors.close = modelDistanceSq < 38 ** 2
             const style = poweredStyle(e)
+            if (distance2 < 145 ** 2) {
+                // The actor transform already follows road grade, bank and curb height.
+                if ('Rectangle' in e.footprint) {
+                    const { length, width } = e.footprint.Rectangle
+                    if (style || e.kind === 'Cyclist')
+                        actors.add('shade', groundShade, 0, 0.018, 0, length * 1.25, 1, 0.56)
+                    else
+                        actors.add('shade', groundShade, 0, 0.018, 0, length + 0.94, 1, width + 0.83)
+                } else if (distance2 >= 42 ** 2) {
+                    actors.add('shade', groundShade, 0, 0.033, 0, 0.74, 1, 0.58)
+                }
+            }
             if ('Rectangle' in e.footprint && e.kind !== 'Cyclist' && !style) {
                 // Reserve one more detailed car for traffic in front of the camera.
                 // Choose next frame's candidate in this pass, favouring the current one.
@@ -1093,6 +1171,11 @@ export function DynamicActors({
                             25 ** 2,
                     detailedVehicle && (e.id === focus || e.id === nearby.current),
                 ) ?? false
+            if (distance2 < 42 ** 2) {
+                if (detailed)
+                    models?.contacts(e.id, e.kind === 'Pedestrian' ? actors.shoe : actors.tireContact)
+                else if (e.kind === 'Pedestrian') actors.shoe(0, 0, 0.74, 0.58)
+            }
             // The eye is inside the car. Keep its light sources, but never draw
             // the exterior shell, driver or selection ring through the windscreen.
             if (
@@ -1108,7 +1191,9 @@ export function DynamicActors({
                     beams.add(root, length, width, e.height, 0, models?.fixtures(e.id)?.origin)
                 continue
             }
-            if (style) {
+            if (!detailed && modelDistanceSq > 180 ** 2 && e.id !== focus) {
+                actors.far(e, travel, blink, lowBeam)
+            } else if (style) {
                 actors.powered(e,style,travel,lowBeam,blink)
                 if (!detailed || models?.bikeFit(e.id)) actors.rider(e,travel,frames[style].fit)
             } else if (e.kind === 'Cyclist' || e.kind === 'Pedestrian') {
@@ -1221,8 +1306,8 @@ export function DynamicActors({
                     ref={refs[i]}
                     frustumCulled={false}
                     args={[undefined, undefined, limit * capacity[key]]}
-                    receiveShadow={key !== 'halo' && key !== 'lamp'}
-                    castShadow={key !== 'halo' && key !== 'lamp'}
+                    receiveShadow={key !== 'halo' && key !== 'lamp' && key !== 'shade'}
+                    castShadow={key !== 'halo' && key !== 'lamp' && key !== 'shade' && !key.startsWith('distant')}
                     onClick={(event) => {
                         const id = actors.ids.get(key)?.[event.instanceId ?? -1]
                         if (!useCamera.getState().street || !id || event.delta > 4) return
@@ -1231,7 +1316,9 @@ export function DynamicActors({
                     }}
                 >
                     {parts[key]}
-                    {key === 'lamp' || key === 'halo' ? (
+                    {key === 'shade' ? (
+                        <meshBasicMaterial vertexColors transparent depthWrite={false} />
+                    ) : key === 'lamp' || key === 'halo' ? (
                         <meshBasicMaterial side={DoubleSide} toneMapped={false} />
                     ) : (
                         <meshStandardMaterial

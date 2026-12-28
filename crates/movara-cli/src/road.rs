@@ -16,6 +16,9 @@ pub enum Road {
         crossing: bool,
         #[arg(long,value_parser=counts)]
         target: Option<[usize; 2]>,
+        /// Edge width in metres (0.1 to 4, or 0 to omit). Local streets allow cycling from 1 m.
+        #[arg(long, default_value_t = 1.8)]
+        auto_shoulder: f64,
         #[arg(long)]
         preview: bool,
     },
@@ -50,6 +53,24 @@ pub enum Road {
         median: f64,
         #[arg(long, default_value = "2", allow_hyphen_values = true)]
         shoulder: f64,
+    },
+    /// Two urban carriageways with cycle tracks, sidewalks and one shared junction.
+    Boulevard {
+        #[arg(long,allow_hyphen_values=true,value_parser=point)]
+        from: [f64; 2],
+        #[arg(long,allow_hyphen_values=true,value_parser=point)]
+        to: [f64; 2],
+        #[arg(long)]
+        lanes: usize,
+        #[arg(long, default_value = "3.5", allow_hyphen_values = true)]
+        width: f64,
+        #[arg(long, default_value = "6", allow_hyphen_values = true)]
+        median: f64,
+        #[arg(long, default_value = "3", allow_hyphen_values = true)]
+        sidewalk: f64,
+        /// Set zero for no cycleway.
+        #[arg(long, default_value = "2.5", allow_hyphen_values = true)]
+        cycleway: f64,
     },
     Ramp {
         #[arg(long)]
@@ -203,6 +224,7 @@ impl Road {
                 lanes,
                 crossing,
                 target,
+                auto_shoulder,
                 preview: p,
             } => {
                 preview = p;
@@ -213,7 +235,16 @@ impl Road {
                     counts: [lanes[1], lanes[0]],
                     crossing,
                     target: target.map(|[l, r]| [r, l]),
-                })
+                });
+                if auto_shoulder != 0. {
+                    edits.push(Edit::AutoShoulders {
+                        id: state["next_road_id"]
+                            .as_str()
+                            .ok_or("Missing next road ID")?
+                            .to_owned(),
+                        width: auto_shoulder,
+                    });
+                }
             }
             Self::Roundabout {
                 center,
@@ -248,6 +279,23 @@ impl Road {
                 width,
                 median,
                 shoulder,
+            }),
+            Self::Boulevard {
+                from,
+                to,
+                lanes,
+                width,
+                median,
+                sidewalk,
+                cycleway,
+            } => edits.push(Edit::CreateDividedStreet {
+                start: from,
+                end: to,
+                lanes,
+                width,
+                median,
+                sidewalk,
+                cycleway,
             }),
             Self::Ramp {
                 road,

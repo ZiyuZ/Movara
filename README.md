@@ -16,6 +16,8 @@ Use the local workbench to share a simulation across windows or control experime
 
 Open the [local workbench](http://127.0.0.1:5173/) and choose a map from the project menu. Press Ctrl+C to stop the services. The [development guide](docs/zh/development.md) covers other ways to start Movara.
 
+Keep your own scenes in [projects/](projects/README.md). The local workbench discovers each project folder automatically. Share a project as a `.movara.zip` file.
+
 ## License
 
 The code is licensed under [Apache License 2.0](LICENSE). See the credits for [CARLA characters and cars](app/public/assets/carla/CREDITS.md) and [CC0 models and textures](app/public/assets/cc0/CREDITS.md).

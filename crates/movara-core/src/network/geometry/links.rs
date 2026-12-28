@@ -8,6 +8,7 @@ pub(crate) fn lane_edges(
     indices: &BTreeMap<LaneKey, usize>,
 ) -> Result<Vec<(usize, usize)>, CoreError> {
     let mut edges = Vec::new();
+    let mut shared_tips = Vec::new();
     let index = |road: &RoadSpec, section_index, spec: &LaneSpec, forward: bool| {
         indices
             .get(&LaneKey {
@@ -164,10 +165,40 @@ pub(crate) fn lane_edges(
                         junction.id, connecting.id, link.to
                     )));
                 };
-                edges.push((
-                    index(incoming, exit, source, forward).expect("driving lane was sampled"),
-                    to,
-                ));
+                let from =
+                    index(incoming, exit, source, forward).expect("driving lane was sampled");
+                edges.push((from, to));
+                if junction.direct {
+                    // A laneLink describes a physical contact and cannot
+                    // name a zero-width end. At a shared tip two paths
+                    // use that same contact. Expand only the narrow end,
+                    // and only after applying the physical link's bans.
+                    let shared = |road: &RoadSpec, i: usize, start: bool| {
+                        let lane = &lanes[i];
+                        let id = lane.taper_lane?;
+                        if id != lane.key.lane_id + lane.key.lane_id.signum() {
+                            return None;
+                        }
+                        let outer = lane_at(road, lane.key.section_index, id).ok()?;
+                        let taper = outer.taper?;
+                        if taper.mode != crate::road_layout::TaperMode::Shared
+                            || (taper.tip == 0.) != start
+                        {
+                            return None;
+                        }
+                        index(
+                            road,
+                            lane.key.section_index,
+                            outer,
+                            lane.road_s_direction > 0.,
+                        )
+                    };
+                    let a = shared(incoming, from, !forward);
+                    let b = shared(connecting, to, start);
+                    if a.is_some() || b.is_some() {
+                        shared_tips.push(((from, to), a, b));
+                    }
+                }
             }
         }
     }
@@ -226,6 +257,20 @@ pub(crate) fn lane_edges(
             if !edges.iter().any(|&(a, _)| a == from) {
                 return Err(map_error("Keep at least one exit open per approach"));
             }
+        }
+    }
+    for ((from, to), a, b) in shared_tips {
+        if blocked.contains(&(from, to)) {
+            continue;
+        }
+        if let Some(i) = a {
+            edges.push((i, to));
+        }
+        if let Some(j) = b {
+            edges.push((from, j));
+        }
+        if let (Some(i), Some(j)) = (a, b) {
+            edges.push((i, j));
         }
     }
     Ok(edges)

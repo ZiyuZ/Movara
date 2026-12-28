@@ -95,6 +95,10 @@ export function SpeedBoards({ editor, road: r }: { editor: RoadEditor; road: Roa
                 <p className="field-note">{t('Sign help')}</p>
                 {boards.map((b, i) => {
                     const change = (v: Partial<SpeedBoard>) => save(boards.with(i, { ...b, ...v }))
+                    const lanes = r.lanes.filter((lane) => Math.sign(lane) === b.side)
+                    const ranges = b.validity ?? []
+                    const affects = (lane: number) =>
+                        ranges.some(([lo, hi]) => lo <= lane && lane <= hi)
                     return (
                         <div key={i} className="library-row">
                             <div className="flex items-center justify-between">
@@ -141,7 +145,61 @@ export function SpeedBoards({ editor, road: r }: { editor: RoadEditor; road: Roa
                                 choices={choices}
                                 value={String(b.side)}
                                 display={sideName}
-                                set={(k) => change({ side: Number(k) })}
+                                set={(k) => {
+                                    const side = Number(k)
+                                    const validity: SpeedBoard['validity'] = ranges.map(
+                                        ([lo, hi]) => [-hi, -lo],
+                                    )
+                                    if (b.side !== side)
+                                        change({
+                                            side,
+                                            validity: validity.every(
+                                                ([lo, hi]) =>
+                                                    r.lanes.includes(lo) && r.lanes.includes(hi),
+                                            )
+                                                ? validity
+                                                : [],
+                                        })
+                                }}
+                            />
+                            <div className="field">
+                                <span>{t('Applies to lanes')}</span>
+                                <div className="flex flex-wrap justify-end gap-1">
+                                    <Button
+                                        size="xs"
+                                        variant={!ranges.length ? 'default' : 'outline'}
+                                        aria-pressed={!ranges.length}
+                                        onClick={() => change({ validity: [] })}
+                                    >
+                                        {t('All lanes')}
+                                    </Button>
+                                    {lanes.map((lane) => (
+                                        <Button
+                                            key={lane}
+                                            size="xs"
+                                            variant={affects(lane) ? 'default' : 'outline'}
+                                            aria-pressed={affects(lane)}
+                                            aria-label={t('Lane ID') + ' ' + lane}
+                                            onClick={() =>
+                                                change({
+                                                    validity: lanes
+                                                        .filter((n) => affects(n) !== (n === lane))
+                                                        .map((n) => [n, n]),
+                                                })
+                                            }
+                                        >
+                                            {lane}
+                                        </Button>
+                                    ))}
+                                </div>
+                            </div>
+                            <Numeric
+                                label={t('Sign centre height')}
+                                value={b.height_m ?? 2.36}
+                                min={0.01}
+                                unit="m"
+                                step={0.05}
+                                set={(height_m) => change({ height_m })}
                             />
                             {b.kph !== null && (
                                 <Numeric

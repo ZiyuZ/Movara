@@ -16,6 +16,15 @@ use std::{
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PlannedFlow {
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<movara_core::VehicleModel>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional, type = "string"))]
+    pub headsign: Option<movara_core::Headsign>,
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stops: Option<Vec<movara_core::simulation::demand::FlowStop>>,
     pub entry: LaneKey,
     pub exit: LaneKey,
     pub rate: u32,
@@ -66,8 +75,71 @@ pub struct WeatherPreset {
 
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GuideAction {
+    Straight,
+    Left,
+    Right,
+    MergeLeft,
+    MergeRight,
+    Stop,
+    Finish,
+}
+
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DriveCue {
+    /// Distance along the polyline in metres from its first point.
+    pub at_m: f64,
+    pub action: GuideAction,
+    pub label: String,
+}
+
+/// Optional directions for a human driver. Coordinates are local map metres.
+/// Independent of the traffic router so the driver can leave the route at will.
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DriveGuide {
+    pub points: Vec<[f64; 2]>,
+    pub cues: Vec<DriveCue>,
+}
+
+impl DriveGuide {
+    fn validate(&self) -> Result<(), CoreError> {
+        let mut length = 0.;
+        for pair in self.points.windows(2) {
+            let distance = (pair[1][0] - pair[0][0]).hypot(pair[1][1] - pair[0][1]);
+            if distance < 0.001 {
+                return Err(invalid("Remove duplicate points from the driving route"));
+            }
+            length += distance;
+        }
+        if !length.is_finite() || length < 1. {
+            return Err(invalid("Draw a driving route at least one metre long"));
+        }
+        let mut previous = -1.;
+        for cue in &self.cues {
+            if cue.label.trim().is_empty()
+                || !(0.0..=length + 0.01).contains(&cue.at_m)
+                || cue.at_m <= previous
+            {
+                return Err(invalid(
+                    "Place named driving directions in order along the route",
+                ));
+            }
+            previous = cue.at_m;
+        }
+        Ok(())
+    }
+}
+
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TrafficPlan {
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guide: Option<DriveGuide>,
     #[serde(default)]
     pub population: movara_core::simulation::population::Population,
     #[serde(default)]
@@ -108,6 +180,7 @@ impl Default for TrafficPlan {
     fn default() -> Self {
         Self {
             name: "Plan 1".into(),
+            guide: None,
             presets: vec![],
             events: vec![],
             population: Default::default(),
@@ -167,6 +240,9 @@ impl TrafficPlan {
             .iter()
             .map(|f| {
                 Ok(Flow {
+                    model: f.model,
+                    headsign: f.headsign,
+                    stops: f.stops.clone().unwrap_or_default(),
                     entry: resolve(&f.entry)?,
                     exit: resolve(&f.exit)?,
                     rate: f.rate,
@@ -261,11 +337,14 @@ impl TrafficPlanSet {
         }
         let mut names = BTreeSet::new();
         for p in &self.plans {
+            if let Some(guide) = &p.guide {
+                guide.validate()?;
+            }
             if p.name.trim().is_empty() || !names.insert(p.name.trim()) {
                 return Err(invalid("Choose a unique plan name"));
             }
-            if p.cars > 100 {
-                return Err(invalid("Choose at most 100 vehicles"));
+            if p.cars > 1_000 {
+                return Err(invalid("Choose at most 1000 vehicles"));
             }
             if p.pedestrians.is_some_and(|n| n > 300) {
                 return Err(invalid("Choose at most 300 pedestrians"));
@@ -299,6 +378,14 @@ impl TrafficPlanSet {
             }
             let mut pairs = BTreeSet::new();
             for f in &p.flows {
+                if f.stops.as_ref().is_some_and(|points| {
+                    (!points.is_empty() && f.policy != RoutePolicy::Fixed)
+                        || points.iter().any(|point| !point.valid_duration())
+                }) {
+                    return Err(invalid(
+                        "Passenger stops require a fixed route and a valid duration",
+                    ));
+                }
                 if !(1..=180000).contains(&f.rate) {
                     return Err(invalid(
                         "Choose a positive flow up to one vehicle per simulation step",
@@ -307,7 +394,7 @@ impl TrafficPlanSet {
                 if !pairs.insert((&f.entry, &f.exit, f.policy)) {
                     return Err(invalid("Duplicate entry, exit and routing policy"));
                 }
-                if p.model == TrafficModelPreset::CarlaTm && f.policy == RoutePolicy::Adaptive {
+                if p.model == TrafficModelPreset::CarlaTm && f.policy != RoutePolicy::Fixed {
                     return Err(invalid("CARLA TM requires fixed routes"));
                 }
             }
@@ -342,6 +429,9 @@ impl PlanHistory {
 impl PlanHistory {
     pub fn traffic_plans(&self) -> &TrafficPlanSet {
         &self.current
+    }
+    pub fn has_drive_guides(&self) -> bool {
+        self.current.plans.iter().any(|p| p.guide.is_some())
     }
     pub fn plan_history(&self) -> (bool, bool) {
         (!self.undo.is_empty(), !self.redo.is_empty())
@@ -400,5 +490,19 @@ impl RoadProject {
     }
     pub fn move_plan_history(&mut self, redo: bool) -> Result<(), CoreError> {
         self.traffic.move_plan_history(redo)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn large_district_plan_can_start_with_hundreds_of_cars() {
+        let mut set = TrafficPlanSet::default();
+        set.plans[0].cars = 1_000;
+        set.validate().unwrap();
+        set.plans[0].cars = 1_001;
+        assert!(set.validate().is_err());
     }
 }

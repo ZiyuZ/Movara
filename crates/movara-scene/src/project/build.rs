@@ -49,12 +49,14 @@ impl SceneBuild {
     fn new(
         base: ProjectRevision,
         source: &ProjectLayout,
+        static_objects: &[movara_core::StaticObject],
         resolved: movara_core::RoadLayout,
         spans: BTreeMap<String, RoadSpan>,
         network: Option<RoadNetwork>,
     ) -> Result<Self, CoreError> {
         let mut network = network;
         if let Some(net) = &mut network {
+            net.static_objects.extend_from_slice(static_objects);
             crate::compile::guardrails::build(source, &resolved, &spans, net);
         }
         let topology = SceneTopology::new(source, &resolved, &spans, network.as_ref())?;
@@ -97,7 +99,14 @@ impl RoadProject {
             }
         }
         let network = compile_layout(&self.layout, &resolved)?;
-        SceneBuild::new(self.base(), &self.layout, resolved, spans, network)
+        SceneBuild::new(
+            self.base(),
+            &self.layout,
+            &self.static_objects,
+            resolved,
+            spans,
+            network,
+        )
     }
 
     /// Compile a private candidate before advancing either history stack.
@@ -269,6 +278,7 @@ impl RoadProject {
                 revision,
             },
             &layout,
+            &self.static_objects,
             resolved,
             spans,
             network,

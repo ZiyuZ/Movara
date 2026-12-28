@@ -19,18 +19,22 @@ pub use compile::{
 };
 pub use exchange::XodrExport;
 pub use project::traffic::{
-    DriverSettings, PlanHistory, PlannedFlow, TrafficPlan, TrafficPlanSet, WeatherPreset,
+    DriveCue, DriveGuide, DriverSettings, GuideAction, PlanHistory, PlannedFlow, TrafficPlan,
+    TrafficPlanSet, WeatherPreset,
 };
 pub use project::{
     AccessMovement, AccessPreview, ArmBinding, FitReport, LaneInterval, LaneLocation, LanePort,
     LaneReview, LayoutEdit, MovementBinding, ProfileGuide, ProjectAction, ProjectRevision,
     RoadObjectSettings, RoadProject, RoadSettings, RuleProposal, RuleStatus, SceneBuild,
     SceneTopology, SignalBinding, SignalSettings, TaperProfile, TaperReview, TurnAdjustment,
-    curved_road, initial_controls,
+    Viewpoint, curved_road, initial_controls,
 };
 
 use movara_core::{CoreError, RoadNetwork, parse_xodr_file};
 use std::{fs, path::Path};
+
+/// Per side on ordinary editable axes. Biking lanes and sidewalks are additional.
+const MAX_DRIVING_LANES: usize = 8;
 
 fn invalid(reason: impl ToString) -> CoreError {
     CoreError::MapValidation {

@@ -1,17 +1,21 @@
+import { lampSeconds, digitMask } from './signalCountdown'
 import { lightState, type Lights } from '@/traffic/signalPreview'
-import { poleSites } from './signalSites'
+import { cycleHeads, mastSite, poleSites, type SignalStyle } from './signalSites'
+import { signMount, signProfile, signPrint, signTray } from './streetSigns'
+import type { BufferGeometry } from 'three'
 import { initInstanceColors } from './instanceColors'
 import { useLayoutEffect, useMemo, useRef, type ReactNode } from 'react'
 import { useFrame } from '@react-three/fiber'
-import { Color, DoubleSide, InstancedMesh, Object3D, Vector3, type Matrix4 } from 'three'
+import { Color, DoubleSide, InstancedMesh, Object3D, Shape, Vector3, type Matrix4 } from 'three'
 import { staticFace, type SignFace } from './signFaces'
-import type { SignalColor } from '@/generated'
+import type { SignalColor, SignalGroup } from '@/generated'
 import { useUI } from '@/store/uiStore'
 import { useCamera } from '@/store/camera'
 import { frameBuffer } from '@/store/frameBuffer'
 import { useSignals, pick, phase } from './signals'
 import { FaceMaterial } from './signFaces'
 import { crossingLamps, walkColor } from './Crossings'
+import { toThree } from '@/lib/coords'
 import type { MapProps } from './RoadNetworkMesh'
 
 const colors = {
@@ -26,40 +30,79 @@ function Batch({
     items,
     name,
     children,
+    geometry,
 }: {
+    geometry?: BufferGeometry
     items: Instance[]
     name: string
     children: ReactNode
 }) {
     const mesh = useRef<InstancedMesh>(null)
     const active = useCamera((s) => s.street)
+    const batch = useMemo(() => ({
+        eye: new Vector3(Infinity, 0, 0),
+        probe: new Vector3(),
+        visible: items.slice(),
+        lights: null as Lights | undefined | null,
+    }), [items])
     useLayoutEffect(() => {
         const m = mesh.current
         if (!m) return
+        batch.eye.x = Infinity
+        batch.lights = null
+        batch.visible = items.slice()
+        m.count = items.length
         if (items[0]?.light) initInstanceColors(m)
+        m.instanceMatrix.clearUpdateRanges()
         items.forEach(({ matrix }, i) => m.setMatrixAt(i, matrix))
         m.instanceMatrix.needsUpdate = true
         m.computeBoundingSphere()
-    }, [items])
-    useFrame(() => {
-        if (!active || !items[0]?.light || !mesh.current) return
+    }, [items, batch])
+    useFrame(({camera}) => {
+        const m = mesh.current
+        if (!m || !active) return
+        // A metropolitan map can have thousands of LED segments. Compact
+        // visible instances together, retaining the matching junction IDs
+        // for picking as well as the live colour callbacks.
+        if (items.length > 128 && batch.eye.distanceToSquared(camera.position) > 144) {
+            const range = name === 'countdowns' || name === 'visors' || name === 'rims' ? 240 : 540
+            batch.eye.copy(camera.position)
+            batch.visible.length = 0
+            m.count = 0
+            for (const entry of items) {
+                if (batch.probe.setFromMatrixPosition(entry.matrix).distanceToSquared(batch.eye) > range ** 2)
+                    continue
+                m.setMatrixAt(m.count++, entry.matrix)
+                batch.visible.push(entry)
+            }
+            m.instanceMatrix.clearUpdateRanges()
+            m.instanceMatrix.addUpdateRange(0, m.count * 16)
+            m.instanceMatrix.needsUpdate = true
+            batch.lights = null
+        }
+        if (!items[0]?.light || !m.count) return
         const mode = useUI.getState().mode
         const snap = lightState(
             mode,
             mode === 'drive' || mode === 'simulate' ? frameBuffer.latest()?.snapshot : undefined,
         )
-        const m = mesh.current
-        for (let i = 0; i < items.length; i++) m.setColorAt(i, items[i].light!(snap))
-        if (m.instanceColor) m.instanceColor.needsUpdate = true
+        if (snap === batch.lights) return
+        batch.lights = snap
+        for (let i = 0; i < m.count; i++) m.setColorAt(i, batch.visible[i].light!(snap))
+        if (m.instanceColor) {
+            m.instanceColor.clearUpdateRanges()
+            m.instanceColor.addUpdateRange(0, m.count * 3)
+            m.instanceColor.needsUpdate = true
+        }
     })
     if (!items.length) return null
     return (
         <instancedMesh
             ref={mesh}
             name={name}
-            args={[undefined, undefined, items.length]}
+            args={[geometry, undefined, items.length]}
             castShadow={!items[0].light}
-            onClick={active ? (e) => pick(e, items[e.instanceId ?? -1]?.id) : undefined}
+            onClick={active ? (e) => pick(e, batch.visible[e.instanceId ?? -1]?.id) : undefined}
         >
             {children}
         </instancedMesh>
@@ -67,14 +110,27 @@ function Batch({
 }
 
 type Fixture = ReturnType<typeof useSignals>['fixtures'][number]
-function equipment(props: MapProps, fixtures: Fixture[]) {
+const arrow = new Shape()
+arrow.moveTo(-1, 0)
+for (const [x, y] of [[-0.14, 0.84], [-0.14, 0.28], [0.9, 0.28], [0.9, -0.28], [-0.14, -0.28], [-0.14, -0.84]])
+    arrow.lineTo(x, y)
+arrow.closePath()
+
+function equipment(props: MapProps, fixtures: Fixture[], style?: SignalStyle, detailed = true) {
+    const local = style?.countdowns
     const poles: Instance[] = [],
         boxes: Instance[] = [],
         visors: Instance[] = [],
         lenses: Instance[] = [],
+        turns: Instance[] = [],
+        panels: Instance[] = [],
+        leds: Instance[] = [],
+        rims: Instance[] = [],
+        cycle: Instance[] = [],
         walk: Instance[] = [],
         wait: Instance[] = []
-    const signs: { face: SignFace; p: Vector3; rotation: number; id?: number }[] = []
+    const signs = new Map<string, { face: SignFace; items: Instance[] }>()
+    const trays = new Map<number, Instance[]>()
     const root = new Object3D(),
         part = new Object3D()
     let owner: number | undefined
@@ -107,6 +163,42 @@ function equipment(props: MapProps, fixtures: Fixture[]) {
         add(poles, 0, 0.065, 0, d * 2.45, 0.13, d * 2.45)
         add(poles, 0, 0.18, 0, d * 1.52, 0.15, d * 1.52)
     }
+    function counter(
+        id: number,
+        group: SignalGroup,
+        left: boolean,
+        x: number,
+        y: number,
+        z: number,
+        scale: number,
+        color: (snap?: Lights) => SignalColor | undefined,
+    ) {
+        add(boxes, x, y, z, 1.26 * scale, 0.97 * scale, 0.19)
+        add(boxes, x, y + 0.5 * scale, z + 0.09, 1.31 * scale, 0.045, 0.36)
+        // Compute one reading per display per simulation snapshot, including replay.
+        let previous: Lights | undefined
+        let mask = 0
+        let lit = off
+        for (let digit = 0; digit < 2; digit++) {
+            const cx = x + (digit ? -0.29 : 0.29) * scale
+            const positions = [[0, 1], [1, 0.5], [1, -0.5], [0, -1], [-1, -0.5], [-1, 0.5], [0, 0]]
+            for (const [index, [a, b]] of positions.entries()) {
+                const bit = 1 << (index + digit * 7)
+                const light = (snap?: Lights) => {
+                    if (snap !== previous) {
+                        previous = snap
+                        const j = snap?.junction_signals.find((j) => j.junction_id === id)
+                        const c = color(snap)
+                        lit = c ? colors[c] : off
+                        mask = j && c ? digitMask(lampSeconds(j, group, left, c)) : 0
+                    }
+                    return mask & bit ? lit : off
+                }
+                add(leds, cx + a * 0.196 * scale, y + b * 0.362 * scale, z + 0.099,
+                    (a ? 0.086 : 0.355) * scale, (a ? 0.318 : 0.086) * scale, 1, light)
+            }
+        }
+    }
     function head(
         f: Fixture,
         x: number,
@@ -114,84 +206,155 @@ function equipment(props: MapProps, fixtures: Fixture[]) {
         k: number,
         lane?: import('@/generated').SignalLane,
     ) {
+        if (local && detailed) {
+            add(panels, x, h, 0.01, 0.60 * k, 1.42 * k, 0.06)
+            add(boxes, x, h, 0.05, 0.56 * k, 1.38 * k, 0.06)
+        }
         add(boxes, x, h, 0.14, 0.48 * k, 1.28 * k, 0.3)
         for (const [i, name] of bulbs.entries()) {
             const y = h + (1 - i) * 0.396 * k
             add(visors, x, y, 0.29 + 0.068 * k, k, k, k)
-            add(lenses, x, y, 0.298, 0.16 * k, 0.16 * k, 1, (snap) =>
+            const turn = local && lane?.left_turn_only
+            if (local && detailed) add(rims, x, y, 0.294, 0.19 * k, 0.19 * k, 1)
+            const size = (turn ? 0.18 : local ? 0.172 : 0.16) * k
+            add(turn ? turns : lenses, x, y, 0.298, size, size, 1, (snap) =>
                 phase(f.s, f.id, snap, lane?.left_turn_only, lane?.key) === name
                     ? colors[name]
                     : off,
             )
         }
     }
-    const mount = poleSites(props.view, props.center)
+    // A compiled site is also a physical obstacle. Do not shift it a
+    // second time in the renderer. Keep local placement for old views.
+    const posts = props.view.street_posts
+    const mount: ReturnType<typeof poleSites> = posts
+        ? () => undefined
+        : poleSites(props.view, props.center)
     for (const f of fixtures) {
         const { s, p, id } = f
+        const post = posts?.roadside[f.index]
         if (!s.dynamic) {
             const face = staticFace(s)
             if (!face) continue
-            const site = mount(p)
+            const site = post ? toThree(post).sub(props.center) : mount(p, { placement: 'sign' })
             if (!site) continue
             base(site, s.heading, id)
             const height = s.z_offset || 2.36
-            pole(height, 0.091)
-            signs.push({
-                face,
-                p: site.clone().setY(site.y + height),
-                rotation: root.rotation.y,
-                id,
-            })
+            const { sides, diameter, backing, key } = signProfile(face)
+            const plate = trays.get(sides) ?? []
+            trays.set(sides, plate)
+            const artwork = signs.get(key) ?? { face, items: [] }
+            signs.set(key, artwork)
+            pole(height + 0.2, signMount.postDiameter)
+            for (const dy of [-0.15, 0.15]) {
+                add(panels, 0, height + dy, signMount.bracketCenter, 0.44, 0.054, signMount.bracketDepth)
+            }
+            add(plate, 0, height, signMount.trayCenter, backing, backing, 1)
+            add(artwork.items, 0, height, signMount.print, diameter, diameter, 1)
             continue
         }
         const junction = id === undefined ? undefined : props.view.junction_centers[id]
         const a = Math.cos(s.heading),
             b = Math.sin(s.heading)
-        const reach = junction
-            ? (junction.x - s.position.x) * a + (junction.y - s.position.y) * b
-            : 0
-        const lanes = (s.approach_lanes ?? []).map(
+        const offsets = (s.approach_lanes ?? []).map(
             ({ position: v }) => (v.x - s.position.x) * b - (v.y - s.position.y) * a,
         )
-        const opposing = fixtures.find(
-            (o) => o.id === id && o.s.dynamic && Math.cos(o.s.heading - s.heading) < -0.94,
-        )
-        let site: Vector3 | undefined
-        if (reach >= 3 && reach <= 80 && lanes.length >= 2 && s.z_offset <= 4) {
-            const span = opposing
-                ? (opposing.s.position.x - s.position.x) * a +
-                  (opposing.s.position.y - s.position.y) * b
-                : 2 * reach
-            const far = Math.max(reach, span - 4.9)
-            const target = new Vector3(p.x + far * a, opposing?.p.y ?? p.y, p.z - far * b)
-            site = mount(target, s.heading)
-        }
-        if (!site) {
-            const near = mount(p)
+        const support = !posts || s.mast ? mastSite(f, junction, fixtures, mount, style) : undefined
+        if (!support) {
+            const near = post ? toThree(post).sub(props.center) : mount(p)
             if (!near) continue
             base(near, s.heading, id)
             pole(f.height, 0.134)
-            head(f, 0, f.height, 1, s.approach_lanes?.[0])
+            const lane = s.approach_lanes?.[0]
+            head(f, 0, f.height, 1, lane)
+            if (local && id != null && s.signal_group) {
+                counter(id, s.signal_group, !!lane?.left_turn_only, 0, f.height - 1.06, 0.16, 0.56,
+                    (snap) => phase(s, id, snap, lane?.left_turn_only, lane?.key))
+            }
             continue
         }
-        // Rebase the suspended heads so they remain above the incoming lane axes.
-        const shift = (site.x - p.x) * b + (site.z - p.z) * a
-        for (let i = 0; i < lanes.length; i++) lanes[i] -= shift
-        base(site, s.heading, id)
-        pole(7.05, 0.215)
-        const start = Math.min(0, ...lanes) - 0.28,
-            end = Math.max(0, ...lanes) + 0.28
-        add(poles, (start + end) / 2, 6.93, 0, 0.18, end - start, 0.18, undefined, Math.PI / 2)
-        for (const [i, x] of lanes.entries()) {
-            add(poles, x, 6.57, 0, 0.084, 0.7, 0.084)
-            head(f, x, 6.05, 1.12, s.approach_lanes?.[i])
+        const beams = [support]
+        if (support.repeater) beams.push({ site: support.repeater, suspension: 0 })
+        for (const { site, suspension } of beams) {
+            const height = s.mast?.head_height ?? 6.05
+            // Both beams project the same lane centres onto their own support.
+            const shift = (site.x - p.x) * b + (site.z - p.z) * a
+            const lanes = offsets.map((offset) => offset - shift)
+            base(site, s.heading, id)
+            const xs = suspension ? lanes : [0, ...lanes]
+            const start = Math.min(...xs) - 0.28,
+                end = Math.max(...xs) + (suspension ? 1.87 : 0.28)
+            if (!suspension) pole(7.05, 0.215)
+            else {
+                for (const x of [start + 0.5, (start + end) / 2, end - 0.5]) {
+                    add(poles, x, (suspension + 6.93) / 2, 0, 0.195, suspension - 6.93, 0.195)
+                    add(boxes, x, suspension - 0.07, 0, 0.54, 0.18, 0.47)
+                }
+            }
+            add(poles, (start + end) / 2, 6.93, 0, 0.18, end - start, 0.18, undefined, Math.PI / 2)
+            if (local && id != null && s.signal_group) {
+                if (detailed) {
+                    add(poles, (start + end) / 2, 7.36, 0, 0.09, end - start, 0.09, undefined, Math.PI / 2)
+                    if (!suspension) add(poles, 0, 7.23, 0, 0.19, 0.54, 0.19)
+                    for (let x = start + 0.5; x < end; x += 1.5)
+                        add(poles, x, 7.14, 0, 0.055, 0.66, 0.055, undefined, Math.PI / 4)
+                }
+                for (const left of [true, false]) {
+                    const i = s.approach_lanes?.findIndex((lane) => lane.left_turn_only === left) ?? -1
+                    if (i < 0) continue
+                    const lane = s.approach_lanes![i]
+                    const x = lanes[i] + 1.22
+                    add(poles, x, 6.61, 0, 0.08, 0.7, 0.08)
+                    counter(id, s.signal_group, left, x, height, 0.14, 1.08,
+                        (snap) => phase(s, id, snap, left, lane.key))
+                }
+            }
+            for (const [i, x] of lanes.entries()) {
+                add(poles, x, 6.57, 0, 0.084, 0.7, 0.084)
+                head(f, x, height, 1.12, s.approach_lanes?.[i])
+            }
+        }
+    }
+    if (posts || (local && style?.country === 'CN')) {
+        const cycleLane=cycleHeads(props.view)
+        for (const { s, id, p, index } of fixtures) {
+            const lane=cycleLane(s)
+            if (!lane || id==null || !s.signal_group)continue
+            const post = posts?.cycle[index]
+            const site = post
+                ? toThree(post).sub(props.center)
+                : mount(new Vector3(p.x+6.4*Math.cos(s.heading),p.y,p.z-6.4*Math.sin(s.heading)), { placement: 'curb' })
+                    ?? mount(p, { placement: 'curb' })
+            if(!site)continue
+            base(site,s.heading,id)
+            pole(3.28,.116)
+            add(boxes,0,3.04,.096,.49,1.38,.19)
+            const reading=(snap?:Lights)=>phase(s,id,snap,false,lane)
+            for(const [i,name] of bulbs.entries()){
+                const y=3.04+(1-i)*.417
+                add(cycle,0,y,.199,.397,.397,1,(snap)=>reading(snap)===name?colors[name]:off)
+                add(boxes,0,y+.199,.253,.48,.017,.17)
+            }
+            if (local) counter(id,s.signal_group,false,0,2.045,.109,.485,reading)
         }
     }
     for (const l of crossingLamps(props.view, props.center)) {
-        const site = mount(l.p)
+        const site = posts ? l.p : mount(l.p)
         if (!site) continue
         base(site, l.heading, l.id)
-        pole(2.35, 0.098)
+        if (local && l.group) {
+            const at = props.view.junction_centers[l.id]
+            const tower = detailed && at && Array.isArray(style.towers) && style.towers.some(([x,y]) => Math.hypot(at.x-x,at.y-y) < 10)
+            if (tower) {
+                add(panels, 0, 1.54, -0.04, 0.64, 3.08, 0.38)
+                add(boxes, 0, 1.54, 0.092, 0.56, 3, 0.16)
+                for (const side of [-1, 1])
+                    add(leds, side * 0.29, 1.56, 0.184, 0.041, 2.88, 1, (snap) =>
+                        { const c=walkColor(l, snap); return c ? colors[c] : off })
+                add(rims, 0, 2.89, 0.192, 0.064, 0.064, 1)
+            } else pole(2.35, 0.098)
+            counter(l.id, l.group, false, 0, 1.65, 0.137, 0.43, (snap) => walkColor(l, snap))
+        } else pole(2.35, 0.098)
         add(boxes, 0, 2.34, 0.08, 0.43, 0.86, 0.21)
         for (const red of [true, false]) {
             const y = red ? 2.54 : 2.14
@@ -205,18 +368,33 @@ function equipment(props: MapProps, fixtures: Fixture[]) {
             add(boxes, 0, y + 0.192, 0.242, 0.423, 0.02, 0.14)
         }
     }
-    return { poles, boxes, visors, lenses, signs, wait, walk }
+    return { poles, boxes, visors, lenses, trays, signs, wait, walk, cycle, leds, turns, panels, rims }
 }
 
-export function TrafficSignals(props: MapProps) {
+export function TrafficSignals(props: MapProps & { style?: SignalStyle; detailed: boolean }) {
     const { fixtures } = useSignals(props)
-    const active = useCamera((s) => s.street)
-    const parts = useMemo(() => equipment(props, fixtures), [props.view, props.center, fixtures])
+    const parts = useMemo(() => equipment(props, fixtures, props.style, props.detailed), [props.view, props.center, fixtures, props.style, props.detailed])
     return (
         <>
             <Batch name="masts" items={parts.poles}>
                 <cylinderGeometry args={[0.5, 0.5, 1, 12]} />
                 <meshStandardMaterial color="#acb5ba" metalness={0.48} roughness={0.52} />
+            </Batch>
+            <Batch name="signal surrounds" items={parts.panels}>
+                <boxGeometry />
+                <meshStandardMaterial color="#d3d9dc" metalness={0.35} roughness={0.5} />
+            </Batch>
+            <Batch name="rims" items={parts.rims}>
+                <circleGeometry args={[1, 24]} />
+                <meshStandardMaterial color="#080e13" />
+            </Batch>
+            <Batch name="left arrows" items={parts.turns}>
+                <shapeGeometry args={[arrow]} />
+                <meshBasicMaterial toneMapped={false} />
+            </Batch>
+            <Batch name="countdowns" items={parts.leds}>
+                <planeGeometry />
+                <meshBasicMaterial toneMapped={false} />
             </Batch>
             <Batch name="housings" items={parts.boxes}>
                 <boxGeometry />
@@ -232,58 +410,30 @@ export function TrafficSignals(props: MapProps) {
                 <circleGeometry args={[1, 32]} />
                 <meshBasicMaterial toneMapped={false} />
             </Batch>
+            <Batch name="cycle heads" items={parts.cycle}>
+                <planeGeometry/>
+                <FaceMaterial face={{kind:'cycle_lamp'}}/>
+            </Batch>
             {(['wait', 'walk'] as const).map((kind) => (
                 <Batch key={kind} name={kind} items={parts[kind]}>
                     <planeGeometry />
                     <FaceMaterial face={{ kind }} />
                 </Batch>
             ))}
-            {parts.signs.map(({ p, rotation, id, face }, i) => {
-                const sides =
-                    face.kind === 'stop'
-                        ? 8
-                        : face.kind === 'yield'
-                          ? 3
-                          : ['parking', 'pedestrian_crossing'].includes(face.kind)
-                            ? 4
-                            : 64
-                const angle =
-                    sides === 3
-                        ? Math.PI / 2
-                        : sides === 8
-                          ? Math.PI / 8
-                          : sides === 4
-                            ? Math.PI / 4
-                            : 0
-                const radius = sides === 3 ? 0.66 : 0.51
-                return (
-                    <group
-                        key={i}
-                        position={p}
-                        rotation-y={rotation}
-                        onClick={active ? (e) => pick(e, id) : undefined}
-                    >
-                        <mesh position-z={0.075} castShadow>
-                            <circleGeometry
-                                args={[
-                                    (radius + 0.01) * (sides === 4 ? Math.SQRT2 : 1),
-                                    sides,
-                                    angle,
-                                ]}
-                            />
-                            <meshStandardMaterial
-                                color="#c7cfd4"
-                                metalness={0.32}
-                                side={DoubleSide}
-                            />
-                        </mesh>
-                        <mesh position-z={0.082}>
-                            <planeGeometry args={[radius * 2, radius * 2]} />
-                            <FaceMaterial face={face} />
-                        </mesh>
-                    </group>
-                )
-            })}
+            {Array.from(parts.trays, ([sides, items]) => (
+                <Batch key={sides} items={items} name="sign trays" geometry={signTray(sides)}>
+                    <meshStandardMaterial color="#c7cfd4" metalness={0.32} roughness={0.52} />
+                </Batch>
+            ))}
+            {Array.from(parts.signs, ([key, { face, items }]) => (
+                <Batch key={key} items={items} name="sign faces" geometry={signPrint}>
+                    <FaceMaterial
+                        face={props.style?.country === 'CN' && face.kind === 'yield'
+                            ? { kind: 'give_way_cn' }
+                            : face}
+                    />
+                </Batch>
+            ))}
         </>
     )
 }

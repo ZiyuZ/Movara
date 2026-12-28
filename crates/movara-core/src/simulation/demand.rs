@@ -6,8 +6,37 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 type Result<T> = std::result::Result<T, CoreError>;
 
+/// One passenger stop on a recurring OD movement. Store coordinates and a
+/// stable lane key in the plan. Resolve the station on each compiled network.
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[derive(Deserialize, Serialize, Debug, Clone, PartialEq)]
+pub struct FlowStop {
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Outbound destination displayed when the bus opens at a terminus.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional, type = "string"))]
+    pub next_headsign: Option<crate::Headsign>,
+    pub at: super::population::Location,
+    /// Zero pins the itinerary to the specified lane without a passenger call.
+    pub seconds: f64,
+}
+
+impl FlowStop {
+    pub fn valid_duration(&self) -> bool {
+        self.seconds == 0. || (1.0..=86400.).contains(&self.seconds)
+    }
+}
+
 #[derive(Deserialize, Serialize, Debug, Clone)]
 pub struct Flow {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<crate::VehicleModel>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub headsign: Option<crate::Headsign>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stops: Vec<FlowStop>,
     pub entry: usize,
     pub exit: usize,
     #[serde(default)]
@@ -135,6 +164,9 @@ pub fn generate_count(
         };
         let first = rng.next_range_f64(0., 3600. / f64::from(rate)) as u32;
         flows.push(Flow {
+            model: None,
+            headsign: None,
+            stops: vec![],
             policy: RoutePolicy::Adaptive,
             entry,
             exit: primary,
@@ -144,6 +176,9 @@ pub fn generate_count(
         });
         if turn > 0 {
             flows.push(Flow {
+                model: None,
+                headsign: None,
+                stops: vec![],
                 policy: RoutePolicy::Adaptive,
                 entry,
                 exit: options[1].0,
@@ -170,6 +205,9 @@ pub fn generate_count(
             let total = counts[&entry];
             let i = rank as u32;
             flows.push(Flow {
+                model: None,
+                headsign: None,
+                stops: vec![],
                 entry,
                 exit,
                 rate: rate / total + u32::from(i < rate % total),
@@ -185,6 +223,7 @@ pub fn generate_count(
 #[derive(Debug, Clone)]
 pub struct Stream {
     hz: u32,
+    calls: std::sync::Arc<[super::routing::CurbCall]>,
     route: Route,
     flow: Flow,
     admitted: u64,
@@ -235,6 +274,7 @@ impl World {
         }
         let net = &self.map.network;
         let mut by_entry = BTreeMap::new();
+        let mut requested = BTreeSet::new();
         self.demand.streams = flows
             .into_iter()
             .map(|f| {
@@ -244,23 +284,47 @@ impl World {
                         "Choose a positive flow up to one vehicle per simulation step",
                     ));
                 }
-                let options = match by_entry.entry((f.entry, f.policy)) {
-                    std::collections::btree_map::Entry::Vacant(slot) => slot.insert(
-                        net.routes_with_permissions(f.entry, &self.map.lane_permissions)?
-                            .into_iter()
-                            .map(|r| (r.exit, r))
-                            .collect::<BTreeMap<_, _>>(),
-                    ),
+                let options = match by_entry.entry(f.entry) {
+                    std::collections::btree_map::Entry::Vacant(slot) => slot
+                        .insert(net.routes_with_permissions(f.entry, &self.map.lane_permissions)?),
                     std::collections::btree_map::Entry::Occupied(slot) => slot.into_mut(),
                 };
-                let route = options.remove(&f.exit).ok_or_else(|| {
-                    parameter_error(
-                        "demand",
-                        "Choose a reachable exit without an existing flow from this entry",
-                    )
-                })?;
+                let mut route = net
+                    .route_for_exit(options, f.exit, f.policy)
+                    .filter(|_| requested.insert((f.entry, f.exit, f.policy)))
+                    .cloned()
+                    .ok_or_else(|| {
+                        parameter_error(
+                            "demand",
+                            "Choose a reachable exit without an existing flow from this entry",
+                        )
+                    })?;
+                if let Some(model) = f.model
+                    && !model.fits(&net.driving_lanes[f.entry])
+                {
+                    return Err(parameter_error(
+                        "model",
+                        "Vehicle does not fit the entry lane",
+                    ));
+                }
+                let calls = if !f.stops.is_empty() {
+                    if f.policy != RoutePolicy::Fixed {
+                        return Err(parameter_error(
+                            "stop",
+                            "Passenger stops require a fixed route",
+                        ));
+                    }
+                    let (service, calls) = self
+                        .map
+                        .route_via_curb(f.entry, f.exit, &f.stops, f.model)?;
+                    route = service;
+                    calls.into()
+                } else {
+                    Default::default()
+                };
                 Ok(Stream {
                     hz,
+                    calls,
                     route,
                     flow: f,
                     admitted: 0,
@@ -387,9 +451,21 @@ impl World {
         }
         let mut admissions = Vec::new();
         for (entry, (index, _, requested_at)) in heads {
-            if let Some(id) = self.try_enter_vehicle(entry)? {
+            let model = self.demand.streams[index].flow.model;
+            if let Some(id) = self.enter_model(entry, model)? {
+                self.traffic.vehicles.last_mut().unwrap().headsign =
+                    self.demand.streams[index].flow.headsign;
                 let path = self.demand.streams[index].route.lanes.clone();
                 self.assign_trip(id, &path, self.demand.streams[index].flow.policy)?;
+                if !self.demand.streams[index].calls.is_empty() {
+                    self.traffic
+                        .vehicles
+                        .last_mut()
+                        .unwrap()
+                        .motor_trip_mut()
+                        .unwrap()
+                        .calls = self.demand.streams[index].calls.clone();
+                }
                 if self.traffic_model() == TrafficModelPreset::MovaraNative {
                     let car = self.traffic.vehicles.last().unwrap();
                     debug_assert_eq!(car.id, id);
@@ -402,6 +478,7 @@ impl World {
                         &path,
                         0.,
                         car.dimensions(self.config).0 + params.min_gap_m,
+                        car.upcoming_stop(),
                     ) {
                         let braking =
                             params.comfort_decel * self.effective_friction_at(car.pose.position);

@@ -17,6 +17,13 @@ const MIN_SPEED: f64 = 4.2;
 
 const COMFORT_DECEL: f64 = 1.6;
 
+fn pivot_inset(length: f64, landing: f64) -> f64 {
+    // A walker approaching from an adjoining path can reach the seam
+    // before joining this strip. Leave the walker a radius beyond the
+    // swept handlebars, even where there is no raised landing.
+    (landing + LENGTH.hypot(WIDTH) * 0.5 + Pedestrian::RADIUS + 0.06).min(length * 0.35)
+}
+
 impl Vehicle {
     pub(super) fn on_path(&self) -> bool {
         self.rider.is_some_and(|r| r.path.is_some())
@@ -94,6 +101,9 @@ impl Vehicle {
     pub(super) fn dimensions(&self, config: super::WorldConfig) -> (f64, f64, f64) {
         if self.is_cyclist() {
             (LENGTH, WIDTH, HEIGHT)
+        } else if let Some(model) = self.vehicle_model {
+            let (l, w, h, _) = model.dimensions();
+            (l, w, h)
         } else if let Some(body) = self.vehicle_body {
             body.dimensions()
         } else {
@@ -305,6 +315,10 @@ impl World {
                     walk: Default::default(),
                 };
                 if self.crossing_body_blocked(&bike, pose)
+                    || self
+                        .map
+                        .static_overlap(pose, bike.footprint(), bike.height())
+                        .is_some()
                     || self.pedestrians.walkers.iter().chain(&bikes).any(|other| {
                         bike.overlaps_user(pose, other)
                             || (other.sidewalk_index == index
@@ -364,11 +378,18 @@ impl World {
                             | PedestrianBehaviorState::SidewalkRide { .. }
                     )
             };
-            let end = if direction > 0. {
+            let remaining = if direction > 0. {
                 path.length() - station
             } else {
                 station
             };
+            // Two consecutive strips can share the same endpoint. Stop
+            // the front wheel short of that seam so two turning bicycles
+            // cannot occupy each other's pivot, even on different strips.
+            let landings = self.map.landing_insets[bike.sidewalk_index];
+            let inset = pivot_inset(path.length(), landings[usize::from(direction > 0.)]);
+            let departure = pivot_inset(path.length(), landings[usize::from(direction < 0.)]);
+            let end = (remaining - inset).max(0.);
             // For oncoming users reserve their travel during braking,
             // the half turn at 2 rad/s, and the first second of restart.
             let safe_speed = |room: f64, closing: f64| {
@@ -382,10 +403,24 @@ impl World {
                 if gap < 0. {
                     continue;
                 }
+                // A walker may have already stepped out of the riding line
+                // to pass a bicycle waiting at the end of the shared path.
+                if !other.cyclist && gap < 5. {
+                    let mut line = path.pose(other.s_along_path, direction)?;
+                    rider.apply(&mut line);
+                    let (sin, cos) = line.yaw.sin_cos();
+                    let cross = (other.pose.position.y - line.position.y) * cos
+                        - (other.pose.position.x - line.position.x) * sin;
+                    if cross.abs() > WIDTH / 2. + Pedestrian::RADIUS + 0.095 {
+                        continue;
+                    }
+                }
                 let opposing = other.direction != direction;
                 let closing = if opposing { other.speed } else { 0. };
                 let room = gap - 2. - closing * (std::f64::consts::FRAC_PI_2 + 1.);
-                oncoming |= opposing && room < 0.25;
+                // Don't turn back into the same dead end on every encounter.
+                oncoming |=
+                    opposing && room < 0.25 && path.length() - remaining > departure + LENGTH;
                 safe = safe.min(safe_speed(room, closing));
             }
             // Brake before the end of a path. If two users cannot pass,
@@ -544,6 +579,8 @@ impl World {
             }
             let blocked = |candidate: &Vehicle| {
                 !spawn_is_clear(self.config, candidate, vehicles.iter().chain(&cyclists))
+                    || self.map.blocked_spawn(candidate, self.config)
+                    || self.map.blocks_crosswalk(candidate, self.config)
                     || pedestrians.iter().any(|pedestrian| {
                         !are_vertically_separated(
                             candidate.pose.position.z,
@@ -578,5 +615,51 @@ impl World {
             }
         }
         Ok(cyclists)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{WorldConfig, parse_xodr};
+
+    #[test]
+    fn a_replacement_bike_does_not_appear_on_the_walkers_path() {
+        let xml = include_str!("../../tests/data/turn_crossing.xodr");
+        let net = RoadNetwork::from_xodr(&parse_xodr(xml).unwrap(), 0.5).unwrap();
+        let mut w = World::new(
+            net,
+            WorldConfig {
+                target_vehicle_count: 0,
+                target_pedestrian_count: Some(0),
+                target_cyclist_count: Some(0),
+                ..Default::default()
+            },
+            32,
+        )
+        .unwrap();
+        let lane = w
+            .network()
+            .driving_lanes
+            .iter()
+            .find(|l| l.key.lane_id == -1)
+            .unwrap()
+            .index;
+        // The curved inside lane has shorter stationing than the road.
+        // The selected slot lies under the zebra at road station 25.
+        w.traffic.cyclist_target = 1;
+        w.traffic.cyclist_spawn_slots = vec![(lane, 22.25)];
+        let mut id = 1;
+        assert!(
+            w.replenish_cyclists(&mut id, &[], vec![], &[])
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(id, 1);
+        w.traffic.cyclist_spawn_slots.push((lane, 32.));
+        let bikes = w.replenish_cyclists(&mut id, &[], vec![], &[]).unwrap();
+        assert_eq!(bikes.len(), 1);
+        assert_eq!(bikes[0].s_along_lane, 32.);
+        assert_eq!(id, 2);
     }
 }

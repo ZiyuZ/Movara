@@ -7,7 +7,7 @@ use crate::network::DirectedLane;
 
 const CORRIDOR_WIDTH: f64 = 2.25;
 const LEVEL_CLEARANCE: f64 = 2.5;
-const HALF_VEHICLE_LENGTH: f64 = 2.2;
+pub(crate) const HALF_VEHICLE_LENGTH: f64 = 2.2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ConflictKind {

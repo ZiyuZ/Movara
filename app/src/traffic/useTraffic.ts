@@ -130,12 +130,27 @@ export function useTraffic(id = '', editing: boolean, revision?: number) {
         if (showRoute) navigate('fit')
     }, [showRoute])
     const preview = useQuery({
-        queryKey: ['preview', id, revision, flow?.entry, flow?.exit],
+        queryKey: [
+            'preview',
+            id,
+            revision,
+            flow?.entry,
+            flow?.exit,
+            flow?.stops,
+            flow?.model,
+            flow?.policy,
+        ],
         enabled: !!flow,
         staleTime: Infinity,
         queryFn: () => {
             if (!flow) throw new Error('Missing flow')
-            return api.previewRoute(id, { entry: flow.entry, exit: flow.exit })
+            return api.previewRoute(id, {
+                entry: flow.entry,
+                exit: flow.exit,
+                stops: flow.stops,
+                model: flow.model,
+                policy: flow.policy,
+            })
         },
     })
     useEffect(() => {

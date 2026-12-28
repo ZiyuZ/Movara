@@ -21,6 +21,7 @@ impl LayoutEdit {
             self,
             Self::RoadLanes { .. }
                 | Self::SpeedBoards { .. }
+                | Self::AutoShoulders { .. }
                 | Self::RoadCycleways { .. }
                 | Self::RoadSidewalks { .. }
                 | Self::RoadLaneCount { .. }
@@ -34,6 +35,32 @@ impl LayoutEdit {
                 crate::compile::validate_axis(road)?;
             }
         }
+        let mut add_divided = |layout: &mut ProjectLayout,
+                               start,
+                               end,
+                               lanes,
+                               width,
+                               median,
+                               edge|
+         -> Result<(), CoreError> {
+            let first = carriageway::next_id(layout)?;
+            for road in carriageway::divided(first, start, end, lanes, width, median, edge)? {
+                HistoryOp::AddRoad {
+                    road: Box::new(road),
+                    index: None,
+                }
+                .apply(layout, controls, undo, junction_ids)?;
+            }
+            undo.push(HistoryOp::DividedRoads {
+                groups: layout.divided_roads.clone(),
+            });
+            layout.divided_roads.push(crate::model::DividedRoad {
+                forward: first.to_string(),
+                reverse: (first + 1).to_string(),
+                median,
+            });
+            Ok(())
+        };
         match self.clone() {
             Self::RoadObject { road, id, set } => {
                 let i = index(&road)?;
@@ -128,25 +155,32 @@ impl LayoutEdit {
                 width,
                 median,
                 shoulder,
-            } => {
-                let first = carriageway::next_id(layout)?;
-                for road in carriageway::highway(first, start, end, lanes, width, median, shoulder)?
-                {
-                    HistoryOp::AddRoad {
-                        road: Box::new(road),
-                        index: None,
-                    }
-                    .apply(layout, controls, undo, junction_ids)?;
-                }
-                undo.push(HistoryOp::DividedRoads {
-                    groups: layout.divided_roads.clone(),
-                });
-                layout.divided_roads.push(crate::model::DividedRoad {
-                    forward: first.to_string(),
-                    reverse: (first + 1).to_string(),
-                    median,
-                });
-            }
+            } => add_divided(
+                layout,
+                start,
+                end,
+                lanes,
+                width,
+                median,
+                carriageway::Edge::Shoulder(shoulder),
+            )?,
+            Self::CreateDividedStreet {
+                start,
+                end,
+                lanes,
+                width,
+                median,
+                cycleway,
+                sidewalk,
+            } => add_divided(
+                layout,
+                start,
+                end,
+                lanes,
+                width,
+                median,
+                carriageway::Edge::Street { sidewalk, cycleway },
+            )?,
             Self::CreateCircle {
                 center,
                 radius,
@@ -521,6 +555,10 @@ impl LayoutEdit {
                 let start = index(&id)?;
                 road_edit::resize(layout, undo, start, [forward, reverse])?;
             }
+            Self::AutoShoulders { id, width } => {
+                let i = index(&id)?;
+                road_edit::cross_section::auto_shoulders(layout, undo, i, width)?;
+            }
             Self::RoadCycleways {
                 id,
                 left,
@@ -686,7 +724,7 @@ impl LayoutEdit {
                     })
                     .ok_or_else(|| invalid("Missing lane or sidewalk"))?;
                 let previous = section::controls(&target.widths);
-                target.widths = section::widths(&points, r.spec.length)?;
+                target.widths = section::widths(&target.lane_type, &points, r.spec.length)?;
                 undo.push(Self::LaneWidths {
                     road,
                     lane,

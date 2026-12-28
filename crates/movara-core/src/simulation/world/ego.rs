@@ -32,22 +32,96 @@ pub struct EgoControl {
 }
 
 #[derive(Clone, Debug)]
+struct BusCall {
+    bay: Pose3,
+    next_headsign: Option<crate::Headsign>,
+}
+
+#[derive(Clone, Default, Debug)]
+struct BusItinerary {
+    calls: std::sync::Arc<[BusCall]>,
+    next: usize,
+    serving: bool,
+}
+
+impl BusItinerary {
+    fn from_vehicle(map: &RoadNetwork, car: &Vehicle) -> Self {
+        if car.vehicle_model != Some(crate::VehicleModel::HigerA10) {
+            return Self::default();
+        }
+        let Some(trip) = car.motor_trip() else {
+            return Self::default();
+        };
+        let current = (car.curb_remaining > 0.).then_some(BusCall {
+            bay: car.pose,
+            next_headsign: None,
+        });
+        let future = trip.calls[trip.served..]
+            .iter()
+            .filter(|call| call.seconds > 0.)
+            .filter_map(|call| {
+                Some(BusCall {
+                    bay: map.sample_lane_pose(call.lane, call.station).ok()?,
+                    next_headsign: call.next_headsign,
+                })
+            });
+        Self {
+            calls: current.into_iter().chain(future).collect(),
+            serving: car.curb_remaining > 0.,
+            next: 0,
+        }
+    }
+
+    fn open_at(&mut self, car: &mut Vehicle) -> Option<Vec3> {
+        // A manual driver can skip an intermediate stop. Only advance
+        // at a real, aligned bay, not next to a parallel bus platform.
+        let (i, call) = self
+            .calls
+            .iter()
+            .enumerate()
+            .skip(self.next)
+            .find(|(_, c)| crate::simulation::pedestrians::pickup::at_bay(c.bay, car.pose))?;
+        if let Some(text) = call.next_headsign {
+            car.headsign = Some(text);
+        }
+        self.next = i;
+        self.serving = true;
+        Some(call.bay.position)
+    }
+}
+
+#[derive(Clone, Debug)]
 pub(in crate::simulation) struct EgoState {
     pub(in crate::simulation) entity_id: Option<EntityId>,
     pub(in crate::simulation) mode: ControlMode,
     pub(super) control: EgoControl,
     pub(in crate::simulation) sweep: Option<(Pose3, Vec3)>,
     pub(super) return_to: Option<EntityId>,
+    pub(super) service_target: Option<Vec3>,
+    bus: BusItinerary,
     pub(super) on_sidewalk: bool,
     synced: bool,
     pub(super) velocity: Vec3,
     pub(super) angular_velocity: Vec3,
     pub(super) steering: f64,
+    pub(super) blocked: Option<crate::StaticContact>,
 }
 impl EgoState {
+    pub(super) fn finish_bus_call(&mut self) {
+        if self.bus.serving {
+            self.bus.serving = false;
+            self.bus.next += 1;
+            self.service_target = self.bus.calls.get(self.bus.next).map(|c| c.bay.position);
+        }
+    }
+
+    pub(super) fn outbound_headsign(&self) -> Option<crate::Headsign> {
+        self.bus.calls.get(self.bus.next)?.next_headsign
+    }
     pub(in crate::simulation) fn finish_step(&mut self, locked: bool) {
         self.sweep = None;
         if locked && self.mode == ControlMode::ExternalControl {
+            self.blocked = None;
             self.velocity = Vec3::ZERO;
             self.angular_velocity = Vec3::ZERO;
         }
@@ -59,11 +133,14 @@ impl EgoState {
             control: EgoControl::default(),
             sweep: None,
             return_to: None,
+            service_target: None,
+            bus: BusItinerary::default(),
             on_sidewalk: false,
             synced: false,
             velocity: Vec3::ZERO,
             angular_velocity: Vec3::ZERO,
             steering: 0.,
+            blocked: None,
         }
     }
     pub(in crate::simulation) fn external(&self) -> bool {
@@ -156,6 +233,32 @@ impl World {
         Ok(())
     }
 
+    pub fn set_ego_door(&mut self, door: crate::VehicleDoor, open: bool) -> Result<(), CoreError> {
+        if self.ego.mode != ControlMode::ExternalControl {
+            return Err(ego_transition_error("ExternalControl required"));
+        }
+        let index = self
+            .ego_index()
+            .ok_or_else(|| ego_transition_error("No controlled car"))?;
+        let vehicle = &mut self.traffic.vehicles[index];
+        if !vehicle
+            .vehicle_model
+            .is_some_and(|model| model.has_door(door))
+        {
+            return Err(ego_transition_error("This vehicle has no such door"));
+        }
+        if open && vehicle.speed.abs() > 0.01 {
+            return Err(ego_transition_error("Stop before opening the door"));
+        }
+        if open && let Some(target) = self.ego.bus.open_at(vehicle) {
+            self.ego.service_target = Some(target);
+        }
+        if open || vehicle.doors.is_some() {
+            vehicle.doors.get_or_insert_default().request(door, open);
+        }
+        Ok(())
+    }
+
     /// A session has one controlled participant. Hand back before switching.
     pub fn set_ego_control_mode(
         &mut self,
@@ -185,8 +288,32 @@ impl World {
             ));
         }
         let enabled = mode != ControlMode::CoreRuleCruise;
+        if mode != ControlMode::ExternalControl && self.traffic.vehicles[index].doors.is_some() {
+            return Err(ego_transition_error("Close the doors before handing back"));
+        }
+        // Keep the passenger's assigned location visible on roadside
+        // displays even though manual control releases the planned path.
+        let bus = if !enabled {
+            BusItinerary::default()
+        } else if self.ego.drives(entity_id.0) {
+            self.ego.bus.clone()
+        } else {
+            BusItinerary::from_vehicle(self.network(), &self.traffic.vehicles[index])
+        };
+        let service_target = if enabled {
+            if self.ego.drives(entity_id.0) {
+                self.ego.service_target
+            } else {
+                self.scheduled_stop(&self.traffic.vehicles[index])
+            }
+        } else {
+            None
+        };
         if enabled {
             self.traffic.vehicles[index].curb_remaining = 0.;
+            if let Some(doors) = &mut self.traffic.vehicles[index].doors {
+                doors.requested.fill(false);
+            }
         }
         if !enabled
             && self.ego.mode == ControlMode::ExternalControl
@@ -204,11 +331,12 @@ impl World {
         }
         let ego = &mut self.traffic.vehicles[index];
         if let Some((lane, s, pose)) = takeover {
+            let body_yaw = ego.pose.yaw;
             let rejoin = lateral::Excursion::rejoin(
                 lane,
                 s,
                 self.map.network.driving_lanes[lane].length - s,
-                ego.pose,
+                ego.travel_pose(),
                 pose,
             )?;
             ego.approach = None;
@@ -218,6 +346,8 @@ impl World {
             if let Some(path) = ego.lateral {
                 path.apply(&mut ego.pose, s);
             }
+            ego.course = Some(ego.pose.yaw);
+            ego.pose.yaw = body_yaw;
             ego.s_along_lane = s;
             ego.speed = ego.speed.min(
                 self.signals.lane_signs[lane].limit_at(&self.map.network.driving_lanes[lane], s),
@@ -255,7 +385,11 @@ impl World {
         }
         self.ego = EgoState::new(Some(entity_id));
         self.ego.mode = mode;
-        self.ego.velocity = lane_velocity(ego.pose, ego.speed);
+        self.ego.service_target = service_target;
+        self.ego.bus = bus;
+        self.ego.velocity = ego.road_velocity();
+        self.ego.angular_velocity.z = ego.yaw_rate(ego.dimensions(self.config).0);
+        self.ego.steering = ego.steering_angle;
         Ok(())
     }
 
@@ -278,6 +412,7 @@ impl World {
         self.ego.sweep = Some((previous, linear_velocity));
         self.ego.synced = true;
         ego.pose = pose;
+        ego.course = None;
         ego.speed = speed;
         self.ego.velocity = linear_velocity;
         Ok(())

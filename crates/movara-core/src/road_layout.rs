@@ -206,6 +206,25 @@ pub enum LaneDirection {
 }
 
 impl LaneSpec {
+    /// An automatic edge strip, which can be closed to cyclists by
+    /// width or road type. OpenDRIVE lane type carries current access.
+    pub const CYCLE_SHOULDER: &str = "movara.cycleShoulder";
+
+    pub fn set_automatic_shoulder(&mut self) {
+        self.user_data.retain(|v| v.code != Self::CYCLE_SHOULDER);
+        self.user_data.push(UserAttribute {
+            code: Self::CYCLE_SHOULDER.into(),
+            value: Some("true".into()),
+            records: vec![],
+        });
+    }
+
+    pub fn automatic_shoulder(&self) -> bool {
+        self.user_data
+            .iter()
+            .any(|v| v.code == Self::CYCLE_SHOULDER && v.value.as_deref() == Some("true"))
+    }
+
     /// GB 5768.3-2009 figures 43–46. Use posted speeds as a proxy when
     /// authoring a new mark. Imported marks retain their explicit dimensions.
     pub fn guide_arrow_length(&self, local_s: f64, road_type: Option<&RoadType>) -> f64 {
@@ -406,6 +425,8 @@ pub struct ApproachKey {
 #[serde(rename_all = "snake_case")]
 pub enum CrossingOwner {
     Midblock,
+    /// A mid-block crossing from a protected refuge to an outer footway.
+    Refuge,
     Approach(ApproachKey),
 }
 
@@ -477,6 +498,39 @@ pub struct JunctionLaneLink {
     pub overlap_zone: Option<f64>,
     pub from: i32,
     pub to: i32,
+}
+
+impl RoadSpec {
+    /// Signed reference-line offset of the lane's inner edge in road
+    /// coordinates. The station is local to the specified lane section.
+    pub fn lane_inner_offset(
+        &self,
+        section: usize,
+        id: i32,
+        station: f64,
+    ) -> Result<f64, CoreError> {
+        let section = self
+            .lane_sections
+            .get(section)
+            .ok_or_else(|| map_error("Invalid section for lane offset"))?;
+        let s = section.s + station;
+        let mut t = active_poly(&self.lane_offsets, s).map_or(0., |p| p.eval(s));
+        let side = if id > 0 {
+            &section.left
+        } else {
+            &section.right
+        };
+        for lane in side {
+            if lane.id == id {
+                return Ok(t);
+            }
+            t += f64::from(id.signum()) * lane.width_at(&self.id, station)?;
+        }
+        Err(map_error(format!(
+            "road {} has no lane {id} in section at {}",
+            self.id, section.s
+        )))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

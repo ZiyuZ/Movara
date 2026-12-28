@@ -2,4 +2,9 @@
 import type { GuardrailKind } from "./GuardrailKind";
 import type { Vec3 } from "./Vec3";
 
-export type GuardrailRun = { kind: GuardrailKind, points: Array<Vec3>, };
+export type GuardrailRun = { kind: GuardrailKind, points: Array<Vec3>,
+/**
+ * Base width and height in metres at each centreline sample.
+ * Standard metal rails use their type dimensions.
+ */
+dimensions?: Array<[number, number]>, };

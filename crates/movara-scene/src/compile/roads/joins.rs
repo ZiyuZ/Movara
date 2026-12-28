@@ -106,7 +106,7 @@ impl Join {
             if front { p.pitch.tan() } else { -p.pitch.tan() },
             if back { -q.pitch.tan() } else { q.pitch.tan() },
         );
-        let cycle_width = |r: &AuthoredRoad, flip: bool, i: usize| {
+        let edge_profile = |r: &AuthoredRoad, flip: bool, i: usize| {
             let cross = &r.lane_sections[0];
             let side = if (i == 0) ^ flip {
                 &cross.right
@@ -114,8 +114,14 @@ impl Join {
                 &cross.left
             };
             side.iter()
-                .find(|l| l.lane_type == "biking")
-                .map(|l| l.widths[0].a)
+                .find(|l| matches!(l.lane_type.as_str(), "biking" | "shoulder"))
+                .map(|l| {
+                    (
+                        l.widths[0].a,
+                        l.lane_type == "shoulder",
+                        l.automatic_shoulder(),
+                    )
+                })
         };
         let s = &mut bend.spec.lane_sections[0];
         for (i, side) in [&mut s.right, &mut s.left].into_iter().enumerate() {
@@ -123,14 +129,22 @@ impl Join {
                 side.pop();
             }
             match (
-                cycle_width(&roads[a], front, i),
-                cycle_width(&roads[b], !back, i),
+                edge_profile(&roads[a], front, i),
+                edge_profile(&roads[b], !back, i),
             ) {
-                (Some(x), Some(y)) => {
+                (Some((x, closed_a, auto_a)), Some((y, closed_b, auto_b))) => {
                     let sign = if i == 0 { -1 } else { 1 };
                     let n = lanes[i].len();
                     let mut cycle = crate::compile::construction::lane(sign * (n as i32 + 1), true);
-                    cycle.lane_type = "biking".into();
+                    cycle.lane_type = if closed_a || closed_b {
+                        "shoulder"
+                    } else {
+                        "biking"
+                    }
+                    .into();
+                    if auto_a || auto_b {
+                        cycle.set_automatic_shoulder();
+                    }
                     if let Some(walk) = side.get_mut(n) {
                         walk.id += sign;
                     }
@@ -144,7 +158,13 @@ impl Join {
             lanes[i].push(walks[i]);
             next[i].push(other[i]);
             for ((l, &x), &y) in side.iter_mut().zip(&lanes[i]).zip(&next[i]) {
-                l.widths = section::blend_width(x, y, [0., bend.spec.length], bend.spec.length)?;
+                l.widths = section::blend_width(
+                    &l.lane_type,
+                    x,
+                    y,
+                    [0., bend.spec.length],
+                    bend.spec.length,
+                )?;
             }
         }
         let via = roads.len();
@@ -291,14 +311,17 @@ pub(super) fn connect_imports(
                     for source in authored.left.iter().chain(&authored.right) {
                         let id = source.id;
                         let other = if front == back { -id } else { id };
-                        let lane = lanes.clone().find(|l| l.id == other);
-                        if source.lane_type == "sidewalk" {
-                            if !lane.is_some_and(|l| l.lane_type == "sidewalk") {
+                        // A cycle track continues on the matching cycle
+                        // track, never on a motor lane with the same ID.
+                        if !lanes
+                            .clone()
+                            .any(|l| l.id == other && l.lane_type == source.lane_type)
+                        {
+                            if source.lane_type == "sidewalk" {
                                 continue;
                             }
-                        } else if !lane.is_some_and(|l| l.lane_type == "driving") {
                             return Err(invalid(
-                                "Match the free driving lanes at the imported endpoint",
+                                "Match the driving lanes and cycle tracks at the imported endpoint",
                             ));
                         }
                         let u = incoming.eval_lane_center(0, id, start)?;

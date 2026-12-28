@@ -15,9 +15,9 @@ fn reversed_join(ends: [Point; 2], other: &AuthoredRoad) -> Result<Option<bool>,
 }
 
 pub(super) fn check_counts(counts: [usize; 2]) -> Result<(), CoreError> {
-    if counts == [0, 0] || counts.iter().any(|&n| n > 4) {
+    if counts == [0, 0] || counts.iter().any(|&n| n > crate::MAX_DRIVING_LANES) {
         return Err(invalid(
-            "Keep at least one driving lane and at most four per direction",
+            "Keep at least one driving lane and at most eight per direction",
         ));
     }
     Ok(())
@@ -54,6 +54,84 @@ fn chain(layout: &ProjectLayout, start: usize) -> Result<BTreeMap<usize, bool>, 
     Ok(visited)
 }
 
+// A narrow reserve is useful for drainage and clearance, but it cannot
+// carry a bicycle. The compiler can also close a wider strip by road type.
+fn edge_strip(id: i32, width: f64, automatic: bool) -> crate::model::AuthoredLane {
+    let mut lane = crate::compile::construction::lane(id, true);
+    lane.lane_type = if automatic && width < 1. {
+        "shoulder"
+    } else {
+        "biking"
+    }
+    .into();
+    lane.widths[0].a = width;
+    if automatic {
+        lane.set_automatic_shoulder();
+    }
+    lane
+}
+
+/// Add only missing strips. The two sides are independent, including
+/// at reversed end-to-end joins. Existing widths, buffers, markings
+/// and cycle barriers stay untouched.
+pub(in crate::project) fn auto_shoulders(
+    layout: &mut ProjectLayout,
+    undo: &mut Inverse,
+    start: usize,
+    width: f64,
+) -> Result<(), CoreError> {
+    if !(0.1..=4.).contains(&width) {
+        return Err(invalid("Use a shoulder width of 0.1 to 4 m"));
+    }
+    let linked = chain(layout, start)?;
+    let mut inherited = [None; 2];
+    for (&i, &flip) in &linked {
+        let road = &layout.roads[i];
+        if road.roundabout || road.lane_sections.len() != 1 || road.ramp_anchor.is_some() {
+            return Err(invalid("Choose a local road for automatic shoulders"));
+        }
+        let s = &road.lane_sections[0];
+        for (k, side) in [&s.left, &s.right].into_iter().enumerate() {
+            if let Some(lane) = side
+                .iter()
+                .find(|l| l.lane_type == "biking" || l.automatic_shoulder())
+            {
+                inherited[k ^ usize::from(flip)] = lane.widths.first().map(|p| p.a);
+            }
+        }
+    }
+    for (i, flip) in linked {
+        let road = &mut layout.roads[i];
+        let mut new = road.clone();
+        let s = &mut new.lane_sections[0];
+        for (k, (side, sign)) in [(&mut s.left, 1), (&mut s.right, -1)]
+            .into_iter()
+            .enumerate()
+        {
+            let n = side.len() - usize::from(section::has_walk(side));
+            if n == 0 || !side[..n].iter().all(|l| l.lane_type == "driving") {
+                continue;
+            }
+            let width = inherited[k ^ usize::from(flip)].unwrap_or(width);
+            let lane = edge_strip(sign * (n as i32 + 1), width, true);
+            if let Some(walk) = side.get_mut(n) {
+                walk.id += sign;
+            }
+            side.insert(n, lane);
+        }
+        if new != *road {
+            undo.push(HistoryOp::AddRoad {
+                road: Box::new(std::mem::replace(road, new)),
+                index: Some(i),
+            });
+            undo.push(HistoryOp::RemoveRoad {
+                id: road.id.clone(),
+            });
+        }
+    }
+    Ok(())
+}
+
 pub(in crate::project) fn cycleways(
     layout: &mut ProjectLayout,
     undo: &mut Inverse,
@@ -62,8 +140,10 @@ pub(in crate::project) fn cycleways(
     median: bool,
     barrier: bool,
 ) -> Result<(), CoreError> {
-    if widths.iter().flatten().any(|w| !(1.0..=4.).contains(w)) {
-        return Err(invalid("Use cycle lane widths of 1 to 4 m"));
+    if widths.iter().flatten().any(|w| !(0.1..=4.).contains(w)) {
+        return Err(invalid(
+            "Use widths up to 4 m and at least 0.1 m for a shoulder or 1 m for a cycle lane",
+        ));
     }
     if barrier && widths == [None, None] {
         return Err(invalid("A cycle barrier needs a cycle lane"));
@@ -96,12 +176,24 @@ pub(in crate::project) fn cycleways(
             .into_iter()
             .zip(widths)
         {
-            side.retain(|l| l.lane_type != "biking");
+            // Removing the protected lane also removes its separator.
+            let automatic = side.iter().any(|l| l.automatic_shoulder());
+            if !automatic && width.is_some_and(|w| w < 1.) {
+                return Err(invalid("Use cycle lane widths of 1 to 4 m"));
+            }
+            let separated = side.iter().any(|l| l.lane_type == "biking");
+            side.retain(|l| {
+                l.lane_type != "biking"
+                    && !l.automatic_shoulder()
+                    && !(separated && width.is_none() && l.lane_type == "border")
+            });
             let n = side.len() - usize::from(section::has_walk(side));
             if let Some(width) = width {
-                let mut lane = crate::compile::construction::lane(sign * (n as i32 + 1), true);
-                lane.lane_type = "biking".into();
-                lane.widths[0].a = width;
+                let lane = edge_strip(
+                    sign * (n as i32 + 1),
+                    width,
+                    automatic && (!barrier || width < 1.),
+                );
                 side.insert(n, lane);
             }
             if let Some(walk) = side.last_mut().filter(|l| l.lane_type == "sidewalk") {
@@ -138,7 +230,7 @@ pub(in crate::project) fn sidewalks(
                 lane: lane.id,
                 points: section::controls(&lane.widths),
             });
-            lane.spec.widths = section::widths(&[[0., width]], r.spec.length)?;
+            lane.spec.widths = section::widths(&lane.lane_type, &[[0., width]], r.spec.length)?;
         }
     }
     Ok(())
@@ -327,4 +419,206 @@ pub(in crate::project) fn reconcile_turns(
     }
     controls.retain(|_, s| *s != JunctionSettings::default());
     Ok(changes)
+}
+
+#[cfg(test)]
+mod shoulder_tests {
+    use super::*;
+
+    fn street(start: [f64; 2], end: [f64; 2]) -> LayoutEdit {
+        LayoutEdit::DrawRoad {
+            start,
+            end,
+            through: None,
+            crossing: true,
+            counts: [1, 1],
+            target: None,
+        }
+    }
+    fn fill(id: &str) -> LayoutEdit {
+        LayoutEdit::AutoShoulders {
+            id: id.into(),
+            width: 1.8,
+        }
+    }
+
+    #[test]
+    fn thin_edge_strips_can_run_out_without_relaxing_travel_lanes() {
+        for kind in ["border", "shoulder"] {
+            let knots = [[0., 0.], [18., 0.65], [50., 0.13]];
+            let profile = section::widths(kind, &knots, 60.).unwrap();
+            assert_eq!(section::controls(&profile), knots);
+            assert!((profile[0].eval(9.) - 0.325).abs() < 1e-9);
+            assert!(section::widths(kind, &[[0., -0.01]], 60.).is_err());
+        }
+        for kind in ["driving", "biking", "sidewalk"] {
+            assert!(section::widths(kind, &[[0., 3.5], [30., 0.65]], 60.).is_err());
+        }
+    }
+
+    #[test]
+    fn narrow_automatic_strips_only_open_for_cycling_after_widening() {
+        let mut p = RoadProject::blank("Drainage".into());
+        let edit = |width| LayoutEdit::RoadCycleways {
+            id: "1".into(),
+            left: Some(width),
+            right: Some(0.25),
+            median_guardrail: false,
+            bike_guardrail: false,
+        };
+        let items = vec![
+            street([0., 0.], [120., 0.]),
+            LayoutEdit::AutoShoulders {
+                id: "1".into(),
+                width: 0.45,
+            },
+        ];
+        let n = p
+            .transact(p.base(), ProjectAction::Apply(items))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            n.view
+                .road_surfaces
+                .iter()
+                .filter(|s| s.kind == "shoulder")
+                .count(),
+            2
+        );
+        assert!(!n.view.road_surfaces.iter().any(|s| s.kind == "biking"));
+        for w in [1.8, 0.35, 2.] {
+            let n = p
+                .transact(p.base(), ProjectAction::Apply(vec![edit(w)]))
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                n.view
+                    .road_surfaces
+                    .iter()
+                    .filter(|s| s.kind == "biking")
+                    .count(),
+                usize::from(w >= 1.)
+            );
+            let section = &p.layout().roads[0].lane_sections[0];
+            assert_eq!(section.left.len(), 3);
+            assert_eq!(section.right.len(), 3);
+            assert_eq!(section.right[1].lane_type, "shoulder");
+        }
+        let xml = p.export_xodr().unwrap().xml;
+        let copy = RoadProject::from_xodr("Drainage", xml).unwrap();
+        let section = &copy.layout().roads[0].lane_sections[0];
+        assert!(section.right[1].automatic_shoulder());
+        assert_eq!(section.right[1].widths[0].a, 0.25);
+    }
+
+    #[test]
+    fn urban_shoulders_route_through_a_junction_and_survive_exchange() {
+        let mut p = RoadProject::blank("Street".into());
+        let edits = vec![
+            street([-120., 0.], [120., 0.]),
+            fill("1"),
+            street([0., -120.], [0., 120.]),
+            fill("2"),
+        ];
+        let network = p
+            .transact(p.base(), ProjectAction::Apply(edits))
+            .unwrap()
+            .unwrap();
+        let strips = &network.view.road_surfaces;
+        assert_eq!(
+            strips
+                .iter()
+                .filter(|s| s.cycle_shoulder == Some(true))
+                .count(),
+            8
+        );
+        assert!(
+            strips
+                .iter()
+                .any(|s| s.is_junction_lane && s.kind == "biking")
+        );
+        let xml = p.export_xodr().unwrap().xml;
+        assert!(xml.contains("movara.cycleShoulder"));
+        let copy = RoadProject::from_xodr("Street", xml).unwrap();
+        assert_eq!(
+            copy.layout()
+                .roads
+                .iter()
+                .flat_map(|r| &r.lane_sections)
+                .flat_map(|s| s.left.iter().chain(&s.right))
+                .filter(|l| l.automatic_shoulder())
+                .count(),
+            8
+        );
+        p.transact(p.base(), ProjectAction::Undo).unwrap();
+        assert!(p.layout().roads.is_empty());
+        p.transact(p.base(), ProjectAction::Redo).unwrap();
+        assert_eq!(p.layout().roads.len(), 2);
+    }
+
+    #[test]
+    fn raising_a_street_closes_only_automatic_strips_to_cycles() {
+        let mut p = RoadProject::blank("Deck".into());
+        let items = vec![
+            street([0., 0.], [120., 0.]),
+            fill("1"),
+            LayoutEdit::RoadProfile {
+                id: "1".into(),
+                points: vec![[0., 7., 0.], [120., 7., 0.]],
+            },
+        ];
+        let network = p
+            .transact(p.base(), ProjectAction::Apply(items))
+            .unwrap()
+            .unwrap();
+        let strips = &network.view.road_surfaces;
+        assert_eq!(strips.iter().filter(|s| s.kind == "shoulder").count(), 2);
+        assert!(!strips.iter().any(|s| s.kind == "biking"));
+        let restore = LayoutEdit::RoadProfile {
+            id: "1".into(),
+            points: vec![],
+        };
+        let n = p
+            .transact(p.base(), ProjectAction::Apply(vec![restore]))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            n.view
+                .road_surfaces
+                .iter()
+                .filter(|s| s.kind == "biking")
+                .count(),
+            2
+        );
+    }
+
+    #[test]
+    fn fill_only_the_missing_side_keep_rail_and_reverse_across_shared_ends() {
+        let mut p = RoadProject::blank("Edges".into());
+        let items = vec![
+            street([0., 0.], [120., 0.]),
+            LayoutEdit::RoadCycleways {
+                id: "1".into(),
+                left: Some(2.4),
+                right: None,
+                median_guardrail: true,
+                bike_guardrail: true,
+            },
+            street([240., 0.], [120., 0.]),
+            fill("2"),
+            fill("2"),
+        ];
+        p.transact(p.base(), ProjectAction::Apply(items)).unwrap();
+        let a = &p.layout().roads[0];
+        let b = &p.layout().roads[1];
+        assert!(a.bike_guardrail && a.median_guardrail);
+        let x = &a.lane_sections[0];
+        let y = &b.lane_sections[0];
+        assert_eq!(x.left.len(), 3);
+        assert!(!x.left[1].automatic_shoulder());
+        assert_eq!(x.left[1].widths[0].a, 2.4);
+        assert!(x.right[1].automatic_shoulder());
+        assert_eq!(y.right[1].widths[0].a, 2.4);
+        assert_eq!(y.left[1].widths[0].a, 1.8);
+    }
 }

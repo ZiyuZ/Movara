@@ -52,10 +52,10 @@ export function useSignals({ view, center }: MapProps) {
     )
     const fixtures = useMemo(
         () =>
-            signalIndex(view).fixtures.map(({ s, id }) => {
+            signalIndex(view).fixtures.map(({ s, id, index }) => {
                 const p = toThree(s.position).sub(center)
                 p.y -= s.z_offset
-                return { s, p, id, height: s.z_offset > 0 ? s.z_offset : 3.35 }
+                return { s, p, id, index, height: s.z_offset > 0 ? s.z_offset : 3.35 }
             }),
         [view, center],
     )

@@ -26,6 +26,7 @@ import type { Frame } from '@/generated'
 import { Takeover, useWritable, submit } from './Interventions'
 import { Hint } from './Actions'
 import { DrivingKeys } from './DrivingKeys'
+import { DoorControl } from './DoorControl'
 import { useWeather, WeatherPresets } from '@/simulation/WeatherPresets'
 
 function DriveWeather({ data, frame }: { data: WorkspaceData; frame: Frame }) {
@@ -154,7 +155,7 @@ function Gauges({
     )
 }
 
-export function DriveHud({ data }: { data: WorkspaceData }) {
+export function DriveHud({ data, guided }: { data: WorkspaceData; guided?: boolean }) {
     const { t } = useTranslation()
     const f = useFrameInfo()
     const view = useCamera((s) => s.view)
@@ -216,14 +217,21 @@ export function DriveHud({ data }: { data: WorkspaceData }) {
                   : 'Watching'
               : (vehicle.rider?.kind ?? vehicle.kind)
     const manual = !reviewing && vehicle.control_mode === 'ExternalControl'
+    const contact = vehicle.id === f.ego_entity_id && f.snapshot.static_contact
     const amber = indicatorLit(sampleForRender()?.time ?? f.sim_time)
         ? 'text-amber-500'
         : 'text-amber-500/40'
     return (
         <div className="drive-bar">
+            {contact && (
+                <span role="status" className="drive-contact">
+                    {t(`Contact with ${contact.kind}`)}
+                    {manual && motor && <span>{t('Contact recovery')}</span>}
+                </span>
+            )}
             <div className="drive-target">
                 <span className="vehicle-tag">
-                    {t(actorLabel)}{' '}
+                    {t(vehicle.vehicle_model ?? actorLabel)}{' '}
                     <bdi>#{vehicle.id}</bdi>
                 </span>
                 {switches.map(([Icon, label, next]) => next && (
@@ -343,7 +351,10 @@ export function DriveHud({ data }: { data: WorkspaceData }) {
                 {motor && !openBike && view === 'hood' && <WiperControl />}
             </div>
             <div className="drive-input">
-                <Takeover data={data} vehicle={vehicle} />
+                {manual && vehicle.vehicle_model && (
+                    <DoorControl data={data} vehicle={vehicle} entities={f.snapshot.entities} />
+                )}
+                <Takeover data={data} vehicle={vehicle} launch={guided} />
                 <Popover>
                     <PopoverTrigger asChild>
                         <Button

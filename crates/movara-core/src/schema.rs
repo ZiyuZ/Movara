@@ -77,6 +77,12 @@ pub enum Command {
         entity_id: EntityId,
         control: crate::EgoControl,
     },
+    /// Operate a passenger door while stopped under ExternalControl.
+    SetEgoDoor {
+        entity_id: EntityId,
+        door: crate::VehicleDoor,
+        open: bool,
+    },
     /// Sync pose and velocities from external physics (requires `ExternalPhysics` mode).
     SyncExternalPose {
         entity_id: EntityId,
@@ -182,6 +188,10 @@ pub struct WorldSnapshot {
     pub entities: Vec<EntitySnapshot>,
     /// Active accident contacts ordered by ascending [`crate::ContactId`].
     pub active_contacts: Vec<ActiveContact>,
+    /// A blocking solid at the controlled participant, cleared on separation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub static_contact: Option<crate::StaticContact>,
     /// Contact onsets during the last completed step, including resolved contacts.
     pub impacts: Vec<crate::ContactImpact>,
     #[serde(default)]

@@ -35,7 +35,13 @@ export class SessionClient {
         const url = new URL(`sessions/${encodeURIComponent(id)}/ws`, apiBase)
         url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
         url.searchParams.set('role', role)
-        const socket = (this.socket = local.demo ? local.connect(id) : new WebSocket(url))
+        const socket = (this.socket = local.demo
+            ? local.connect(id)
+            : new WebSocket(url, 'movara.viewport.v1'))
+        let first = true
+        const ready = () => {
+            if (socket === this.socket && socket.readyState === WebSocket.OPEN) socket.send('ready')
+        }
         socket.onmessage = ({ data }: MessageEvent<string>) => {
             if (socket !== this.socket) return
             try {
@@ -45,6 +51,21 @@ export class SessionClient {
                     attempt = 0
                 }
                 this.receive(message)
+                // Acknowledge the greeting and only the positions that consume
+                // a credit (see Runtime::broadcast). Acknowledging command
+                // replies too adds an outstanding frame on every keystroke.
+                if (
+                    !local.demo &&
+                    message.type === 'Snapshot' &&
+                    message.mode === 'realtime' &&
+                    (first ||
+                        (!message.request_id &&
+                            !message.snapshot.events?.length &&
+                            !message.snapshot.impacts.length))
+                ) {
+                    first = false
+                    requestAnimationFrame(ready)
+                }
             } catch {
                 this.events.error('Invalid session frame')
                 socket.close()

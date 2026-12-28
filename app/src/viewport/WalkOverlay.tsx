@@ -8,6 +8,9 @@ export type WalkOverlayProps = {
     pick?: (point: Location) => void
     start?: Location
     destination?: Location | null
+    pickup?: Location
+    dropoff?: Location
+    showRoute?: boolean
 }
 
 export function WalkOverlay({
@@ -16,13 +19,16 @@ export function WalkOverlay({
     pick,
     start,
     destination,
+    pickup,
+    dropoff,
+    showRoute,
 }: WalkOverlayProps & { view: NetworkView; center: Vector3 }) {
     // One quad per sidewalk segment. Both triangles select the same centre line.
     const { positions, segments } = useMemo(() => {
         const vertices: number[] = []
         const segments: { line: Line3; key: Location['key'] }[] = []
         for (const s of view.road_surfaces) {
-            if (s.kind !== 'sidewalk') continue
+            if (s.kind !== 'sidewalk' || showRoute) continue
             const inner = s.inner_boundary.map((p) => toThree(p).sub(center))
             const outer = s.outer_boundary.map((p) => toThree(p).sub(center))
             const mid = inner.map((p, i) => p.clone().lerp(outer[i], 0.5))
@@ -39,8 +45,42 @@ export function WalkOverlay({
                 segments.push({ key: s.key, line: new Line3(mid[i - 1], mid[i]) })
             }
         }
+        for (const [section_index, path] of (view.plaza_walks ?? []).entries()) {
+            if (showRoute) break
+            const key = { road_id: 'plaza', section_index, lane_id: 0 }
+            const mid = path.map((p) => toThree(p).sub(center))
+            for (let i = 1; i < mid.length; i++) {
+                const a = mid[i - 1],
+                    b = mid[i]
+                const n = new Vector3(a.z - b.z, 0, b.x - a.x).setLength(0.75)
+                const p = a.clone().add(n),
+                    q = a.clone().sub(n)
+                const u = b.clone().add(n),
+                    v = b.clone().sub(n)
+                for (const m of [p, q, u, u, q, v]) vertices.push(m.x, m.y + 0.19, m.z)
+                segments.push({ key, line: new Line3(a, b) })
+            }
+        }
+        // Motor-lane lines are only for the height of P and D. They have no
+        // triangles so clicks can never place a pedestrian on a road.
+        for (const bay of [pickup, dropoff]) {
+            if (!bay) continue
+            const road = view.road_surfaces.find(
+                ({ key }) =>
+                    key.road_id === bay.key.road_id &&
+                    key.section_index === bay.key.section_index &&
+                    key.lane_id === bay.key.lane_id,
+            )
+            if (road) {
+                const mid = road.inner_boundary.map((p, i) =>
+                    toThree(p).lerp(toThree(road.outer_boundary[i]), 0.5).sub(center),
+                )
+                for (let i = 1; i < mid.length; i++)
+                    segments.push({ key: bay.key, line: new Line3(mid[i - 1], mid[i]) })
+            }
+        }
         return { positions: new Float32Array(vertices), segments }
-    }, [view, center])
+    }, [view, center, showRoute, pickup, dropoff])
     // Endpoints store horizontal coordinates. Recover the deck elevation by lane key.
     function marker(point: Location) {
         const pos = toThree({ ...point, z: 0 }).sub(center)
@@ -96,17 +136,32 @@ export function WalkOverlay({
                     />
                 </mesh>
             )}
-            {[start, destination].map(
-                (p, i) =>
-                    p && (
-                        <MapLabel
-                            key={i}
-                            position={marker(p)}
-                            className="rounded-full border border-white bg-[#05765e] px-1.5 font-mono font-bold text-white"
-                            label={i ? 'B' : 'A'}
-                        />
-                    ),
+            {dropoff && (
+                <MapLabel
+                    position={marker(dropoff)}
+                    className="rounded-full border border-white bg-sky-800 px-1.5 font-mono font-bold text-white"
+                    label="D"
+                />
             )}
+            {pickup && (
+                <MapLabel
+                    position={marker(pickup)}
+                    className="rounded-full border border-white bg-amber-700 px-1.5 font-mono font-bold text-white"
+                    label="P"
+                />
+            )}
+            {!showRoute &&
+                [start, destination].map(
+                    (p, i) =>
+                        p && (
+                            <MapLabel
+                                key={i}
+                                position={marker(p)}
+                                className="rounded-full border border-white bg-[#05765e] px-1.5 font-mono font-bold text-white"
+                                label={i ? 'B' : 'A'}
+                            />
+                        ),
+                )}
         </>
     )
 }

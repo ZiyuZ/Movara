@@ -66,6 +66,15 @@ pub enum LayoutEdit {
         median: f64,
         shoulder: f64,
     },
+    CreateDividedStreet {
+        start: [f64; 2],
+        end: [f64; 2],
+        lanes: usize,
+        width: f64,
+        median: f64,
+        sidewalk: f64,
+        cycleway: f64,
+    },
     CreateCircle {
         center: [f64; 2],
         radius: f64,
@@ -198,6 +207,11 @@ pub enum LayoutEdit {
         id: String,
         forward: usize,
         reverse: usize,
+    },
+    /// Fill missing urban edges, preserving explicit cycleways and buffers.
+    AutoShoulders {
+        id: String,
+        width: f64,
     },
     RoadCycleways {
         id: String,

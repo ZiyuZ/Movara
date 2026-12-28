@@ -357,13 +357,17 @@ impl Traffic {
                 let policy = match policy.as_str() {
                     "fixed" => RoutePolicy::Fixed,
                     "dynamic" | "adaptive" => RoutePolicy::Adaptive,
-                    _ => return Err("Choose fixed or dynamic".into()),
+                    "adaptive_road" => RoutePolicy::AdaptiveRoad,
+                    _ => return Err("Choose fixed, dynamic or adaptive_road".into()),
                 };
                 plans
                     .get_mut(plan)
                     .ok_or_else(|| plan_mut(plan))?
                     .flows
                     .push(PlannedFlow {
+                        model: None,
+                        headsign: None,
+                        stops: None,
                         entry: lane(&state, "entries", &from)?,
                         exit: lane(&state, "exits", &to)?,
                         policy,

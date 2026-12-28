@@ -1,15 +1,18 @@
-import { downloads } from '@/store/downloads'
+import { packaged, readModel } from '@/api/modelFiles'
 import { parseModel } from './modelImages'
 import { demo } from '@/wasm/transport'
 import { actorPaths, passat, useFleet, vehiclePath, type ActorFolder } from '@/store/actorAssets'
 import { afterCrash, doorScene } from '@/store/afterCrash'
 import { exitCar } from './afterCrash'
-import { bundled, stockDetail, defaults, detailedCars, carlaCars } from '@/lib/streetFiles'
+import { stockDetail, defaults, detailedCars, carlaCars } from '@/lib/streetFiles'
 import { ActorMaterials } from './actorMaterials'
+import { walkerIndex } from './vehicleIdentity'
+import { Backpacks } from './backpacks'
 import { frames, poweredStyle } from './twoWheelers'
 import { seated } from './seated'
 import { cars } from './carCatalog'
 import { fitCar } from './carFixtures'
+import { doorRig } from './vehicleDoors'
 import { startLoading } from '@/store/loading'
 import {
     type AnimationAction,
@@ -33,14 +36,12 @@ import {
 } from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { clone } from 'three/addons/utils/SkeletonUtils.js'
-import { apiBase } from '@/api/http'
+import { manifestUrl } from '@/api/http'
+import { PersonDetail } from './personDetail'
+import { vehicleShadow } from './vehicleShadow'
 import type { AssetManifest, EntitySnapshot } from '@/generated'
 
-type Category = Exclude<keyof AssetManifest, 'animations' | 'scenes'>
-const packaged = (path: string) =>
-    path.startsWith(bundled) ||
-    path.startsWith('assets/carla/') ||
-    (demo && path.startsWith('assets/scenes/'))
+type Category = Exclude<keyof AssetManifest, 'animations' | 'scenes' | 'orthophotos'>
 export type BikeFit = {
     lean?: number
     seat: Vector3
@@ -58,6 +59,7 @@ type Template = {
     strides?: Awaited<ReturnType<typeof measureStride>>[]
     bike?: BikeFit
     fixtures?: ReturnType<typeof fitCar>
+    shadow?: ReturnType<typeof vehicleShadow>
     materials: ActorMaterials
 }
 export function release(scene: Object3D, shared = false) {
@@ -82,28 +84,20 @@ export function release(scene: Object3D, shared = false) {
 let decoder: typeof import('three/addons/libs/meshopt_decoder.module.js').MeshoptDecoder | undefined
 let decoderUsers = 0
 const yieldFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
-export async function load(path: string, signal: AbortSignal, file?: File) {
-    async function remote() {
-        const url = packaged(path)
-            ? path
-            : new URL('assets/' + path.split('/').map(encodeURIComponent).join('/'), apiBase)
-        const batch = downloads(signal, [path])
-        try {
-            return await batch.read(url)
-        } finally {
-            batch.finish()
-        }
-    }
+export async function load(path: string, signal: AbortSignal, file?: File | ArrayBuffer) {
     const manager = new LoadingManager()
     manager.setURLModifier((uri) => {
         if (!/^(blob:|data:)/.test(uri)) throw Error('Expected a self-contained GLB')
         return uri
     })
-    const bytes = await (file ? file.arrayBuffer() : remote())
+    const bytes =
+        file instanceof ArrayBuffer
+            ? file
+            : await (file ? file.arrayBuffer() : readModel(path, signal))
     await yieldFrame()
     signal.throwIfAborted()
     const loader = new GLTFLoader(manager)
-    if (packaged(path)) {
+    if (packaged(path) || path.startsWith('packages/')) {
         const { MeshoptDecoder } = await import('three/addons/libs/meshopt_decoder.module.js')
         signal.throwIfAborted()
         if (!decoder) {
@@ -200,6 +194,13 @@ async function prepare(
     const size = box.getSize(new Vector3()),
         offset = box.getCenter(new Vector3()).negate()
     offset.y = -box.min.y
+    const model = scene.userData.movaraVehicle
+    if (kind === 'vehicles' && model?.version === 1) {
+        // The bounds include mirrors, roof signs and other attachments.
+        // Scale the car to its nominal body envelope at the ground origin.
+        size.set(model.length, model.height, model.width)
+        offset.set(0, 0, 0)
+    }
     if (!Number.isFinite(size.length()) || Math.min(size.x, size.y, size.z) <= 0) return
     if (human) {
         if (
@@ -227,7 +228,7 @@ async function prepare(
             if (mat.name === 'MI_Glass') {
                 mat.roughness = 0.12
                 mat.transparent = true
-                mat.opacity = 0.26
+                mat.opacity = model ? 0.48 : 0.26
                 mat.depthWrite = false
                 o.castShadow = false
             }
@@ -253,7 +254,11 @@ async function prepare(
             .add(offset)
             .applyAxisAngle(up, angle)
             .multiplyScalar(Math.min(1.85 / size.x, 1.065 / size.y))
-    if (kind !== 'two_wheelers') return { scene, size, offset, angle, clips, fixtures, materials }
+    if (kind !== 'two_wheelers') {
+        const shadow = model?.version === 1 && path.startsWith('assets/vehicles/')
+            ? vehicleShadow(scene) : undefined
+        return { scene, size, offset, angle, clips, fixtures, materials, shadow }
+    }
     const seat = anchor('Seat'),
         hand = anchor('HandlerRightSocket'),
         crank = anchor('PedalsGeo'),
@@ -375,19 +380,39 @@ function gait(body: Object3D, template: Template, id: number) {
         lastTime = -Infinity,
         moving = 0,
         run = 0
-    const soles: SkinnedMesh[] = []
+    const soles: { mesh: SkinnedMesh; indices: number[] }[] = []
     const inverse = new Matrix4()
     body.updateMatrixWorld(true)
     body.traverse((mesh) => {
         if (!(mesh instanceof SkinnedMesh)) return
         const indices = soleCache.get(mesh.geometry)
-        if (indices?.length) soles.push(mesh)
+        if (indices?.length) soles.push({ mesh, indices })
     })
     const mixer = new AnimationMixer(body)
     const lift = { value: 0 }
+    const shoes = ['L', 'R'].flatMap((side) => {
+        const ankle = body.getObjectByName('crl_foot__' + side)
+        const toe = body.getObjectByName('crl_toeEnd__' + side)
+        return ankle && toe ? [{ ankle, toe }] : []
+    })
+    const toePosition = new Vector3()
     const actions = clips.slice(0, 3).map((c) => mixer.clipAction(c).play())
     return {
         mixer,
+        contacts(scale: number, emit: GroundContact) {
+            for (const { ankle, toe } of shoes) {
+                // Reuse the pose from update(). Its world matrices predate
+                // sole correction, so apply the corrected body offset here.
+                point.setFromMatrixPosition(ankle.matrixWorld)
+                    .lerp(toePosition.setFromMatrixPosition(toe.matrixWorld), 0.37)
+                    .applyMatrix4(inverse)
+                    .add(body.position)
+                    .applyAxisAngle(up, angle)
+                    .multiplyScalar(scale)
+                const weight = 1 - MathUtils.smoothstep(point.y, 0.075, 0.23)
+                if (weight > 0.01) emit(point.x, point.z, 0.43 * weight, 0.28 * weight)
+            }
+        },
         update(speed: number, travel: number, time: number, scale: number, gaitWeight = 1) {
             // Blend poses on the simulation clock. Seeking or rewinding snaps to the recorded gait.
             const dt = time - lastTime
@@ -412,8 +437,8 @@ function gait(body: Object3D, template: Template, id: number) {
             body.updateMatrixWorld(true)
             inverse.copy(body.matrixWorld).invert()
             let floor = Infinity
-            for (const mesh of soles) {
-                for (const i of soleCache.get(mesh.geometry)!)
+            for (const { mesh, indices } of soles) {
+                for (const i of indices)
                     floor = Math.min(
                         floor,
                         mesh
@@ -428,13 +453,16 @@ function gait(body: Object3D, template: Template, id: number) {
     }
 }
 
-function instance(template: Template, entity: EntitySnapshot) {
+type GroundContact = (x: number, z: number, length: number, width: number) => void
+
+function instance(template: Template, entity: EntitySnapshot, detail: PersonDetail) {
     const { id } = entity
     const root = new Group(),
         basis = new Group(),
         body = clone(template.scene)
     const repaint = template.materials.apply(body, entity)
     const walk = gait(body, template, id)
+    let setLevel = walk && detail.bind(body)
     const wheels: {
         node: Object3D
         rest: Quaternion
@@ -442,6 +470,7 @@ function instance(template: Template, entity: EntitySnapshot) {
         axis: Vector3
         radius: number
         front: boolean
+        center: Vector3
     }[] = []
     body.traverse((node) => {
         if (!/^(Wheel_(Front|Middle|Rear)_(Left|Right)|(Front|Rear)WheelGeo)$/.test(node.name))
@@ -459,6 +488,7 @@ function instance(template: Template, entity: EntitySnapshot) {
                     .applyQuaternion(node.parent!.getWorldQuaternion(new Quaternion()).invert()),
                 axis,
                 radius,
+                center: point.clone().add(template.offset).applyAxisAngle(up, template.angle),
                 front: node.name.includes('Front'),
             })
     })
@@ -483,6 +513,7 @@ function instance(template: Template, entity: EntitySnapshot) {
     function occupy(human: Template | undefined, travel: number, speed: number) {
         if (human && !person) {
             person = seated(human.scene, human.angle, template.bike)
+            setLevel = detail.bind(person.root, !!driver)
             human.materials.apply(person.root, entity)
             if (driver) {
                 person.root.position.add(driver.position)
@@ -552,8 +583,13 @@ function instance(template: Template, entity: EntitySnapshot) {
         template,
         pedal,
         lamps,
+        doors: entity.vehicle_model && doorRig(body),
+        shadow: template.shadow?.bind(body),
+        headsign: entity.headsign,
+        backpack: entity.backpack,
         repaint,
         occupy,
+        detail: (distanceSq: number) => setLevel?.(distanceSq),
         hasRider: false,
         stepOut,
         resetDriver,
@@ -563,16 +599,22 @@ type Instance = ReturnType<typeof instance>
 const spin = new Quaternion()
 
 export class ModelLibrary {
-    constructor(private folder?: ActorFolder) {
+    private mounted = new Map<string, string>()
+    constructor(
+        private folder?: ActorFolder,
+        private projectId?: string,
+    ) {
         decoderUsers++
     }
     private read(path: string) {
         const file = this.folder?.files.get(path)
         if (this.folder && !file && !packaged(path)) throw Error('Missing local model')
-        return load(path, this.abort.signal, file)
+        return load(this.mounted.get(path) ?? path, this.abort.signal, file)
     }
     group = new Group()
     private templates = new Map<string, Template>()
+    private detail = new PersonDetail()
+    private backpacks = new Backpacks()
     private available: Record<Category, string[]> = {
         vehicles: [],
         two_wheelers: [],
@@ -626,11 +668,15 @@ export class ModelLibrary {
     private requestedAnimations = false
     async start(bundledOnly: boolean) {
         let paths: ActorFolder['paths'] = defaults
-        if (!demo && !bundledOnly && this.folder) paths = this.folder.paths
-        else if (!bundledOnly && !demo) {
-            paths = await this.remoteManifest()
-                .then(actorPaths)
-                .catch(() => defaults)
+        if (!demo) {
+            const manifest = await this.remoteManifest().catch(() => undefined)
+            if (!bundledOnly)
+                paths = this.folder?.paths ?? (manifest ? actorPaths(manifest) : defaults)
+            for (const remote of manifest?.vehicles ?? []) {
+                if (remote.startsWith('packages/' + this.projectId + '/dynamic/vehicles/')) {
+                    this.mounted.set('assets/vehicles/' + remote.split('/').at(-1), remote)
+                }
+            }
         }
         if (this.abort.signal.aborted) return
         this.started = true
@@ -641,7 +687,7 @@ export class ModelLibrary {
         useFleet.setState({ vehicles: this.available.vehicles, detail: paths.detail })
     }
     private async remoteManifest(): Promise<AssetManifest> {
-        const response = await fetch(new URL('assets/manifest', apiBase), {
+        const response = await fetch(manifestUrl(this.projectId), {
             signal: this.abort.signal,
         })
         if (!response.ok) throw Error('Unavailable model library')
@@ -682,6 +728,8 @@ export class ModelLibrary {
                     if (signal.aborted) return
                     model.strides.push(await measureStride(scene, clip, model.angle, signal))
                 }
+                if (signal.aborted) return
+                if (embedded) this.detail.prepare(scene)
             }
             this.templates.set(path, model)
         } finally {
@@ -690,6 +738,17 @@ export class ModelLibrary {
     }
     fixtures(id: number) {
         return this.instances.get(id)?.template.fixtures
+    }
+    contacts(id: number, emit: GroundContact) {
+        const item = this.instances.get(id)
+        if (!item) return
+        const { root, walk, wheels } = item
+        if (walk) return walk.contacts(root.scale.y, emit)
+        for (const { center, radius } of wheels) {
+            const length = Math.min(0.76, radius * root.scale.y * 1.8)
+            const width = (wheels.length === 2 ? 0.38 : 0.77) * length
+            emit(center.x * root.scale.x, center.z * root.scale.z, length, width)
+        }
     }
     bikeFit(id: number) {
         const actor = this.instances.get(id)
@@ -776,7 +835,11 @@ export class ModelLibrary {
             // Decode small bundled models ahead of the visible range on a free zoom.
             const distance = (human ? 120 : bike ? 135 : 155) + (item ? 20 : 0)
             if (!files.length || distanceSq > (distance + 100) ** 2) return false
-            const base = human || bike ? files[(e.id - 1) % files.length] : vehiclePath(e)
+            const base = human
+                ? files[walkerIndex(e.id, files.length)]
+                : bike
+                  ? files[(e.id - 1) % files.length]
+                  : vehiclePath(e)
             const visible = distanceSq <= distance ** 2
             if (!visible && !packaged(base)) return false
             if (!this.requested.has(base)) this.enqueue(base, category)
@@ -794,20 +857,27 @@ export class ModelLibrary {
         const people = this.available.pedestrians
         const close = pinned || bike || nearEgo || distanceSq < (item?.hasRider ? 65 : 50) ** 2
         const passenger =
-            human || !close || !people.length ? undefined : people[(e.id - 1) % people.length]
+            human || !close || !people.length ? undefined : people[walkerIndex(e.id, people.length)]
         if (passenger && !this.requested.has(passenger)) this.enqueue(passenger, 'pedestrians')
         // Keep the distant bicycle and its rider together until both are ready.
         if (bike && passenger && this.loading.has(passenger)) return false
         const ready = this.templates.get(key)
         const template = ((pinned || this.buildBudget > 0) && ready) || item?.template
         if (!template) return false
-        if (item && item.template !== template) {
+        if (
+            item &&
+            (item.template !== template ||
+                item.headsign !== e.headsign ||
+                item.backpack !== e.backpack)
+        ) {
             this.remove(e.id, item)
             item = undefined
         }
         if (!item) {
             const start = performance.now()
-            item = instance(template, e)
+            item = instance(template, e, this.detail)
+            if (human && e.backpack && packaged(key))
+                this.backpacks.attach(item.body, key, e.backpack, e.id)
             this.instances.set(e.id, item)
             this.group.add(item.root)
             item.root.name = key
@@ -819,6 +889,8 @@ export class ModelLibrary {
         const { root, wheels, walk, lamps } = item
         item.repaint?.(e.kind === 'EgoVehicle' ? useFleet.getState().paint : undefined)
         lamps?.(e, lowBeam, blink)
+        item.doors?.(e.doors)
+        item.shadow?.(e.doors, steering, distanceSq)
         root.visible = true
         root.position.copy(pose.position)
         root.quaternion.copy(pose.quaternion)
@@ -855,6 +927,7 @@ export class ModelLibrary {
             spin.invert()
             for (const { node, rest } of pedal.platforms) node.quaternion.copy(spin).multiply(rest)
         }
+        item.detail(distanceSq)
         walk?.update(Math.abs(e.speed), travel, time, root.scale.y)
         return true
     }
@@ -884,10 +957,13 @@ export class ModelLibrary {
         }
         this.progress?.finish()
         for (const [id, item] of this.instances) this.remove(id, item)
+        this.detail.dispose()
         for (const model of this.templates.values()) {
             release(model.scene)
+            model.shadow?.dispose()
             model.materials.dispose()
         }
         this.templates.clear()
+        this.backpacks.dispose()
     }
 }

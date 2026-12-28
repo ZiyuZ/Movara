@@ -30,8 +30,15 @@ import type {
 
 import * as local from '@/wasm/transport'
 import { fileBody } from './projectFile'
+import { packagePath, type PackageChoice } from './package'
 
 export const apiBase = new URL('/api/', import.meta.env.VITE_SERVER_URL || window.location.origin)
+
+export function manifestUrl(projectId?: string) {
+    const url = new URL('assets/manifest', apiBase)
+    if (projectId) url.searchParams.set('project_id', projectId)
+    return url
+}
 
 export class InvalidRequest extends Error {}
 export class VersionConflict extends Error {}
@@ -62,6 +69,10 @@ async function request(path: string, method = 'GET', body?: RequestBody, signal?
               headers: body ? { 'Content-Type': 'application/json' } : undefined,
               body: body instanceof File ? await fileBody(body) : JSON.stringify(body),
           })
+    return checked(response)
+}
+
+async function checked(response: Response) {
     if (!response.ok) {
         const detail = response.headers.get('content-type')?.includes('application/json')
             ? (await response.json()).error
@@ -98,7 +109,20 @@ export async function safetyTrial(
 }
 export const health = () => get<HealthResponse>('health')
 export const projects = () => get<ProjectInfo[]>('projects')
-export const loadProject = (source: Source | File) => post<ProjectInfo>('projects', source)
+export type LocalProject = { key: string; path: string; title: string; description: string }
+export const localProjects = () => get<LocalProject[]>('local-projects')
+export const loadProject = async (source: Source | File | PackageChoice): Promise<ProjectInfo> => {
+    if (!('part' in source)) return post<ProjectInfo>('projects', source)
+    if (local.demo) throw Error('Open project packages in the local app')
+    const reply = await checked(
+        await fetch(new URL(packagePath(source), apiBase), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/zip' },
+            body: source.file,
+        }),
+    )
+    return reply.json()
+}
 export const getNetworkView = (id: string) => get<NetworkView>(`projects/${id}/network-view`)
 export async function deleteProject(id: string) {
     await request(`projects/${id}`, 'DELETE')
@@ -137,6 +161,22 @@ export const roadHistory = (id: string, body: RoadHistory) =>
     post<RoadUpdate>(`projects/${id}/history`, body)
 export const exportProject = (id: string) =>
     request(`projects/${id}/export/project`).then((r) => r.blob())
+export async function exportPackage(id: string, progress: (loaded: number, total: number) => void) {
+    const response = await request(`projects/${id}/export/package`)
+    const total = Number(response.headers.get('Content-Length'))
+    if (!response.body || !total) return response.blob()
+    const reader = response.body.getReader()
+    const chunks: BlobPart[] = []
+    let received = 0
+    for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        received += value.byteLength
+        chunks.push(value)
+        progress(received, total)
+    }
+    return new Blob(chunks, { type: 'application/zip' })
+}
 export const exportXodr = (id: string) => get<XodrExport>(`projects/${id}/export/xodr`)
 
 export const reviewTapers = (id: string, revision: number, speed: number) =>

@@ -25,6 +25,7 @@ interface Preferences {
     carlaCars: boolean
     detailedVehicle: boolean
     ortho: boolean
+    satellite: boolean
     scale: boolean
     clock: Mode
     dt: number
@@ -48,6 +49,7 @@ export const usePreferences = create<Preferences>()(
             modelQuality: 'bundled',
             carlaCars: false,
             ortho: true,
+            satellite: true,
             scale: true,
             clock: 'realtime',
             dt: 0.02,

@@ -32,6 +32,7 @@ impl Live {
                 mode,
                 dt,
                 &session,
+                req.start_paused.unwrap_or_default(),
             ),
             session,
             initial,

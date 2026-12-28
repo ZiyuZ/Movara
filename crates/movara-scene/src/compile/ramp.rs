@@ -31,6 +31,123 @@ pub(crate) fn gore_reach(radius: f64, width: f64) -> f64 {
     ((radius + GORE_WIDTH).powi(2) - (radius - width).powi(2)).sqrt()
 }
 
+/// The ramp and the through lane initially share pavement. An untapered
+/// shoulder here would put a grey strip right across the other traffic path.
+/// Only replace the end profile, preserving any other ramp at the far end.
+fn shoulder_end(lane: &mut AuthoredLane, length: f64, merge: bool, mut edge: Vec<(f64, f64)>) {
+    let station = |d| if merge { length - d } else { d };
+    let &(reach, width) = edge.last().unwrap();
+    if reach >= length || lane.widths.is_empty() {
+        return;
+    }
+    let (lo, hi) = if merge {
+        (length - reach, length)
+    } else {
+        (0., reach)
+    };
+    let Some(old) = lane.widths.iter().rev().find(|p| p.s0 <= lo).copied() else {
+        return;
+    };
+    // Do not rewrite an imported, variable-width approach.
+    if old.b != 0.
+        || old.c != 0.
+        || old.d != 0.
+        || lane.widths.iter().any(|p| p.s0 > lo && p.s0 < hi)
+    {
+        return;
+    }
+    let available = if merge {
+        lo - old.s0
+    } else {
+        lane.widths
+            .iter()
+            .find(|p| p.s0 > hi)
+            .map_or(length, |p| p.s0)
+            - hi
+    };
+    let end = reach + 16_f64.min(available * 0.8);
+    if end <= reach + 1e-5 {
+        return;
+    }
+    let constant = |s0, a| CubicPoly {
+        s0,
+        a,
+        b: 0.,
+        c: 0.,
+        d: 0.,
+    };
+    let mut widths = vec![constant(station(0.), 0.)];
+    if merge {
+        widths.clear();
+        edge.reverse();
+    }
+    for pair in edge.windows(2) {
+        let (start, a) = pair[0];
+        let (stop, b) = pair[1];
+        let s0 = station(start);
+        let mut line = constant(s0, a);
+        line.b = (b - a) / (station(stop) - s0);
+        widths.push(line);
+    }
+    let mut blend = if merge {
+        profile::hermite(end - reach, old.a, width, 0., 0.)
+    } else {
+        profile::hermite(end - reach, width, old.a, 0., 0.)
+    };
+    if merge {
+        blend.s0 = station(end);
+        widths.push(constant(station(edge.last().unwrap().0), 0.));
+        lane.widths.retain(|p| p.s0 < blend.s0);
+    } else {
+        blend.s0 = reach;
+        widths.push(constant(end, old.a));
+        lane.widths.retain(|p| p.s0 > end);
+    }
+    lane.widths.push(blend);
+    lane.widths.extend(widths);
+    lane.widths.sort_by(|p, q| p.s0.total_cmp(&q.s0));
+}
+
+/// Meet on a single seam under the chevrons. The two road station
+/// systems are different, one is measured along an arc, one along a line.
+fn fit_shoulders(
+    through: &mut AuthoredRoad,
+    ramp: &mut AuthoredRoad,
+    n: usize,
+    r: f64,
+    w: f64,
+    merge: bool,
+) {
+    let (tl, rl) = (through.length, ramp.length);
+    let Some(main) = through.lane_sections[0]
+        .right
+        .get_mut(n)
+        .filter(|l| l.lane_type == "shoulder")
+    else {
+        return;
+    };
+    let Some(branch) = ramp.lane_sections[0]
+        .left
+        .first_mut()
+        .filter(|l| l.lane_type == "shoulder")
+    else {
+        return;
+    };
+    let start = (1. - w / r).acos();
+    let end = ((r - w) / (r + GORE_WIDTH)).acos();
+    let mut straight = Vec::new();
+    let mut curved = Vec::new();
+    for i in 0..=12 {
+        let theta = start + (end - start) * f64::from(i) / 12.;
+        let gap = ((r - w) / theta.cos() - r).max(0.);
+        let inside = 0.75 * gap / GORE_WIDTH;
+        straight.push(((r + inside) * theta.sin(), (gap - inside) * theta.cos()));
+        curved.push((r * theta, inside));
+    }
+    shoulder_end(main, tl, merge, straight);
+    shoulder_end(branch, rl, merge, curved);
+}
+
 pub(crate) fn gore(ramp: &mut AuthoredRoad, r: f64, w: f64, merge: bool) {
     let station = |d: f64| if merge { ramp.spec.length - d } else { d };
     let gap = |d: f64| (r - w) / (d / r).cos() - r;
@@ -228,6 +345,7 @@ pub(crate) fn connect(
     if n > 1 {
         protect(&mut sec.right[n - 2].road_marks, run, "solid");
     }
+    fit_shoulders(through, ramp, n, r, w, merge);
     attach(old, merge, &j);
     attach(through, !merge, &j);
     attach(ramp, !merge, &j);

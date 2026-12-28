@@ -21,6 +21,8 @@ impl World {
             progress: 0.,
             duration_s: if native { 2.9 } else { 2. },
             signal_lead_s: if native { 0.55 } else { 0.3 },
+            sweep_m: super::lane_change::MIN_SWEEP_M,
+            steering_bias: 0.,
         }
     }
 

@@ -31,6 +31,10 @@ pub struct ProjectInfo {
     pub entry_lanes: usize,
     pub exit_lanes: usize,
     pub signalized_junctions: usize,
+    pub has_drive_guides: bool,
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub viewpoints: Option<Vec<movara_scene::Viewpoint>>,
 }
 
 pub struct Project {
@@ -70,6 +74,8 @@ impl Project {
             revision: state.revision,
             editable: state.editable,
             name: project.layout().name.clone(),
+            has_drive_guides: project.traffic_history().has_drive_guides(),
+            viewpoints: (!project.viewpoints.is_empty()).then(|| project.viewpoints.clone()),
             driving_lanes: net.as_ref().map_or(0, |n| n.driving_lanes.len()),
             entry_lanes: net.as_ref().map_or(0, |n| n.entry_lanes.len()),
             exit_lanes: net.as_ref().map_or(0, |n| n.exit_lanes.len()),
@@ -113,6 +119,10 @@ impl Project {
     }
     pub fn traffic_mut(&mut self) -> &mut PlanHistory {
         self.document.traffic_history_mut()
+    }
+    pub fn replace_traffic(&mut self, history: PlanHistory) -> PlanHistory {
+        self.info.has_drive_guides = history.has_drive_guides();
+        std::mem::replace(self.traffic_mut(), history)
     }
 }
 pub fn empty_view() -> &'static NetworkView {

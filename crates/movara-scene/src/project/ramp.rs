@@ -108,8 +108,14 @@ fn branch(
     let a = x - t * sin;
     let b = y + t * cos;
     let shared = r * (1. - w / r).acos();
-    let mut ramp =
-        carriageway::carriageway(id, [a, b], [a + cos * 100., b + sin * 100.], 1, w, 1.75)?;
+    let mut ramp = carriageway::carriageway(
+        id,
+        [a, b],
+        [a + cos * 100., b + sin * 100.],
+        1,
+        w,
+        carriageway::Edge::Shoulder(1.75),
+    )?;
 
     let h = p.heading + angle;
     let g = &mut ramp.geometries[0];
@@ -143,4 +149,41 @@ fn branch(
     ramp.reference_controls = initial_controls(&ramp);
     gore(&mut ramp, r, w, merge);
     Ok(ramp)
+}
+
+#[test]
+fn shoulders_meet_under_the_gore_and_leave_the_shared_lane_clear() {
+    use crate::compile::section::width_at;
+    for merge in [false, true] {
+        for r in [80., 160., 500.] {
+            let mut main = carriageway::carriageway(
+                1,
+                [0., 0.],
+                [500., 0.],
+                3,
+                3.5,
+                carriageway::Edge::Shoulder(2.),
+            )
+            .unwrap();
+            let (through, ramp, _) = create(&mut main, 2, "j".into(), merge, r).unwrap();
+            let a = &through.lane_sections[0].right[3];
+            let b = &ramp.lane_sections[0].left[0];
+            let s = |length: f64, d: f64| if merge { length - d } else { d };
+            assert_eq!(width_at(a, s(through.length, 8.)), 0.);
+            assert_eq!(width_at(b, s(ramp.length, 8.)), 0.);
+            assert!((width_at(a, s(through.length, 176.)) - 2.).abs() < 1e-8);
+            assert!((width_at(b, s(ramp.length, ramp.length)) - 0.75).abs() < 1e-8);
+            for j in 0..=40 {
+                let angle = ((r - 3.5) / (r + GORE_WIDTH * f64::from(j) / 40.)).acos();
+                let outer = r + width_at(b, s(ramp.length, r * angle));
+                let x = outer * angle.sin();
+                let y = r - 3.5 - outer * angle.cos();
+                let shoulder = width_at(a, s(through.length, x));
+                assert!(
+                    (y - shoulder).abs() < 0.004,
+                    "{merge} {r} {j}: {y} {shoulder}"
+                );
+            }
+        }
+    }
 }

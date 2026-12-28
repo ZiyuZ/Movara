@@ -150,6 +150,13 @@ pub struct SessionRequest {
     pub project_id: Uuid,
     #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub plan_index: Option<usize>,
+    /// Keep a realtime session at tick zero until the operator is ready.
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+    pub start_paused: Option<bool>,
+    /// Hold a realtime clock while no client is connected. This is independent
+    /// of operator pause. Omit for unattended simulations and API sessions.
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+    pub wait_for_client: Option<bool>,
     #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub scenario: Option<ScenarioConfig>,
     #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
@@ -190,6 +197,7 @@ impl SessionInfo {
         mode: Mode,
         dt: f64,
         session: &movara_core::Session,
+        start_paused: bool,
     ) -> Self {
         Self {
             session_id,
@@ -198,7 +206,7 @@ impl SessionInfo {
             run_id: Uuid::new_v4(),
             dt,
             mode,
-            paused: mode == Mode::Lockstep,
+            paused: start_paused || mode == Mode::Lockstep,
             waiting_for_view: false,
             faulted: false,
             ego_entity_id: session.ego_entity_id(),

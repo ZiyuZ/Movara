@@ -34,6 +34,7 @@ export function selectActorFolder(list: FileList) {
         pedestrians: [],
         animations: [],
         scenes: {},
+        orthophotos: {},
     }
     const files = new Map<string, File>()
     for (const file of list) {
@@ -94,6 +95,7 @@ export function motorcycle(body?: VehicleBody) {
 }
 
 export function vehiclePath(e: EntitySnapshot) {
+    if (e.vehicle_model) return 'assets/vehicles/' + e.vehicle_model + '.glb'
     if (e.vehicle_body && !motorcycle(e.vehicle_body)) return urbanModels[e.vehicle_body]
     const { vehicles } = useFleet.getState()
     return e.kind === 'EgoVehicle'

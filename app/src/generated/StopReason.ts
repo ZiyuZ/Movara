@@ -4,4 +4,4 @@
  * Nearest virtual stopping point considered at the start of a tick.
  * Its presence alone does not imply that the vehicle had to slow down.
  */
-export type StopReason = "signal" | "junction_queue" | "shared_lane" | "blocked_exit" | "merge_courtesy" | "departure_delay" | "pedestrian" | "conflict" | "hazard" | "sign" | "lane_change" | "external_ego";
+export type StopReason = "signal" | "passenger_stop" | "junction_queue" | "shared_lane" | "blocked_exit" | "merge_courtesy" | "departure_delay" | "pedestrian" | "conflict" | "hazard" | "sign" | "lane_change" | "external_ego";

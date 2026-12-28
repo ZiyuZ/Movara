@@ -10,9 +10,10 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalS
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { connectWorkspace } from '@/api/workspace'
 import * as api from '@/api/http'
+import { packagePreview, type PackageSummary } from '@/api/package'
 import { keyboard } from '@/store/driving'
 import { SessionClient } from '@/api/session'
-import type { ClientRole, Mode } from '@/generated'
+import type { ClientRole, Mode, NetworkView } from '@/generated'
 import { frameBuffer } from '@/store/frameBuffer'
 import { recorder } from '@/store/recorder'
 import { sessionLink, useUI } from '@/store/uiStore'
@@ -46,11 +47,19 @@ export function useFrameInfo(active = true) {
 }
 export function useWorkspace() {
     const cache = useQueryClient()
+    const folders = useQuery({
+        queryKey: ['local-projects'],
+        queryFn: api.localProjects,
+        enabled: !demo,
+        refetchOnWindowFocus: true,
+        staleTime: 0,
+    })
     useEffect(() => connectWorkspace(cache), [cache])
     const ui = useUI()
     const { projectId, sessionId, role, mode, project, join, runId } = ui
     const preparing = usePreparation(preparingView)
     const file = useRef<HTMLInputElement>(null)
+    const [pack, setPack] = useState<{ file: File; summary: PackageSummary }>()
     const [attempt, retry] = useState(0)
     const [lastVisited] = useState(() => new Map<string, string>())
     const { client, driving } = useMemo(() => {
@@ -154,6 +163,17 @@ export function useWorkspace() {
     const running = runningMode ? sessionId : undefined
     const network = useQuery({
         queryKey: running ? ['session-view', running] : ['network', projectId, active?.revision],
+        initialData: () => {
+            // An editor and a running session can share immutable geometry, but
+            // an older session must never become the view of a newer revision.
+            const frame = frameBuffer.latest()
+            if (!active || !sessionId || frame?.session_id !== sessionId ||
+                frame.project_id !== active.project_id || frame.revision !== active.revision)
+                return undefined
+            return cache.getQueryData<NetworkView>(
+                running ? ['network', active.project_id, active.revision] : ['session-view', sessionId],
+            )
+        },
         queryFn: () => {
             if (running) return api.getSessionView(running)
             if (!projectId) throw new Error('No project selected')
@@ -169,23 +189,62 @@ export function useWorkspace() {
                 demo && projectId ? [['assets/maps/HarborAvenue.movara.json', projectId]] : [],
             ),
     )
+    const [packaged] = useState(() => new Set<string>())
     const load = useMutation({
         mutationFn: api.loadProject,
-        onError: report,
+        onError(error, source) {
+            if (!('part' in source)) report(error)
+        },
         onSuccess(data, source) {
+            if ('part' in source) {
+                setPack(undefined)
+                if (source.part !== 'static' && data.driving_lanes) {
+                    packaged.add(data.project_id)
+                    useUI.getState().switchMode('simulate')
+                } else useUI.getState().switchMode('road')
+            }
             if ('path' in source) loadedSamples.set(source.path, data.project_id)
             if ('blank' in source) useUI.getState().switchMode('road')
             project(data.project_id)
             void cache.invalidateQueries({ queryKey: ['projects'] })
         },
     })
+    // Use only known sample names and server-listed directories. A URL
+    // must never be forwarded as a file path. Keep older sample links working.
+    const checkedSample = useRef(false)
+    const { mutate: openSample } = load
+    useEffect(() => {
+        if (checkedSample.current || demo) return
+        const params = new URLSearchParams(location.search)
+        const local = params.get('local')
+        const requested = local ?? params.get('sample')
+        if (sessionId || projectId || !requested) {
+            checkedSample.current = true
+            return
+        }
+        const sample = !local && samples.find((s) => s.file === requested)
+        if (!sample && folders.isPending) return
+        checkedSample.current = true
+        const path = sample
+            ? `assets/maps/${sample.file}.movara.json`
+            : folders.data?.find((item) => item.key === requested)?.path
+        if (path) openSample({ path })
+        else if (local) notify('error', i18n.t('Local project unavailable'))
+    }, [openSample, projectId, sessionId, folders.data, folders.isPending])
     const create = useMutation({
         onMutate(clock) {
             if (typeof clock === 'string') return
             return clock.label ?? (clock.plan_index != null ? traffic.state?.plans.plans[clock.plan_index]?.name : undefined)
         },
         mutationFn: (
-            clock: Mode | { plan_index?: number; dt?: number; label?: string; openDrawer?: boolean },
+            clock: Mode | {
+                plan_index?: number
+                dt?: number
+                label?: string
+                openDrawer?: boolean
+                start_paused?: boolean
+                wait_for_client?: boolean
+            },
         ) => {
             if (!projectId) throw new Error('Open a project first')
             return api.createSession({
@@ -195,6 +254,8 @@ export function useWorkspace() {
                     : {
                           mode: 'realtime',
                           plan_index: clock.plan_index,
+                          start_paused: clock.start_paused,
+                          wait_for_client: clock.wait_for_client,
                           dt: clock.dt ?? usePreferences.getState().dt,
                       }),
             })
@@ -203,13 +264,16 @@ export function useWorkspace() {
         onSuccess(frame, clock, planName) {
             if (planName) launches.set(frame.session_id, planName)
             if (useUI.getState().projectId === frame.project_id) {
-                // A live server may have published another revision during session creation.
-                if (demo) {
-                    const view = cache.getQueryData(['network', frame.project_id, frame.revision])
-                    if (view) cache.setQueryData(['session-view', frame.session_id], view)
-                }
+                // Geometry is immutable at a given project revision. Keep the mounted
+                // street scene when switching between runs with the same geometry.
+                const last = frameBuffer.latest()
+                const same = last && last.project_id === frame.project_id &&
+                    last.revision === frame.revision
+                const view = (same && cache.getQueryData(['session-view', last.session_id])) ||
+                    cache.getQueryData(['network', frame.project_id, frame.revision])
+                if (view) cache.setQueryData(['session-view', frame.session_id], view)
                 join(frame.session_id, frame.project_id)
-                if (typeof clock !== 'string') {
+                if (typeof clock !== 'string' && (!clock.wait_for_client || clock.plan_index != null)) {
                     useUI.getState().switchMode('simulate')
                     if (clock.openDrawer) useUI.setState({ drawer: true })
                 }
@@ -222,11 +286,11 @@ export function useWorkspace() {
     const { isPending: starting, mutate: start } = create
     useEffect(() => {
         if (
-            !demo ||
+            (!demo && !active?.viewpoints?.length && !packaged.has(projectId ?? '')) ||
             !projectId ||
             !active?.driving_lanes ||
             !runningMode ||
-            !Array.from(loadedSamples.values()).includes(projectId)
+            (!packaged.has(projectId) && !Array.from(loadedSamples.values()).includes(projectId))
         ) {
             opened.current = undefined
             return
@@ -244,13 +308,14 @@ export function useWorkspace() {
         )
         const existing = candidates.find((s) => s.session_id === last) ?? candidates[0]
         if (existing) join(existing.session_id, projectId)
-        else start('realtime')
+        else start({ wait_for_client: true })
     }, [
         active,
         runningMode,
         projectId,
         sessionId,
         loadedSamples,
+        packaged,
         lastVisited,
         sessions.data,
         starting,
@@ -263,8 +328,7 @@ export function useWorkspace() {
         else if (nextRole === role) retry((n) => n + 1)
         useUI.setState({ role: nextRole })
     }
-    function sample(name: string) {
-        const path = `assets/maps/${name}.movara.json`
+    function openPath(path: string) {
         const id = loadedSamples.get(path)
         if (id && projects.data?.some((p) => p.project_id === id)) project(id)
         else load.mutate({ path })
@@ -285,8 +349,22 @@ export function useWorkspace() {
         leaveDraft,
         cancelLeave: () => askToLeave(undefined),
         newProject: () => navigate(() => load.mutate({ blank: { name: i18n.t('Untitled') } })),
-        openLocal: (file: File) => navigate(() => load.mutate(file)),
-        sample: (name: string) => navigate(() => sample(name)),
+        openLocal: (file: File) =>
+            navigate(() => {
+                if (!file.name.toLowerCase().endsWith('.zip')) return load.mutate(file)
+                if (demo) return report(Error('Open project packages in the local app'))
+                load.reset()
+                void packagePreview(file)
+                    .then((summary) => setPack({ file, summary }))
+                    .catch(report)
+            }),
+        pack,
+        closePackage: () => {
+            if (!load.isPending) setPack(undefined)
+        },
+        sample: (name: string) => navigate(() => openPath(`assets/maps/${name}.movara.json`)),
+        folders: folders.data ?? [],
+        openFolder: (item: api.LocalProject) => navigate(() => openPath(item.path)),
         load,
         active,
         welcome: !projectId && !sessionId && !sessions.data?.length,

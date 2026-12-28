@@ -171,6 +171,12 @@ pub struct LaneChange {
     pub progress: f64,
     pub duration_s: f64,
     pub(in crate::simulation) signal_lead_s: f64,
+    // Fixed for the whole manoeuvre, including accelerated and clipped steps.
+    #[serde(default)]
+    pub(in crate::simulation) sweep_m: f64,
+    // Reserve the latter part of a tight shift for unwinding the steering.
+    #[serde(default)]
+    pub(in crate::simulation) steering_bias: f64,
 }
 
 /// Nearest virtual stopping point considered at the start of a tick.
@@ -180,6 +186,7 @@ pub struct LaneChange {
 #[serde(rename_all = "snake_case")]
 pub enum StopReason {
     Signal,
+    PassengerStop,
     JunctionQueue,
     SharedLane,
     BlockedExit,
@@ -238,6 +245,12 @@ pub struct LongitudinalStep {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Vehicle {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vehicle_model: Option<crate::VehicleModel>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub headsign: Option<crate::Headsign>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub doors: Option<crate::DoorState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vehicle_body: Option<crate::VehicleBody>,
     pub(super) curb_remaining: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -252,6 +265,9 @@ pub struct Vehicle {
     pub speed: f64,
     #[serde(default)]
     pub steering_angle: f64,
+    /// Travel direction at the axle midpoint during automatic driving.
+    #[serde(skip)]
+    pub(super) course: Option<f64>,
     pub pose: Pose3,
     #[serde(default)]
     pub driver_profile: DriverProfile,
@@ -299,7 +315,7 @@ pub struct Vehicle {
     #[serde(skip)]
     pub(super) carla_tm: Option<Box<carla_driver::Driver>>,
     #[serde(skip)]
-    pub(super) trip: Option<Box<MotorTrip>>,
+    pub(super) trip: Option<std::sync::Arc<MotorTrip>>,
     #[serde(default, skip_serializing)]
     pub(super) yielding_time: f64,
     #[serde(skip)]

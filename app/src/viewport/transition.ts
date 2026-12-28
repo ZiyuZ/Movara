@@ -44,8 +44,10 @@ export class MapBlend {
         this.target.setSize(this.size.x, this.size.y)
         const clear = gl.autoClear
         const previous = gl.getRenderTarget()
+        const previousMRT = gl.getMRT()
         try {
             map.visible = true
+            gl.setMRT(null)
             gl.setRenderTarget(this.target)
             gl.render(map, camera)
             gl.setRenderTarget(previous)
@@ -57,6 +59,7 @@ export class MapBlend {
             map.visible = false
             gl.autoClear = clear
             gl.setRenderTarget(previous)
+            gl.setMRT(previousMRT)
         }
     }
     dispose() {

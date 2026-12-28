@@ -2,6 +2,8 @@
 mod avoidance;
 mod crossing;
 pub(super) mod navigation;
+pub(super) mod pickup;
+mod plaza;
 mod sidewalk;
 mod step;
 mod sudden;
@@ -22,10 +24,20 @@ use crate::road_layout::map_error;
 use crate::signal::{SignalColor, SignalGroup};
 
 use super::geometry::{blend_point, sample_segment_pose};
-use super::{CROSS_LANE_RANGE_M, Pedestrian, Vehicle, World, are_vertically_separated};
+use super::{
+    CROSS_LANE_RANGE_M, CompiledMap, Pedestrian, Vehicle, World, are_vertically_separated,
+};
 use crate::signal::JunctionSignalController;
 
 pub(super) const CROSS_LANE_MARGIN_M: f64 = 1.8;
+
+// A rider with a foot down can turn either way. Leave the half diagonal of
+// the bicycle free until the handlebars and rear wheel have swept past.
+fn rider_pivot_radius() -> f64 {
+    crate::entity::CYCLIST_LENGTH.hypot(crate::entity::CYCLIST_WIDTH) / 2.
+        + Pedestrian::RADIUS
+        + 0.045
+}
 
 impl Pedestrian {
     pub(super) fn overlaps_vehicle(
@@ -137,7 +149,7 @@ pub(super) struct PedestrianCrossing {
     /// Independent stationing matters on a curve. Walking on the outside takes longer.
     directed: [WalkingPath; 2],
     offset: f64,
-    half_width: f64,
+    pub(super) half_width: f64,
     headings: [f64; 2],
     group: SignalGroup,
     junction_id: Option<u64>,
@@ -307,21 +319,45 @@ impl World {
     }
 }
 
+pub(super) enum WalkerPlacement<'a> {
+    Roaming,
+    Sidewalk,
+    Plaza { scheduled: &'a [bool] },
+}
+
 pub(super) fn spawn_pedestrians(
     sidewalks: &[WalkingPath],
-    crossings: &[Option<PedestrianCrossing>],
+    map: &CompiledMap,
     seed: u64,
     next_id: &mut u64,
     requested: Option<usize>,
-    ambient: bool,
+    placement: WalkerPlacement<'_>,
     mut people: Vec<Pedestrian>,
 ) -> Result<Vec<Pedestrian>, CoreError> {
+    let crossings = match placement {
+        WalkerPlacement::Plaza { .. } => &[][..],
+        _ => &map.pedestrian_crossings,
+    };
     if u32::try_from(crossings.len()).is_err() {
         return Err(map_error("too many crosswalks"));
     }
     let mut rng = DeterministicRng::from_seed_and_entity(seed, u64::MAX);
     let mut candidates = Vec::new();
+    let ambient = matches!(placement, WalkerPlacement::Roaming);
     for (index, sidewalk) in sidewalks.iter().enumerate() {
+        // Short protected landings on divider walls may carry a zebra
+        // across the road, but the intervening maintenance strip can
+        // be narrower than one pedestrian. Do not seed walkers there.
+        if sidewalk.half_width < Pedestrian::RADIUS {
+            continue;
+        }
+        // A single-file island has no passing space. Even an idle
+        // queue strip must stay clear for incoming bus passengers.
+        if let WalkerPlacement::Plaza { scheduled } = placement
+            && (scheduled[index] || sidewalk.half_width < 2. * Pedestrian::RADIUS)
+        {
+            continue;
+        }
         if sidewalk.length() >= 6.0 {
             let entrance = crossings
                 .iter()
@@ -405,7 +441,11 @@ pub(super) fn spawn_pedestrians(
                 cyclist: false,
                 walk: Default::default(),
             };
-            if people.iter().any(|other| person.overlaps_user(pose, other)) {
+            if map
+                .static_overlap(pose, person.footprint(), person.height())
+                .is_some()
+                || people.iter().any(|other| person.overlaps_user(pose, other))
+            {
                 continue;
             }
             let mut profile = DeterministicRng::from_seed_and_entity(seed ^ 0x7761_6c6b, person.id);

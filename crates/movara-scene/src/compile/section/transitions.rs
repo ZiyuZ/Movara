@@ -58,7 +58,7 @@ pub(crate) fn walk_transition(
             side.pop();
             continue;
         }
-        side.last_mut().unwrap().widths = blend_width(x, y, [a, b], road.spec.length)?;
+        side.last_mut().unwrap().widths = blend_width("sidewalk", x, y, [a, b], road.spec.length)?;
     }
     Ok(())
 }
@@ -116,7 +116,7 @@ pub(crate) fn transition(
         .zip([&mut section.right, &mut section.left])
     {
         for (lane, (&x, &y)) in lanes.iter_mut().zip(a.iter().zip(b)) {
-            lane.widths = blend_width(x, y, [from, to], road.spec.length)?;
+            lane.widths = blend_width(&lane.lane_type, x, y, [from, to], road.spec.length)?;
         }
         append_tapers(
             lanes,
@@ -130,21 +130,22 @@ pub(crate) fn transition(
 }
 
 pub(crate) fn blend_width(
+    kind: &str,
     x: f64,
     y: f64,
     [start, end]: [f64; 2],
     length: f64,
 ) -> Result<Vec<CubicPoly>, CoreError> {
     if (x - y).abs() < 1e-7 {
-        return widths(&[[0., x]], length);
+        return widths(kind, &[[0., x]], length);
     }
     if end - start < 0.1 {
         return Err(invalid("Leave more room for the width transition"));
     }
     if start < 0.1 {
-        widths(&[[0., x], [end, y]], length)
+        widths(kind, &[[0., x], [end, y]], length)
     } else {
-        widths(&[[0., x], [start, x], [end, y]], length)
+        widths(kind, &[[0., x], [start, x], [end, y]], length)
     }
 }
 // A flat narrow piece with no remaining transition owns one fewer lane.

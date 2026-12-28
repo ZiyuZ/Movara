@@ -116,6 +116,9 @@ function motionPhases(frame: Frame, prev?: Frame) {
             const backwards = e.kind === 'Pedestrian' ? e.speed < 0 : forward < 0
             phase = old[j] + (backwards ? -d : d)
         }
+        // A passenger can be between the open door and the sidewalk
+        // while still following a walking route.
+        if (e.curb_fraction != null) lift[i] = e.curb_fraction
         values[i] = phase
     })
     curbFractions.set(frame, lift)

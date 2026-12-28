@@ -114,10 +114,76 @@ impl VehicleBody {
     }
 }
 
+/// Worn baggage stays with the walker and fits inside the pedestrian footprint.
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Backpack {
+    Daypack,
+    TravelPack,
+}
+
+/// Passenger assignment, published from departure until entering the car.
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct PassengerPickup {
+    pub bay: Vec3,
+    /// Exact headsign required for a front-door boarding.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional, type = "string"))]
+    pub bus_service: Option<crate::Headsign>,
+    /// Direction of travel at the bay, counterclockwise from +X in radians.
+    pub heading: f64,
+    pub waiting: bool,
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub boarding: Option<EntityId>,
+}
+
 /// Flat read-only entity snapshot shared by local and remote sessions.
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct EntitySnapshot {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub backpack: Option<Backpack>,
+    /// An arriving passenger's booked bay and current boarding vehicle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub pickup: Option<PassengerPickup>,
+    /// Passenger boarded during this door cycle. Cleared on closing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub boarded: Option<EntityId>,
+    /// Passenger who left this vehicle during the current rear-door cycle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub alighted: Option<EntityId>,
+    /// Fraction of the sidewalk height under a passenger during a curb transfer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub curb_fraction: Option<f64>,
+    /// Available drop-off position and approach heading for the manual driver.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub dropoff_bay: Option<Pose3>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub vehicle_model: Option<crate::VehicleModel>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional, type = "string"))]
+    pub headsign: Option<crate::Headsign>,
+    /// Current or next scheduled passenger stop in world metres. Excludes
+    /// route-only waypoints. During takeover this is the assignment at handoff.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub service_target: Option<Vec3>,
+    /// Destination to display when serving the next terminal under manual control.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional, type = "string"))]
+    pub service_headsign: Option<crate::Headsign>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub doors: Option<crate::DoorState>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub vehicle_body: Option<VehicleBody>,

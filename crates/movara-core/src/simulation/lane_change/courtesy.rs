@@ -11,6 +11,42 @@ pub(in crate::simulation) struct MergeRequest {
 }
 
 impl World {
+    /// Two vehicles can have different lane-change deadlines (a curb
+    /// call and a multi-lane turn) but the same waiting point. When the
+    /// driver alongside is signalling for our lane, open a gap ahead
+    /// inside our own lane. The launch limit and acceptance tests still
+    /// apply. A non-signalling queue is not a request to exchange lanes.
+    pub(super) fn exchange_space(
+        &self,
+        car: &Vehicle,
+        frame: &Frame,
+        traffic: &[Occupant],
+    ) -> Option<f64> {
+        if car.speed > 2. || self.scenario.event_time - frame.time? > MAX_VIEW_AGE_S {
+            return None;
+        }
+        let length = car.dimensions(self.config).0;
+        let gap = self.traffic_model_params().min_gap_m;
+        frame
+            .merge_requests
+            .iter()
+            .filter_map(|r| {
+                if r.target != car.lane_index
+                    || !traffic.iter().any(|&(other, _, _)| other == r.vehicle)
+                {
+                    return None;
+                }
+                let room = (r.length + length) * 0.5 + gap + MERGE_BUFFER_M;
+                let behind = car.s_along_lane - r.station;
+                // Match front bumpers when the two bodies differ in
+                // length. A bus with its centre behind the neighbouring
+                // car may already lead it by several metres at the nose.
+                let front = behind + (length - r.length) * 0.5;
+                (front >= -0.5 && behind < room).then_some(r.station + room)
+            })
+            .max_by(f64::total_cmp)
+    }
+
     // Signal only at a blocked launch point. An upstream queue or a future
     // turn in the itinerary alone is not an observable request to merge.
     pub(in crate::simulation) fn merge_request(

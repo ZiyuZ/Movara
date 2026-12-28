@@ -2,6 +2,7 @@
 mod reload;
 
 use crate::{
+    folders::{self, Folder, Mount},
     project::{Project, ProjectInfo, Source},
     protocol::*,
     roads,
@@ -72,13 +73,14 @@ impl From<movara_runtime::Error> for ApiError {
 #[derive(Default)]
 struct Registry {
     projects: BTreeMap<Uuid, Arc<RwLock<Project>>>,
+    mounts: BTreeMap<Uuid, Mount>,
     sessions: BTreeMap<Uuid, Handle>,
 }
 
 #[derive(Clone)]
 pub struct Host {
     pub(crate) workspace: crate::workspace::Workspace,
-    assets: Arc<crate::assets::Library>,
+    pub(crate) assets: Arc<crate::assets::Library>,
     registry: Arc<RwLock<Registry>>,
     mode: Mode,
     dt: f64,
@@ -106,6 +108,25 @@ impl Host {
     }
 
     pub async fn load(&self, source: Source) -> Result<ProjectInfo, ApiError> {
+        let (source, mount) = if let Source::Path(path) = source {
+            let (path, mount) = tokio::task::spawn_blocking(move || {
+                let path = folders::resolve_project_path(path)?;
+                let mount = Folder::open(&path)?.map(|f| Mount::Folder(Arc::new(f)));
+                Ok::<_, ApiError>((path, mount))
+            })
+            .await
+            .map_err(ApiError::internal)??;
+            if path
+                .to_string_lossy()
+                .to_ascii_lowercase()
+                .ends_with(".movara.zip")
+            {
+                return crate::package::open_path(self, &path).await;
+            }
+            (Source::Path(path), mount)
+        } else {
+            (source, None)
+        };
         let project = tokio::task::spawn_blocking(move || {
             let source = match source {
                 Source::Path(path) if path.to_string_lossy().ends_with(".movara.json") => {
@@ -131,15 +152,35 @@ impl Host {
         })
         .await
         .map_err(ApiError::internal)??;
+        Ok(self.publish_project(project, mount).await)
+    }
+
+    pub(crate) async fn mount(&self, id: Uuid) -> Option<Mount> {
+        self.registry.read().await.mounts.get(&id).cloned()
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn package_media(&self, id: Uuid) -> Option<crate::package::Media> {
+        self.mount(id).await?.snapshot().ok()
+    }
+
+    pub(crate) async fn publish_project(
+        &self,
+        project: Project,
+        media: Option<Mount>,
+    ) -> ProjectInfo {
         let info = project.info.clone();
-        self.registry
-            .write()
-            .await
+        let mut registry = self.registry.write().await;
+        if let Some(assets) = media {
+            registry.mounts.insert(info.project_id, assets);
+        }
+        registry
             .projects
             .insert(info.project_id, Arc::new(RwLock::new(project)));
+        drop(registry);
         self.workspace
             .publish(crate::workspace::WorkspaceEvent::ProjectListChanged);
-        Ok(info)
+        info
     }
 
     pub(crate) async fn project(&self, id: Uuid) -> Result<Arc<RwLock<Project>>, ApiError> {
@@ -173,7 +214,9 @@ impl Host {
                     mode,
                     dt,
                     initial: scenario,
+                    wait_for_client: request.wait_for_client.unwrap_or_default(),
                 }),
+                request.start_paused.unwrap_or_default(),
                 view,
                 map,
                 workspace,
@@ -233,6 +276,7 @@ impl Host {
             .route("/api/sessions/{id}/events", get(event_definitions))
             .route("/api/sessions/{id}/wait-trace/{entity_id}", get(wait_trace))
             .route("/api/health", get(health))
+            .route("/api/local-projects", get(folders::index))
             .route("/api/projects", get(projects).post(load))
             .route("/api/projects/{id}/network-view", get(view))
             .route("/api/projects/{id}/road-state", get(roads::state))
@@ -271,6 +315,7 @@ impl Host {
             .route("/api/sessions/{id}/reset", post(reset))
             .route("/api/sessions/{id}/ws", get(upgrade))
             .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
+            .merge(crate::package::routes())
             .layer(cors)
             .layer(middleware::from_fn(
                 move |req: axum::extract::Request, next: Next| {
@@ -335,12 +380,14 @@ async fn view(
 }
 
 async fn unload(State(host): State<Host>, Path(id): Path<Uuid>) -> Result<StatusCode, ApiError> {
-    host.registry
-        .write()
-        .await
+    let mut registry = host.registry.write().await;
+    let project = registry
         .projects
         .remove(&id)
         .ok_or_else(ApiError::missing)?;
+    registry.mounts.remove(&id);
+    drop(registry);
+    drop(project);
     host.workspace
         .publish(crate::workspace::WorkspaceEvent::ProjectListChanged);
     Ok(StatusCode::NO_CONTENT)
@@ -454,7 +501,9 @@ async fn upgrade(
     ws: WebSocketUpgrade,
 ) -> Result<Response, ApiError> {
     let handle = host.session(id).await?;
-    Ok(ws.on_upgrade(move |socket| ws::serve(socket, handle, query.role)))
+    Ok(ws
+        .protocols([ws::VIEWPORT_PROTOCOL])
+        .on_upgrade(move |socket| ws::serve(socket, handle, query.role)))
 }
 
 async fn session_view(

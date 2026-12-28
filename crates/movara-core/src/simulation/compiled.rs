@@ -4,6 +4,8 @@ use std::sync::Arc;
 #[derive(Debug)]
 pub struct CompiledMap {
     surface: SurfaceIndex,
+    pub(super) scenery: crate::scenery::StaticIndex,
+    pub(super) cycle_obstacles: Vec<Vec<crate::scenery::Intrusion>>,
     pub(super) conflict_graph: ConflictGraph,
     pub(super) lane_signs: Arc<Vec<signs::LaneSigns>>,
     pub(super) sign_variants: indications::SignVariants,
@@ -19,11 +21,58 @@ pub struct CompiledMap {
     pub(super) left_downstream_signals: Vec<Vec<(u64, usize)>>,
     pub(super) approach_downstream_signals: Vec<Vec<(u64, usize)>>,
     pub(super) sidewalks: Vec<WalkingPath>,
+    /// Space occupied by the curbside landing at each end of a shared path.
+    pub(super) landing_insets: Vec<[f64; 2]>,
     pub(super) walk_graph: navigation::WalkGraph,
     pub(super) pedestrian_crossings: Vec<Option<PedestrianCrossing>>,
     pub(super) signal_samples: Vec<Vec<Vec3>>,
 }
 impl CompiledMap {
+    /// The two walking paths including their kerb approaches, in travel
+    /// order. The index is into NetworkView::crosswalks. Paint alone does
+    /// not guarantee a connection between walkable areas.
+    pub fn crossing_paths(&self, index: usize) -> Option<[&[Vec3]; 2]> {
+        let crossing = self.pedestrian_crossings.get(index)?.as_ref()?;
+        Some(
+            crossing
+                .sidewalks
+                .map(|(side, _)| crossing.path_from(side).points.as_slice()),
+        )
+    }
+
+    /// Query a proposed spawn or a replay pose against fixed objects.
+    /// Returns the deepest overlap (kind, map-local index, metres).
+    pub fn static_overlap(
+        &self,
+        pose: Pose3,
+        footprint: crate::Footprint,
+        height: f64,
+    ) -> Option<(crate::StaticKind, usize, f64)> {
+        self.scenery.overlap(pose, footprint, height)
+    }
+
+    pub(super) fn blocked_spawn(&self, car: &Vehicle, config: WorldConfig) -> bool {
+        let (length, width, height) = car.dimensions(config);
+        self.static_overlap(
+            car.pose,
+            crate::Footprint::Rectangle { length, width },
+            height,
+        )
+        .is_some()
+    }
+
+    /// Density replenishment inserts a road user at rest. Reserve the
+    /// same walking strip as the crossing decision, including its landings.
+    /// A point-in-time overlap check can otherwise put a stopped bike
+    /// immediately in front of a walker who has already stepped off the kerb.
+    pub(super) fn blocks_crosswalk(&self, vehicle: &Vehicle, config: WorldConfig) -> bool {
+        let body = lateral::Body::observed(vehicle, config);
+        self.pedestrian_crossings
+            .iter()
+            .flatten()
+            .any(|crossing| crossing.occupied_by(body))
+    }
+
     pub fn curb_sites(&self) -> impl Iterator<Item = (usize, f64, crate::TrafficSign)> + '_ {
         self.network
             .driving_lanes
@@ -88,15 +137,30 @@ impl CompiledMap {
         }
         let mut sidewalks = walking::connect_sidewalks(&network)?;
         let conflict_graph = ConflictGraph::build(&network.driving_lanes);
+        let kerbs = sidewalks.len();
+        for points in &network.view.plaza_walks {
+            // Plaza guides have no physical kerbs. Allow a metre either side for rejoining.
+            sidewalks.push(WalkingPath::sidewalk(points, 2.)?);
+        }
+        let scenery = crate::scenery::StaticIndex::build(&network)?;
         let pedestrian_crossings = network
             .view
             .crosswalks
             .iter()
-            .map(|crosswalk| connect_crosswalk(crosswalk, &sidewalks))
+            .map(|crosswalk| connect_crosswalk(crosswalk, &mut sidewalks, kerbs, &scenery))
             .collect::<Result<Vec<_>, _>>()?;
-        for points in &network.view.plaza_walks {
-            // Plaza guides have no physical kerbs. Allow a metre either side for rejoining.
-            sidewalks.push(WalkingPath::sidewalk(points, 2.)?);
+        let mut landing_insets = vec![[0_f64; 2]; sidewalks.len()];
+        for crossing in pedestrian_crossings.iter().flatten() {
+            for (index, station) in crossing.sidewalks {
+                let ends = [station, sidewalks[index].length() - station];
+                for (inset, at) in landing_insets[index].iter_mut().zip(ends) {
+                    // A zebra crossing at the end of the strip may be
+                    // offset from the seam. Leave mid-block paths intact.
+                    if at <= crossing.half_width + 1.5 {
+                        *inset = inset.max(at + crossing.half_width);
+                    }
+                }
+            }
         }
         let mut downstream_signals = vec![Vec::new(); lane_count];
         let mut through_downstream_signals = vec![Vec::new(); lane_count];
@@ -136,8 +200,15 @@ impl CompiledMap {
                 }
             }
         }
+        let cycle_obstacles = network
+            .driving_lanes
+            .iter()
+            .map(|lane| scenery.intrusions(lane, crate::entity::CYCLIST_HEIGHT))
+            .collect();
         Ok(Self {
             surface: SurfaceIndex::new(&network),
+            scenery,
+            cycle_obstacles,
             lane_signs,
             sign_variants,
             motor_entries: network
@@ -149,7 +220,11 @@ impl CompiledMap {
             candidates,
             carla_tm_crossings: carla_driver::crossing_lanes(&network, &conflict_graph),
             signal_samples: visibility::signal_samples(&network)?,
-            walk_graph: navigation::WalkGraph::new(&sidewalks, &pedestrian_crossings)?,
+            walk_graph: navigation::WalkGraph::new(
+                &sidewalks,
+                &pedestrian_crossings,
+                network.view.sidewalks.len(),
+            )?,
             conflict_graph,
             network,
             lane_permissions,
@@ -160,6 +235,7 @@ impl CompiledMap {
             left_downstream_signals,
             approach_downstream_signals,
             sidewalks,
+            landing_insets,
             pedestrian_crossings,
         })
     }

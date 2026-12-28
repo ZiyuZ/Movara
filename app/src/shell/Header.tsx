@@ -460,7 +460,9 @@ export function Header({ data }: { data: WorkspaceData }) {
                                 variant="ghost"
                                 size="sm"
                                 aria-label={t('Project menu')}
-                                aria-description={edited ? t('Unexported edits') : data.active?.name}
+                                aria-description={
+                                    edited ? t('Unexported edits') : data.active?.name
+                                }
                                 className="project-menu relative min-w-0 max-w-52 shrink"
                             >
                                 <FolderOpen />
@@ -468,7 +470,10 @@ export function Header({ data }: { data: WorkspaceData }) {
                                     {data.active?.name ?? t('Project')}
                                 </span>
                                 {!!edited && (
-                                    <span className="size-1.5 rounded-full bg-primary" title={t('Unexported edits')} />
+                                    <span
+                                        className="size-1.5 rounded-full bg-primary"
+                                        title={t('Unexported edits')}
+                                    />
                                 )}
                                 <ChevronDown />
                                 {demo && (
@@ -486,6 +491,22 @@ export function Header({ data }: { data: WorkspaceData }) {
                                 {t('Open local file…')}
                             </Item>
                             <Divider />
+                            {!!data.folders.length && (
+                                <>
+                                    <Label>{t('Local projects')}</Label>
+                                    {data.folders.map((item) => (
+                                        <Item
+                                            key={item.key}
+                                            disabled={data.load.isPending}
+                                            onSelect={() => data.openFolder(item)}
+                                        >
+                                            <FolderOpen />
+                                            <span className="truncate" title={item.path}>{item.title}</span>
+                                        </Item>
+                                    ))}
+                                    <Divider />
+                                </>
+                            )}
                             <Label>{t('Examples')}</Label>
                             {samples.map((s) => (
                                 <Item
@@ -509,8 +530,17 @@ export function Header({ data }: { data: WorkspaceData }) {
                                     onSelect={() => data.navigate(() => ui.project(p.project_id))}
                                 >
                                     {p.project_id === ui.projectId ? <Check /> : <Waypoints />}
-                                    <span className="min-w-0 truncate" title={p.name}>{p.name}</span>
-                                    <code className="ml-auto text-muted-foreground">r{p.revision}</code>
+                                    <span className="min-w-0 truncate" title={p.name}>
+                                        {p.name}
+                                    </span>
+                                    <code className="ml-auto text-muted-foreground">
+                                        {data.projects.some(
+                                            (candidate) =>
+                                                candidate.project_id !== p.project_id &&
+                                                candidate.name === p.name,
+                                        ) && p.project_id.slice(0, 8) + ' · '}
+                                        r{p.revision}
+                                    </code>
                                     {!!data.files.edits[p.project_id] && (
                                         <span className="text-primary">{t('Not exported')}</span>
                                     )}
@@ -526,7 +556,12 @@ export function Header({ data }: { data: WorkspaceData }) {
                             className="tour-restart"
                             title={t('Replay tour')}
                             aria-label={t('Replay tour')}
-                            disabled={data.load.isPending || data.create.isPending || data.road.pending || data.traffic.pending}
+                            disabled={
+                                data.load.isPending ||
+                                data.create.isPending ||
+                                data.road.pending ||
+                                data.traffic.pending
+                            }
                             onClick={() => data.navigate(restartTour)}
                         >
                             <RotateCcw />
@@ -537,7 +572,7 @@ export function Header({ data }: { data: WorkspaceData }) {
                         type="file"
                         hidden
                         ref={data.file}
-                        accept=".xodr,.json"
+                        accept={demo ? '.xodr,.json' : '.xodr,.json,.zip'}
                         onChange={(event) => {
                             const file = event.target.files?.[0]
                             event.target.value = ''
@@ -624,7 +659,9 @@ export function Header({ data }: { data: WorkspaceData }) {
                             ['inspector', PanelRight],
                         ] as const
                     ).map(([panel, Icon]) =>
-                        data.empty || data.welcome || (panel === 'drawer' && ui.mode !== 'simulate') ? null : (
+                        data.empty ||
+                        data.welcome ||
+                        (panel === 'drawer' && ui.mode !== 'simulate') ? null : (
                             <Hint key={panel} label={t(panel)}>
                                 <Button
                                     variant="ghost"

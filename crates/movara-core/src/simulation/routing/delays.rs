@@ -1,4 +1,7 @@
-use super::{CHANGE_COST_S, DirectedLane, LanePermissions, RoadNetwork, Vehicle, change_segment};
+use super::{
+    CHANGE_COST_S, ChangeSegment, DirectedLane, LanePermissions, RoadNetwork, Vehicle,
+    change_segment,
+};
 use std::collections::BTreeMap;
 
 // Traffic costs are read from the same pre-step snapshot by all drivers.
@@ -70,25 +73,23 @@ impl Delays {
         source: &DirectedLane,
         target: &DirectedLane,
         start: f64,
-        end: f64,
-        arrival: f64,
+        change: ChangeSegment,
         elapsed: f64,
     ) -> f64 {
+        let ChangeSegment { end, arrival, .. } = change;
+        let cost = CHANGE_COST_S + (-change.preparation_slack(source)).max(0.);
         let time = self.arrival(source, start, end, elapsed);
         if !self.0.contains_key(&target.index) {
-            return time + CHANGE_COST_S;
+            return time + cost;
         }
-        let launch = source.parallel_station(
-            target,
-            end - super::super::lane_permissions::MIN_CHANGE_ROOM_M,
-        );
+        let launch = source.parallel_station(target, change.start);
         // Both queues can advance during the same wait. The slower side
         // determines when the swept gap is available.
         let Some((tail, clear_at)) = self.queue(target.index, launch, arrival.next_down()) else {
-            return time + CHANGE_COST_S;
+            return time + cost;
         };
         let at = target.parallel_station(source, tail).clamp(start, end);
-        time.max(clear_at + Self::free_time(source, at, end)) + CHANGE_COST_S
+        time.max(clear_at + Self::free_time(source, at, end)) + cost
     }
 
     pub(super) fn cost(
@@ -102,18 +103,10 @@ impl Delays {
         for (i, &index) in path.iter().enumerate() {
             let lane = &net.driving_lanes[index];
             if let Some(&next) = path.get(i + 1)
-                && let Some((end, arrival, _)) =
-                    change_segment(net, permissions, index, next, station)
+                && let Some(change) = change_segment(net, permissions, index, next, station)
             {
-                total = self.change_arrival(
-                    lane,
-                    &net.driving_lanes[next],
-                    station,
-                    end,
-                    arrival,
-                    total,
-                );
-                station = arrival;
+                total = self.change_arrival(lane, &net.driving_lanes[next], station, change, total);
+                station = change.arrival;
             } else {
                 total = self.arrival(lane, station, lane.length, total);
                 station = 0.;

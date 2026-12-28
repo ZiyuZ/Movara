@@ -1,4 +1,47 @@
 use super::*;
+
+#[derive(Clone, Copy)]
+struct Extent {
+    x: (f64, f64),
+    y: (f64, f64),
+}
+
+impl Extent {
+    fn pavement<'a>(points: impl Iterator<Item = &'a movara_core::Vec3>) -> Self {
+        let empty = (f64::INFINITY, f64::NEG_INFINITY);
+        let mut bounds = Self { x: empty, y: empty };
+        for p in points {
+            bounds.x.0 = bounds.x.0.min(p.x);
+            bounds.x.1 = bounds.x.1.max(p.x);
+            bounds.y.0 = bounds.y.0.min(p.y);
+            bounds.y.1 = bounds.y.1.max(p.y);
+        }
+        bounds
+    }
+
+    fn strip(g: &PlanGeometry, width: f64, sin: f64, cos: f64) -> Self {
+        // 'strips' has already included the outside of each arc. Enclose
+        // each rotated rectangle, retaining the full end caps and a small
+        // round-off guard even where joined road seams meet tangentially.
+        let interval = |x: f64, tangent: f64, normal: f64| {
+            let end = x + g.length * tangent;
+            let margin = width * normal.abs() + 1e-6;
+            (x.min(end) - margin, x.max(end) + margin)
+        };
+        Self {
+            x: interval(g.x, cos, sin),
+            y: interval(g.y, sin, cos),
+        }
+    }
+
+    fn intersects(self, other: Self) -> bool {
+        self.x.1 >= other.x.0
+            && other.x.1 >= self.x.0
+            && self.y.1 >= other.y.0
+            && other.y.1 >= self.y.0
+    }
+}
+
 /// Explicit topology (e.g. an imported interchange) must never be silently
 /// overwritten or crossed by a disconnected road on the same level.
 pub(crate) fn check_explicit(
@@ -29,6 +72,18 @@ pub(crate) fn check_explicit(
         })
         .map(|r| &r.id)
         .collect::<std::collections::BTreeSet<_>>();
+    // Preserve the order in which actual conflicts are reported. Most
+    // explicit lanes on a large map are far away from any given strip.
+    let surfaces: Vec<_> = network
+        .view
+        .road_surfaces
+        .iter()
+        .filter(|s| explicit.contains(&s.key.road_id))
+        .map(|s| {
+            let extent = Extent::pavement(s.inner_boundary.iter().chain(&s.outer_boundary));
+            (extent, s)
+        })
+        .collect();
     for road in layout.roads.iter().filter(|r| r.auto_junctions) {
         let joined: std::collections::BTreeSet<_> = resolved
             .roads
@@ -45,6 +100,7 @@ pub(crate) fn check_explicit(
             .collect();
         for (g, half_width) in strips(road)? {
             let (s, c) = g.hdg.sin_cos();
+            let bounds = Extent::strip(&g, half_width, s, c);
             let local = |p: movara_core::Vec3| {
                 let (x, y) = (p.x - g.x, p.y - g.y);
                 let u = x * c + y * s;
@@ -79,12 +135,10 @@ pub(crate) fn check_explicit(
                 let (u, v) = (height(lo), height(hi));
                 (low - u.max(v)).max(u.min(v) - high) < profile::CLEARANCE - 1e-6
             };
-            for surface in network
-                .view
-                .road_surfaces
-                .iter()
-                .filter(|s| explicit.contains(&s.key.road_id))
-            {
+            for &(extent, surface) in &surfaces {
+                if !extent.intersects(bounds) {
+                    continue;
+                }
                 let seam = if joined.contains(&surface.key.road_id) {
                     1e-7
                 } else {
@@ -110,4 +164,37 @@ pub(crate) fn check_explicit(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use movara_core::Vec3;
+
+    #[test]
+    fn strip_bounds_keep_all_corners_and_long_edges_crossing_between_samples() {
+        for i in 0..36 {
+            let g = PlanGeometry {
+                x: -348.3,
+                y: 72.4,
+                s: 39.,
+                length: 73.,
+                hdg: (i as f64 * 10.).to_radians(),
+                kind: PlanGeometryKind::Line,
+            };
+            let (s, c) = g.hdg.sin_cos();
+            let strip = Extent::strip(&g, 10., s, c);
+            let at = |u: f64, v: f64| Vec3::new(g.x + u * c - v * s, g.y + u * s + v * c, 0.);
+            for u in [0., g.length] {
+                for v in [-10., 10.] {
+                    let corner = Extent::pavement([at(u, v)].iter());
+                    assert!(strip.intersects(corner));
+                }
+            }
+            let crossing = Extent::pavement([at(12., -120.), at(12., 120.)].iter());
+            assert!(strip.intersects(crossing));
+            let remote = Extent::pavement([at(300., 0.), at(300., 10.)].iter());
+            assert!(!strip.intersects(remote));
+        }
+    }
 }

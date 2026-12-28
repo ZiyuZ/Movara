@@ -17,6 +17,7 @@ import type {
     JunctionSignalSnapshot,
 } from '@/generated'
 import { useUI } from '@/store/uiStore'
+import { preparingView, usePreparation } from '@/store/loading'
 import { frameBuffer } from '@/store/frameBuffer'
 import { useFrameInfo, type WorkspaceData } from './useWorkspace'
 
@@ -46,16 +47,24 @@ export function submit(data: WorkspaceData, command: Command) {
         })
         .catch(report)
 }
-export function Takeover({ data, vehicle }: { data: WorkspaceData; vehicle: EntitySnapshot }) {
+export function Takeover({ data, vehicle, launch }: {
+    data: WorkspaceData
+    vehicle: EntitySnapshot
+    launch?: boolean
+}) {
     const { t } = useTranslation()
     const f = useFrameInfo()
     const writable = useWritable()
     const simulate = useUI((s) => s.mode === 'simulate')
+    const preparing = usePreparation(preparingView)
     if (!f) return null
     const ego = f.snapshot.entities.find((e) => e.id === f.ego_entity_id)
     const driving = vehicle.control_mode === 'ExternalControl'
+    const ready = launch && f.tick === 0 && f.paused && !driving && f.mode === 'realtime'
     const disabled =
         !writable ||
+        (ready && (preparing || f.waiting_for_view)) ||
+        (driving && !!vehicle.doors) ||
         vehicle.motion_status !== 'Active' ||
         (!!ego && ego.control_mode !== 'CoreRuleCruise' && !driving)
     return (
@@ -76,6 +85,19 @@ export function Takeover({ data, vehicle }: { data: WorkspaceData; vehicle: Enti
                     if (driving) return
                 }
                 if (driving) data.driving.release()
+                if (ready) {
+                    // Never let the AI move while the operator is still loading the view.
+                    data.client
+                        .submit({ SetEgoControlMode: { entity_id: vehicle.id, mode: 'ExternalControl' } })
+                        .then((reply) => {
+                            if (reply.type === 'Snapshot' && useUI.getState().runId === f.run_id &&
+                                reply.snapshot.entities.some((e) => e.id === vehicle.id &&
+                                    e.control_mode === 'ExternalControl'))
+                                return data.client.setPaused(false)
+                        })
+                        .catch(report)
+                    return
+                }
                 submit(data, {
                     SetEgoControlMode: {
                         entity_id: vehicle.id,
@@ -89,7 +111,7 @@ export function Takeover({ data, vehicle }: { data: WorkspaceData; vehicle: Enti
                 ? t(driving ? 'drive' : 'Drive and take over')
                 : driving
                   ? t('Hand Back')
-                  : t('Take Over')}
+                  : t(ready ? 'Take over and go' : 'Take Over')}
         </Button>
     )
 }

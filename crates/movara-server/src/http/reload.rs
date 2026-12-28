@@ -1,6 +1,7 @@
 //! Local development handoff only. Rebuild the authoring documents and start
 //! new runs under the same URLs. No live driver inputs or physics state cross builds.
 use super::{ApiError, Handle, Host, Project, runtime::SessionSpec};
+use crate::folders::{Folder, Mount};
 use movara_scene::RoadProject;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::Path, sync::Arc};
@@ -10,20 +11,31 @@ use uuid::Uuid;
 #[derive(Serialize, Deserialize)]
 struct Handoff {
     projects: BTreeMap<Uuid, (u64, Box<RoadProject>)>,
+    #[serde(default)]
+    folders: BTreeMap<Uuid, std::path::PathBuf>,
     sessions: Vec<Arc<SessionSpec>>,
 }
 
 impl Host {
     pub async fn save_dev(&self, path: &Path) -> Result<(), ApiError> {
-        let (projects, sessions) = {
+        let (projects, folders, sessions) = {
             let registry = self.registry.read().await;
             (
                 registry.projects.clone(),
+                registry
+                    .mounts
+                    .iter()
+                    .filter_map(|(id, m)| match m {
+                        Mount::Folder(dir) => Some((*id, dir.source.clone())),
+                        Mount::Package(_) => None,
+                    })
+                    .collect(),
                 registry.sessions.values().map(|h| h.spec.clone()).collect(),
             )
         };
         let mut state = Handoff {
             projects: BTreeMap::new(),
+            folders,
             sessions,
         };
         for (id, project) in projects {
@@ -61,6 +73,7 @@ impl Host {
             let id = spec.session_id;
             let (handle, _) = Handle::start(
                 spec,
+                false,
                 axum::body::Bytes::from_owner(project.view.clone()),
                 project.map()?.clone(),
                 self.workspace.clone(),
@@ -68,7 +81,16 @@ impl Host {
             .map_err(ApiError::invalid)?;
             sessions.insert(id, handle);
         }
+        let mut mounts = BTreeMap::new();
+        for (id, path) in state.folders {
+            if projects.contains_key(&id)
+                && let Some(folder) = Folder::open(&path)?
+            {
+                mounts.insert(id, Mount::Folder(Arc::new(folder)));
+            }
+        }
         let registry = &mut *self.registry.write().await;
+        registry.mounts = mounts;
         registry.projects = projects
             .into_iter()
             .map(|(id, p)| (id, Arc::new(RwLock::new(p))))

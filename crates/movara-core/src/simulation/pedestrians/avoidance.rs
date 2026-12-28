@@ -1,6 +1,69 @@
 //! Short-horizon foot placement inside the walkable crossing strip.
 use super::*;
 
+/// Locally observed motion only. When the front of a turning car has passed,
+/// a pedestrian still needs to clear its outside rear corner.
+struct PassingBody {
+    pos: Vec3,
+    sin: f64,
+    cos: f64,
+    half_length: f64,
+    half_width: f64,
+    speed: f64,
+    braking: f64,
+    curvature: f64,
+}
+
+impl PassingBody {
+    fn new(car: &Vehicle, length: f64, width: f64) -> Self {
+        let (sin, cos) = car.pose.yaw.sin_cos();
+        let a = car.realized_acceleration;
+        let braking = -(cos * a.x + sin * a.y).min(0.);
+        // At walking speeds the lateral acceleration is very small. Bound the
+        // estimated curvature to a feasible turn and ignore numerical jitter.
+        let curvature = ((cos * a.y - sin * a.x) / car.speed.powi(2).max(0.25))
+            .clamp(-1. / length, 1. / length);
+        Self {
+            pos: car.pose.position,
+            sin,
+            cos,
+            half_length: length / 2.,
+            half_width: width / 2.,
+            speed: car.speed,
+            braking,
+            curvature,
+        }
+    }
+
+    fn turning(&self) -> bool {
+        self.curvature.abs() * self.speed > 0.025
+    }
+
+    fn clearance(&self, q: Vec3, t: f64) -> f64 {
+        let elapsed = t.min(self.speed / self.braking.max(1e-6));
+        let travel = (self.speed - 0.5 * self.braking * elapsed) * elapsed;
+        let x = q.x - self.pos.x;
+        let y = q.y - self.pos.y;
+        let along = x * self.cos + y * self.sin;
+        let across = y * self.cos - x * self.sin;
+        // Integrate along a short circular arc, then express the walker in
+        // the new body frame. Limit extrapolation to the approaching stride.
+        let (u, v) = if self.turning() {
+            let theta = self.curvature * travel;
+            let (s, c) = theta.sin_cos();
+            (
+                along * c + across * s - s / self.curvature,
+                across * c - along * s + (1. - c) / self.curvature,
+            )
+        } else {
+            (along - travel, across)
+        };
+        let dx = (u.abs() - self.half_length).max(0.);
+        let dy = (v.abs() - self.half_width).max(0.);
+        dx.hypot(dy) - Pedestrian::RADIUS
+    }
+}
+
 pub(super) fn shifted(path: &WalkingPath, s: f64, shift: f64) -> Result<Pose3, CoreError> {
     let mut pose = path.pose(s, 1.)?;
     let (sin, cos) = pose.yaw.sin_cos();
@@ -27,16 +90,44 @@ impl World {
     pub(super) fn steer_sidewalk(
         &self,
         p: &mut Pedestrian,
-        path: &WalkingPath,
+        near: &Neighborhood,
         from: f64,
         stop: f64,
         entrance: Option<Pose3>,
         travel: f64,
     ) -> Result<(), CoreError> {
+        let path = &self.map.sidewalks[p.sidewalk_index];
         let dir = p.direction;
         let station = p.s_along_path;
         let pos = p.pose.position;
-        let mut next = path.walk_pose(station, dir)?;
+        // A lane-section seam is an intermediate waypoint, not a
+        // destination. A signal post can occupy the preferred walking
+        // band on either side of it. Route through the free part of
+        // the join rather than asking the detour planner to reach a post.
+        let waypoint = |at: f64| -> Result<Pose3, CoreError> {
+            let preferred = path.walk_pose(at, dir)?;
+            if at.min(path.length() - at) > 0.65 {
+                return Ok(preferred);
+            }
+            let free = |p: Vec3| {
+                !self
+                    .map
+                    .scenery
+                    .walk_blocked(p, p, Pedestrian::RADIUS + 0.07, Pedestrian::HEIGHT)
+            };
+            if free(preferred.position) {
+                return Ok(preferred);
+            }
+            let mid = path.pose(at, dir)?;
+            for fraction in [0.5, 1., 1.5, 2.] {
+                let position = blend_point(preferred.position, mid.position, fraction);
+                if free(position) {
+                    return Ok(Pose3 { position, ..mid });
+                }
+            }
+            Ok(preferred)
+        };
+        let mut next = waypoint(station)?;
         let distance = (stop - from).abs();
         let area = path
             .surface
@@ -46,7 +137,7 @@ impl World {
             // fall inside the obstacle and make a passable route look blocked.
             let reach = 2.5;
             let mut look = distance.min(reach);
-            let mut goal = path.walk_pose(from + dir * look, dir)?.position;
+            let mut goal = waypoint(from + dir * look)?.position;
             if let Some(entry) = entrance.filter(|_| distance <= reach) {
                 goal = entry.position
             }
@@ -55,9 +146,15 @@ impl World {
                     let ahead = distance.min(extra);
                     let far = match entrance {
                         Some(entry) if ahead == distance => entry.position,
-                        _ => path.walk_pose(from + dir * ahead, dir)?.position,
+                        _ => waypoint(from + dir * ahead)?.position,
                     };
-                    if area.clear_step(pos.xy(), far.xy()) && area.ground(far.xy()).is_some() {
+                    // A nearer obstacle can obscure a second one (e.g. a
+                    // cycle light just before a pedestrian signal). Do not
+                    // cache a failed route to an intermediate goal inside it.
+                    if area.clear_step(pos.xy(), far.xy())
+                        && area.ground(far.xy()).is_some()
+                        && !self.walk_obstructed(far, far)
+                    {
                         goal = far;
                         look = ahead;
                         break;
@@ -72,9 +169,9 @@ impl World {
                 let ahead = path.station_at(pos.xy());
                 if (ahead - station) * dir > 0. && (stop - ahead) * dir >= 0. {
                     p.s_along_path = (ahead + dir * travel).clamp(from.min(stop), from.max(stop));
-                    next = path.walk_pose(p.s_along_path, dir)?;
+                    next = waypoint(p.s_along_path)?;
                 }
-            } else if let Some(target) = self.passing_target(p, area, goal) {
+            } else if let Some(target) = self.passing_target(p, area, goal, near) {
                 let d = (target.x - pos.x)
                     .hypot(target.y - pos.y)
                     .hypot(target.z - pos.z);
@@ -155,11 +252,7 @@ impl World {
                 {
                     return None;
                 }
-                let (sin, cos) = car.pose.yaw.sin_cos();
-                let braking = -(cos * car.realized_acceleration.x
-                    + sin * car.realized_acceleration.y)
-                    .min(0.);
-                Some((pos, sin, cos, length * 0.5, width * 0.5, car.speed, braking))
+                Some(PassingBody::new(car, length, width))
             })
             .collect::<Vec<_>>();
         let walkers = near
@@ -207,24 +300,32 @@ impl World {
         // A bumper can block every straight stride while there is still
         // room to pass. Evaluate a short sidestep followed by a forward
         // stride, executing only the first part before observing again.
-        let bumper = nearby.iter().any(|car| car.5 < 0.15);
+        let bumper = nearby.iter().any(|car| car.speed < 0.15);
+        let turning = nearby.iter().any(PassingBody::turning);
         let touching = walkers.iter().any(|(q, _, _)| {
             (q.position.x - p.pose.position.x).hypot(q.position.y - p.pose.position.y)
                 < 2. * radius + stride * dt
         });
         let crowded_landing = remaining < stride * horizon && !walkers.is_empty();
+        // A bicycle stopped across a zebra crossing is longer than one
+        // sidestep. Look far enough to clear a wheel before resuming the
+        // forward stride. Do not use this longer detour into moving traffic.
+        let wheel = nearby
+            .iter()
+            .any(|body| body.speed < 0.01 && body.half_width < 0.5 && body.half_length < 1.3);
         let sidesteps = [-0.3, 0.3, -0.6, 0.6, -0.9, 0.9]
             .into_iter()
+            .chain(
+                [-1.2, 1.2, -1.5, 1.5, -1.8, 1.8]
+                    .into_iter()
+                    .filter(|_| wheel),
+            )
             .filter(|_| bumper || crowded_landing || touching)
             .filter_map(|offset| {
                 let delta = (shift + offset).clamp(min, max) - shift;
                 let duration = delta.abs() / stride;
-                (duration > 0.02 && duration < horizon * 0.8).then_some((
-                    stride,
-                    stride * delta.signum(),
-                    false,
-                    duration,
-                ))
+                (duration > 0.02 && duration < horizon * if wheel { 0.98 } else { 0.8 })
+                    .then_some((stride, stride * delta.signum(), false, duration))
             });
         let candidates = straight.map(|(v, s, r)| (v, s, r, 0.)).chain(sidesteps);
         for (speed, side, returning, sidestep) in candidates {
@@ -262,7 +363,10 @@ impl World {
                 }
             }
             let mut cost = if sidestep > 0. {
-                0.25 + sidestep / horizon
+                // For a stationary two-wheeler a short lateral stride
+                // alone can unblock both users. Clearance still has to
+                // hold for every sample over the full horizon.
+                0.25 + sidestep / horizon * if wheel { 0.38 } else { 1.0 }
             } else {
                 (stride - forward) / stride + 0.25 * side.abs() / stride
             };
@@ -270,8 +374,14 @@ impl World {
             // Normalize by stride speed so waiting remains an option.
             cost += (-p.walk.crossing_side_mps * side).max(0.) / stride.powi(2);
             let mut parked_cost = 0_f64;
-            for k in 1..=6 {
-                let t = (horizon * f64::from(k) / 6.).min(sidestep + remaining / forward.max(1e-9));
+            // A rear corner can sweep past between two 200 ms samples.
+            // Resolve the next footfall more finely beside a turning vehicle.
+            let instants = [0.05, 0.10, 0.15]
+                .into_iter()
+                .filter(|_| turning)
+                .chain((1..=6).map(|k| horizon * f64::from(k) / 6.));
+            for instant in instants {
+                let t = instant.min(sidestep + remaining / forward.max(1e-9));
                 let advance = forward * (t - sidestep).max(0.);
                 let lateral = if sidestep > 0. {
                     shift + side * t.min(sidestep)
@@ -299,17 +409,11 @@ impl World {
                     break;
                 }
                 cost += 0.05 * lateral.abs();
-                for &(pos, sin, cos, length, width, v, b) in &nearby {
-                    let elapsed = t.min(v / b.max(1e-6));
-                    let travel = (v - 0.5 * b * elapsed) * elapsed;
-                    let x = q.x - pos.x;
-                    let y = q.y - pos.y;
-                    let dx = ((x * cos + y * sin - travel).abs() - length).max(0.);
-                    let dy = ((y * cos - x * sin).abs() - width).max(0.);
-                    let gap = dx.hypot(dy) - radius;
+                for car in &nearby {
+                    let gap = car.clearance(q, t);
                     cost += if gap < 0. {
                         30. / t
-                    } else if v < 0.01 && walkers.is_empty() && p.speed < 0.1 {
+                    } else if car.speed < 0.01 && walkers.is_empty() && p.speed < 0.1 {
                         // A clear path alongside one stationary bumper is one
                         // close pass, regardless of the number of samples.
                         parked_cost = parked_cost.max((0.32 - gap).max(0.) * 1.2);
@@ -356,5 +460,32 @@ impl World {
             return Ok((forward * scale, side * scale));
         }
         Ok(best.1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rear_corner_swings_over_crossing_before_clearing() {
+        // A walker 1.45 m from the centre line starts behind a car turning left.
+        let mut car = PassingBody {
+            pos: Vec3::ZERO,
+            sin: 0.,
+            cos: 1.,
+            half_length: 2.47,
+            half_width: 0.92,
+            speed: 3.,
+            braking: 0.,
+            curvature: 0.,
+        };
+        let foot = Vec3::new(-1.86, -1.45, 0.);
+        assert!(car.clearance(foot, 0.2) > 0.15);
+        car.curvature = 0.18;
+        assert!(car.clearance(foot, 0.2) < 0.);
+        assert!(car.clearance(foot, 0.5) > 0.3);
+        car.curvature *= -1.;
+        assert!(car.clearance(foot, 0.2) > 0.15);
     }
 }

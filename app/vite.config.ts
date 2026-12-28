@@ -18,6 +18,7 @@ export default defineConfig(({ mode }) => {
                 '@react-three/fiber',
                 'three/addons/tsl/display/BloomNode.js',
                 'three/addons/libs/meshopt_decoder.module.js',
+                'meshoptimizer/simplifier',
                 'three/addons/tsl/display/GTAONode.js',
                 'three/addons/tsl/display/SSRNode.js',
                 'three/addons/csm/CSMShadowNode.js',

@@ -17,6 +17,19 @@ fn reachable(map: &CompiledMap, flow: &PlannedFlow, routes: &mut Routes) -> Resu
     ) else {
         return Ok(false);
     };
+    if let Some(stops) = &flow.stops
+        && !stops.is_empty()
+    {
+        return Ok(map
+            .preview_flow(entry, exit, stops, flow.model)
+            .is_ok_and(|p| !p.is_empty()));
+    }
+    if flow
+        .model
+        .is_some_and(|model| !model.fits(&map.network().driving_lanes[entry]))
+    {
+        return Ok(false);
+    }
     if let std::collections::btree_map::Entry::Vacant(slot) = routes.entry(entry) {
         slot.insert(
             map.motor_routes(entry)
@@ -40,10 +53,7 @@ fn populated(p: &TrafficPlan) -> bool {
     !p.population.vehicles.is_empty() || !p.population.walkers.is_empty()
 }
 
-pub(super) fn validate_network(
-    map: &Arc<CompiledMap>,
-    plans: &TrafficPlanSet,
-) -> Result<(), Error> {
+pub fn validate_network(map: &Arc<CompiledMap>, plans: &TrafficPlanSet) -> Result<(), Error> {
     let mut routes = Routes::new();
     for p in &plans.plans {
         if let Some(calendar) = &p.calendar {

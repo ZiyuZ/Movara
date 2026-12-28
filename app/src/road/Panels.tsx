@@ -1,3 +1,4 @@
+import { maxDrivingLanes } from './useRoad'
 import { OutlineFilter, PanelTitle, Section } from '@/shell/PanelTools'
 import { ReferencePanel } from './ReferenceLayer'
 import { Stencils } from './Stencils'
@@ -378,7 +379,7 @@ function RoadProperties({ editor, road: r }: { editor: RoadEditor; road: RoadSum
                     {!r.roundabout && (
                         <Numeric
                             label={t('Left lanes')}
-                            max={4}
+                            max={maxDrivingLanes}
                             min={r.right ? 0 : 1}
                             value={r.left}
                             set={(n) => lanes(r.right, n)}
@@ -387,7 +388,7 @@ function RoadProperties({ editor, road: r }: { editor: RoadEditor; road: RoadSum
                     <Numeric
                         label={t('Right lanes')}
                         min={r.left ? 0 : 1}
-                        max={r.roundabout ? 256 : 4}
+                        max={r.roundabout ? 256 : maxDrivingLanes}
                         value={r.right}
                         set={(n) => lanes(n, r.left)}
                     />
@@ -413,10 +414,27 @@ function RoadProperties({ editor, road: r }: { editor: RoadEditor; road: RoadSum
                     )}
                     {!r.roundabout && (
                         <>
+                            {r.cycleways.some((w, i) => !w && (i ? r.right : r.left)) && (
+                                <Button
+                                    variant="outline"
+                                    size="xs"
+                                    title={t('Automatic shoulder access')}
+                                    onClick={() =>
+                                        editor.submit([{ kind: 'auto_shoulders', id, width: 1.8 }])
+                                    }
+                                >
+                                    {t('Auto shoulders')}
+                                </Button>
+                            )}
                             {r.cycleways.map((width, i) => {
                                 const set = (w: number | null) =>
                                     i ? cycleways(undefined, w) : cycleways(w)
-                                const label = t(i ? 'Right cycle lane' : 'Left cycle lane')
+                                const access = r.automatic_shoulders?.[i]
+                                const label = access == null
+                                    ? t(i ? 'Right cycle lane' : 'Left cycle lane')
+                                    : access
+                                      ? t(i ? 'Right cycle shoulder' : 'Left cycle shoulder')
+                                      : t(i ? 'Right safety shoulder' : 'Left safety shoulder')
                                 return (
                                     <div key={label}>
                                         <label>
@@ -429,7 +447,7 @@ function RoadProperties({ editor, road: r }: { editor: RoadEditor; road: RoadSum
                                         </label>
                                         {width !== null && (
                                             <Numeric
-                                                label={t(
+                                                label={access != null ? t('Shoulder') : t(
                                                     i
                                                         ? 'Right cycle lane width'
                                                         : 'Left cycle lane width',
@@ -437,7 +455,7 @@ function RoadProperties({ editor, road: r }: { editor: RoadEditor; road: RoadSum
                                                 unit="m"
                                                 step={0.1}
                                                 value={width}
-                                                min={1}
+                                                min={access == null ? 1 : 0.1}
                                                 max={4}
                                                 set={set}
                                             />
@@ -458,7 +476,7 @@ function RoadProperties({ editor, road: r }: { editor: RoadEditor; road: RoadSum
                                 {t('Cycle lane barrier')}
                                 <Switch
                                     size="sm"
-                                    disabled={!r.cycleways.some(Boolean)}
+                                    disabled={!r.cycleways.some((w, i) => w && r.automatic_shoulders?.[i] !== false)}
                                     checked={r.bike_guardrail}
                                     onCheckedChange={(v) =>
                                         cycleways(undefined, undefined, undefined, v)
@@ -568,7 +586,7 @@ function RoadProperties({ editor, road: r }: { editor: RoadEditor; road: RoadSum
                                 label={t('End lanes')}
                                 value={to}
                                 min={1}
-                                max={4}
+                                max={maxDrivingLanes}
                                 set={count}
                             />
                             <Button

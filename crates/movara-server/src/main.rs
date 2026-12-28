@@ -59,6 +59,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 project_id: project.project_id,
                 scenario: None,
                 plan_index: None,
+                start_paused: None,
+                wait_for_client: None,
                 mode: None,
                 dt: None,
             })

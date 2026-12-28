@@ -1,7 +1,7 @@
 import type { NetworkView, SignalMarker3D } from '@/generated'
 
 interface SignalIndex {
-    fixtures: { s: SignalMarker3D; id: number | undefined }[]
+    fixtures: { s: SignalMarker3D; id: number | undefined; index: number }[]
     counts: Map<number, number>
 }
 
@@ -14,7 +14,7 @@ export function signalIndex(view: NetworkView) {
     const centers = Object.entries(view.junction_centers)
     const counts = new Map<number, number>()
     const fixtures: SignalIndex['fixtures'] = []
-    for (const s of view.signals) {
+    for (const [index, s] of view.signals.entries()) {
         if (s.stop_line) continue
         let id = s.junction_id ?? undefined
         let nearest = Infinity
@@ -27,7 +27,7 @@ export function signalIndex(view: NetworkView) {
                     nearest = distance
                 }
             }
-        fixtures.push({ s, id })
+        fixtures.push({ s, id, index })
         if (id !== undefined && s.dynamic) counts.set(id, (counts.get(id) ?? 0) + 1)
     }
     const index = { fixtures, counts }

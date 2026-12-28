@@ -50,7 +50,7 @@ impl World {
         // Following uses the same time slice for every driver, including new lane
         // reservations. Keep live occupancy for conflict and collision resolution.
         let mut admission = if motor_model != TrafficModelPreset::CarlaTm {
-            self.junction_admission(&mut planned, &occupants, signals)
+            self.junction_admission(&mut planned, &occupants, signals, dt)
         } else {
             BTreeMap::new()
         };
@@ -98,6 +98,9 @@ impl World {
             let lane_signs = self.rules_for(is_cyclist);
             if original.accident.is_some() || original.curb_remaining > 0. {
                 let mut vehicle = original.clone();
+                if original.curb_remaining > 0. {
+                    vehicle.drive_doors(dt, original.curb_remaining);
+                }
                 vehicle.curb_remaining = (vehicle.curb_remaining - dt).max(0.);
                 vehicle.longitudinal_step = None;
                 vehicle.realized_acceleration = Vec3::ZERO;
@@ -152,6 +155,7 @@ impl World {
                 &mut rng
             };
             let safety = SweptObbSafetyFilter {
+                scenery: Some(&self.map.scenery),
                 footprint: rect,
                 clearance: safety_clearance,
                 height,
@@ -226,11 +230,12 @@ impl World {
                 update_vehicle_motion(
                     &mut vehicle,
                     original,
-                    length,
+                    paths.get(&original.id),
+                    self,
                     dt,
                     fraction < 1.0,
                     limited_by_traffic,
-                );
+                )?;
                 vehicle.brake_light |= vehicle.carla_tm_control().is_some_and(|c| c.brake > 0.0)
                     || intent.is_some_and(|intent| intent.decel.is_some());
                 occupy(&self.map.network, &mut occupants, &vehicle);
@@ -451,7 +456,36 @@ impl World {
                 let lane = &self.network().driving_lanes[vehicle.lane_index];
                 let mut rider = r.advance(distance, lane, s);
                 let shift = rider.push_aside(dt, lane, s);
-                if distance < 1e-7 && original.stopped_s > 0.5 && shift.abs() > 1e-7 {
+                if distance < 1e-7
+                    && original.stopped_s > 0.5
+                    && clipped.is_some()
+                    && shift.abs() <= 1e-7
+                {
+                    let base = self.network().sample_lane_pose(vehicle.lane_index, s)?;
+                    // Rear wheel first. If that pivot would sweep into
+                    // another rider, try centring or planting the front
+                    // wheel. Test each whole arc against the same bodies.
+                    let mut best = 0.;
+                    let mut adjusted = rider;
+                    for pivot in [1., 0., -1.] {
+                        if rider.straighten(dt, lane, s, pivot) == rider {
+                            break;
+                        }
+                        let (safe, _) = safety.clip_lane_change(original, 0., dt * 0.3, |f| {
+                            let mut pose = base;
+                            rider.straighten(dt * f, lane, s, pivot).apply(&mut pose);
+                            Ok(pose)
+                        })?;
+                        if safe > best {
+                            adjusted = rider.straighten(dt * safe, lane, s, pivot);
+                            best = safe;
+                            if safe >= 1. {
+                                break;
+                            }
+                        }
+                    }
+                    rider = adjusted;
+                } else if distance < 1e-7 && original.stopped_s > 0.5 && shift.abs() > 1e-7 {
                     let base = self.network().sample_lane_pose(vehicle.lane_index, s)?;
                     let (safe, _) =
                         safety.clip_lane_change(original, 0., shift.abs() / 3., |f| {
@@ -498,11 +532,13 @@ impl World {
                 update_vehicle_motion(
                     &mut vehicle,
                     original,
-                    length,
+                    paths.get(&original.id),
+                    self,
                     dt,
                     clipped.is_some(),
                     limited_by_traffic,
-                );
+                )?;
+                vehicle.serve_curb();
                 vehicle.brake_light |= vehicle.carla_tm_control().is_some_and(|c| c.brake > 0.0)
                     || intent.is_some_and(|intent| intent.decel.is_some());
                 vehicle.yielding_time = if can_recover && (recovering || vehicle.speed < 0.15) {

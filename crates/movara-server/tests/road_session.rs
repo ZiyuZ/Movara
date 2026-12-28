@@ -39,6 +39,21 @@ async fn connect(url: &str, role: &str) -> Socket {
         .0
 }
 
+async fn viewport(url: &str) -> Socket {
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+    let ws = url.replacen("http", "ws", 1);
+    let mut request = format!("{ws}/ws?role=controller")
+        .into_client_request()
+        .unwrap();
+    let protocol = "movara.viewport.v1";
+    request
+        .headers_mut()
+        .insert("sec-websocket-protocol", protocol.parse().unwrap());
+    let (socket, response) = connect_async(request).await.unwrap();
+    assert_eq!(response.headers()["sec-websocket-protocol"], protocol);
+    socket
+}
+
 async fn read(client: &mut Socket) -> Value {
     let frame = timeout(Duration::from_secs(5), client.next())
         .await
@@ -355,4 +370,212 @@ async fn realtime_clock_runs_without_clients_and_pauses_until_resumed() {
     client.close(None).await.unwrap();
     sleep(Duration::from_millis(80)).await;
     assert!(snapshot(&http(c.get(url)).await).tick > next.tick);
+}
+
+#[tokio::test]
+async fn preview_clocks_wait_for_viewers_and_preserve_operator_pause() {
+    let api = host().await;
+    let c = reqwest::Client::new();
+    let project = http(
+        c.post(format!("{api}/projects"))
+            .json(&json!({"xodr":XODR})),
+    )
+    .await;
+    let first = http(c.post(format!("{api}/sessions")).json(&json!({
+        "project_id":project["project_id"], "mode":"realtime", "dt":0.01,
+        "wait_for_client":true,
+    })))
+    .await;
+    let url = format!("{api}/sessions/{}", first["session_id"].as_str().unwrap());
+    assert_eq!(first["waiting_for_view"], true);
+    assert_eq!(first["paused"], false);
+    sleep(Duration::from_millis(50)).await;
+    let mut controller = connect(&url, "controller").await;
+    let attached = read(&mut controller).await;
+    assert_eq!(attached["waiting_for_view"], false);
+    assert_eq!(attached["tick"], 0);
+    let mut observer = connect(&url, "observer").await;
+    read(&mut observer).await;
+    send(
+        &mut controller,
+        json!({"type":"SetViewLoading", "run_id":first["run_id"], "loading":true}),
+    )
+    .await;
+    while read(&mut observer).await["waiting_for_view"] != true {}
+    controller.close(None).await.unwrap();
+    let resumed = read(&mut observer).await;
+    assert_eq!(resumed["waiting_for_view"], false);
+    assert_eq!(
+        snapshot(&read(&mut observer).await).tick,
+        snapshot(&resumed).tick + 1
+    );
+    observer.close(None).await.unwrap();
+    let detached = timeout(Duration::from_secs(3), async {
+        loop {
+            let frame = http(c.get(&url)).await;
+            if frame["waiting_for_view"] == true {
+                break frame;
+            }
+            sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    sleep(Duration::from_millis(50)).await;
+    let mut next = connect(&url, "controller").await;
+    assert_eq!(read(&mut next).await["tick"], detached["tick"]);
+    send(
+        &mut next,
+        json!({"type":"SetPaused","run_id":first["run_id"],"paused":true}),
+    )
+    .await;
+    let paused = loop {
+        let f = read(&mut next).await;
+        if f["paused"] == true {
+            break f;
+        }
+    };
+    next.close(None).await.unwrap();
+    let mut reopened = connect(&url, "controller").await;
+    let frame = read(&mut reopened).await;
+    assert_eq!(frame["waiting_for_view"], false);
+    assert_eq!(frame["paused"], true);
+    assert_eq!(frame["tick"], paused["tick"]);
+}
+
+#[tokio::test]
+async fn rendering_does_not_back_up_or_drop_barriers_and_steps() {
+    let api = host().await;
+    let c = reqwest::Client::new();
+    let project = http(
+        c.post(format!("{api}/projects"))
+            .json(&json!({"xodr":XODR})),
+    )
+    .await;
+    let create = |mode: &str| {
+        c.post(format!("{api}/sessions")).json(&json!({
+            "project_id":project["project_id"], "mode":mode, "dt":0.01
+        }))
+    };
+    let start = http(create("realtime")).await;
+    let url = format!("{api}/sessions/{}", start["session_id"].as_str().unwrap());
+    let mut display = viewport(&url).await;
+    let initial = read(&mut display).await;
+    let mut regular = connect(&url, "controller").await;
+    for _ in 0..5 {
+        read(&mut regular).await;
+    }
+    assert!(
+        timeout(Duration::from_millis(30), display.next())
+            .await
+            .is_err()
+    );
+    display.send(Message::text("ready")).await.unwrap();
+    let latest = read(&mut display).await;
+    assert!(snapshot(&latest).tick > snapshot(&initial).tick + 1);
+    // No new credit. The private receipt and a reset initiated by the
+    // second driver must still reach this client ahead of stale positions.
+    let pause = json!({"type":"SetPaused","run_id":start["run_id"],"paused":true});
+    assert_eq!(request(&mut display, pause).await["paused"], true);
+    send(
+        &mut regular,
+        json!({"type":"Reset","run_id":start["run_id"]}),
+    )
+    .await;
+    let reset = read(&mut display).await;
+    assert_eq!(reset["type"], "Reset");
+    assert_ne!(reset["run_id"], start["run_id"]);
+    display.close(None).await.unwrap();
+
+    let first = http(create("lockstep")).await;
+    let url = format!("{api}/sessions/{}", first["session_id"].as_str().unwrap());
+    let mut display = viewport(&url).await;
+    let mut driver = connect(&url, "controller").await;
+    read(&mut driver).await;
+    read(&mut display).await;
+    for _ in 0..4 {
+        send(&mut driver, json!({"type":"Step","run_id":first["run_id"]})).await;
+    }
+    for i in 1..=4 {
+        assert_eq!(snapshot(&read(&mut display).await).tick, i);
+    }
+}
+
+#[tokio::test]
+async fn project_package_round_trip_between_independent_servers() {
+    let sender = host().await;
+    let receiver = host().await;
+    let client = reqwest::Client::new();
+    let project = http(
+        client
+            .post(format!("{sender}/projects"))
+            .json(&json!({"xodr":XODR})),
+    )
+    .await;
+    let source = project["project_id"].as_str().unwrap();
+    let package = client
+        .get(format!("{sender}/projects/{source}/export/package"))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    assert_eq!(package.headers()["content-type"], "application/zip");
+    let bytes = package.bytes().await.unwrap();
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
+    assert!(zip.by_name("static/network.xodr").is_ok());
+    let open = |part: &str| {
+        client
+            .post(format!("{receiver}/projects/import/package?{part}"))
+            .header("content-type", "application/zip")
+            .body(bytes.clone())
+    };
+    let roads = http(open("part=static")).await;
+    let id = roads["project_id"].as_str().unwrap();
+    assert_ne!(source, id);
+    let read = |project: &str| client.get(format!("{receiver}/projects/{project}/export/project"));
+    let initial = http(read(id)).await;
+    assert_eq!(initial["traffic"]["current"]["plans"][0]["cars"], 0);
+    let merged = http(open(&format!(
+        "part=traffic&target={id}&revision={}",
+        roads["revision"]
+    )))
+    .await;
+    let copy = merged["project_id"].as_str().unwrap();
+    assert_ne!(copy, id);
+    assert_eq!(http(read(id)).await, initial);
+    let original = http(client.get(format!("{sender}/projects/{source}/export/project"))).await;
+    assert_eq!(http(read(copy)).await, original);
+    let full = http(open("part=all")).await;
+    assert_eq!(
+        http(read(full["project_id"].as_str().unwrap())).await,
+        original
+    );
+    let another = http(
+        client
+            .post(format!("{receiver}/projects"))
+            .json(&json!({"blank":{"name":"OpenDRIVE"}})),
+    )
+    .await;
+    let other = another["project_id"].as_str().unwrap();
+    let mismatch = open(&format!("part=traffic&target={other}&revision=0"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(mismatch.status(), 400);
+    let invalid = client
+        .post(format!("{receiver}/projects/import/package?part=all"))
+        .body(bytes.slice(..bytes.len() - 32))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(invalid.status(), 400);
+    assert_eq!(
+        http(client.get(format!("{receiver}/projects")))
+            .await
+            .as_array()
+            .unwrap()
+            .len(),
+        4
+    );
 }

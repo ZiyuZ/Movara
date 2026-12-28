@@ -9,6 +9,8 @@ import { frameBuffer } from '@/store/frameBuffer'
 import { useUI } from '@/store/uiStore'
 import { readouts, useCamera } from '@/store/camera'
 import { actorPose, angle, followEye, sampleForRender } from './pose'
+import type { CameraBuildings } from './cameraBuildings'
+import { freeCamera } from './freeCamera'
 import type { MapProps } from './RoadNetworkMesh'
 
 const streetNear = 0.5,
@@ -30,6 +32,7 @@ export function cameraBookmark(origin?: Vector3) {
         manualDistance: 0,
         ready: false,
         moving: false,
+        buildings: undefined as CameraBuildings | undefined,
     }
 }
 export function CameraRig({
@@ -49,6 +52,10 @@ export function CameraRig({
     const flatMap = useCamera((s) => s.projection === '2d')
     const ortho = mode === 'ortho'
     const follow = mode === 'chase' || mode === 'hood'
+    const flying = mode === 'fly'
+    const flight = useMemo(freeCamera, [])
+    const canvas = useThree((s) => s.gl.domElement)
+    useLayoutEffect(() => flight.attach(canvas), [canvas, flight])
     const controls = useRef<CameraControls>(null)
     const state = useMemo(
         () => ({
@@ -177,8 +184,19 @@ export function CameraRig({
         const { point, eye, look, forward } = state
         const sample = follow && sampleForRender()
         const pose = sample && actorPose(sample, center, point, useUI.getState().entityId)
-        c.enabled = !pose
-        if (pose && warm && sample) {
+        c.enabled = !pose && !flying
+        let inMotion = false
+        if (flying) {
+            c.getPosition(eye, false)
+            c.getTarget(look, false)
+            if (bookmark.ready) eye.copy(bookmark.eye)
+            inMotion = flight.update(eye, look, eye.y + center.y, view.bounds_min.z - center.y, dt, bookmark.buildings)
+            c.setLookAt(eye.x, eye.y, eye.z, look.x, look.y, look.z, false)
+            c.update(0)
+            state.bias = c.polarAngle - pitch(c.distance)
+            state.manualDistance = c.distance
+            state.following = false
+        } else if (pose && warm && sample) {
             const hood = mode === 'hood'
             const light = pose.kind === 'Pedestrian' || pose.kind === 'Cyclist' || motorcycle(pose.actor?.vehicle_body)
             const time = sample.time
@@ -291,7 +309,7 @@ export function CameraRig({
         c.getPosition(bookmark.eye, false)
         c.getTarget(bookmark.target, false)
         // Orthographic zoom changes the orbit radius even when the eye is stationary.
-        bookmark.moving = pose
+        bookmark.moving = flying ? inMotion : pose
             ? !warm || state.transition < 1
             : c.getPosition(state.eye, true).distanceToSquared(bookmark.eye) > 1e-5 ||
               c.getTarget(state.look, true).distanceToSquared(bookmark.target) > 1e-5
@@ -306,6 +324,12 @@ export function CameraRig({
             projection === '3d' ||
             (projection === 'auto' && height < (street ? 280 : 220))
         if (street !== next) useCamera.setState({ street: next })
+        // Keep the requested orbit intact. Once the wall is out of the way
+        // the controls can return to their original radius without drift.
+        if (next && !ortho && bookmark.buildings) {
+            bookmark.buildings.orbit(perspective.position, bookmark.target, mode === 'chase')
+            bookmark.eye.copy(perspective.position)
+        }
 
         const needle = readouts.needle,
             scale = readouts.scale
@@ -332,7 +356,7 @@ export function CameraRig({
         // Only an explicit close-up can put the target inside that plane.
         const altitude = perspective.position.y + center.y - view.bounds_max.z
         const clip = MathUtils.clamp(altitude * 0.06, streetNear, 200)
-        const near = explicit ? Math.min(clip, c.distance * 0.25) : clip
+        const near = flying ? 0.12 : explicit ? Math.min(clip, c.distance * 0.25) : clip
         if (Math.abs(near - perspective.near) > 0.0001) {
             perspective.near = near
             perspective.updateProjectionMatrix()
@@ -347,7 +371,7 @@ export function CameraRig({
             draggingSmoothTime={0.065}
             minPolarAngle={0.0001}
             maxPolarAngle={
-                explicit ? Math.PI - 0.0001 : follow ? Math.PI - 0.01 : flatMap ? 0.65 : 1.42
+                explicit || flying ? Math.PI - 0.0001 : follow ? Math.PI - 0.01 : flatMap ? 0.65 : 1.42
             }
             minDistance={explicit ? 0.01 : 4}
             maxDistance={

@@ -99,6 +99,7 @@ pub(super) struct Frame {
     pub time: Option<f64>,
     cars: Vec<(usize, Occupant)>,
     pub merge_requests: Vec<super::lane_change::MergeRequest>,
+    pub turning_merge: Option<(usize, f64, u64)>,
     pub pedestrians: Vec<Arc<Pedestrian>>,
     pub hazards: Vec<RoadHazard>,
     pub crashes: Vec<u64>,
@@ -112,6 +113,12 @@ pub(super) struct Frame {
 }
 
 impl Frame {
+    /// Vehicles in a sampled queue can have very different wheelbases.
+    /// Only use dimensions that were visible at sampling time.
+    pub(super) fn observed_length(&self, id: u64) -> Option<f64> {
+        self.nearby.iter().find(|b| b.id == id).map(|b| b.length)
+    }
+
     pub fn red_or_yellow(&self, lane: &DirectedLane) -> bool {
         self.red.contains(&lane.index)
     }
@@ -427,9 +434,14 @@ impl Driver {
             if other.id == car.id || !track(other.id, vision.observes_index(i)) {
                 continue;
             }
-            frame
-                .nearby
-                .push(super::lateral::Body::observed(other, world.config));
+            let mut body = super::lateral::Body::observed(other, world.config);
+            body.tail_crosses = body.tail_crosses_lane(world, car, other)?;
+            if let Some(turn) = world.turning_merge(car, other, body.length)?
+                && frame.turning_merge.is_none_or(|old| turn.1 < old.1)
+            {
+                frame.turning_merge = Some(turn);
+            }
+            frame.nearby.push(body);
             if other.accident.is_some() {
                 frame.crashes.push(other.id);
             }
@@ -521,7 +533,11 @@ impl Driver {
             }
             let previous = self.pending.back().unwrap_or(&self.frame);
             frame.remember(previous, world, &vision)?;
-            self.pending.push_back(Arc::new(frame));
+            if config.reaction_delay_s <= 1e-9 && self.pending.is_empty() {
+                self.frame = Arc::new(frame);
+            } else {
+                self.pending.push_back(Arc::new(frame));
+            }
             let period = config.sample_period_s;
             self.next_sample = if period > 1e-10 {
                 // Advance by whole periods, even if dt does not divide the period.
@@ -538,7 +554,7 @@ impl Driver {
         {
             self.frame = self.pending.pop_front().unwrap();
         }
-        self.update_tracks(near.ids.clone(), sightings, now, sampling);
+        self.update_tracks(near, sightings, now, sampling);
         Ok(())
     }
 
@@ -546,17 +562,34 @@ impl Driver {
     // times across temporary loss of sight, but forget actors that have left.
     fn update_tracks(
         &mut self,
-        roster: Arc<[u64]>,
+        near: &super::spatial::Neighborhood,
         mut sightings: Vec<(u64, super::visibility::Sight)>,
         now: f64,
         sampling: bool,
     ) {
         sightings.sort_unstable_by_key(|&(id, _)| id);
         let mut old = self.records.iter().peekable();
-        let mut rows = Vec::with_capacity(self.records.len().max(sightings.len()));
-        let hidden = |r: &&NativeDriverObservation| {
-            r.first_visible_s.is_some() && roster.binary_search(&r.id).is_ok()
+        // Most samples update the moving bodies in the frame but leave
+        // first-detection times and visibility unchanged. Only copy the
+        // sorted diagnostic table on the first changed or missing row.
+        let capacity = self.records.len().max(sightings.len());
+        let mut prefix = 0;
+        let mut changed = None;
+        let mut push = |row| {
+            if changed.is_none() && self.records.get(prefix) == Some(&row) {
+                prefix += 1;
+            } else {
+                changed
+                    .get_or_insert_with(|| {
+                        let mut rows = Vec::with_capacity(capacity);
+                        rows.extend_from_slice(&self.records[..prefix]);
+                        rows
+                    })
+                    .push(row);
+            }
         };
+        let hidden =
+            |r: &&NativeDriverObservation| r.first_visible_s.is_some() && near.contains_id(r.id);
         let lost = |r: &NativeDriverObservation| NativeDriverObservation {
             visible: false,
             occluder_id: None,
@@ -565,7 +598,7 @@ impl Driver {
         for (id, sight) in sightings {
             while let Some(r) = old.next_if(|r| r.id < id) {
                 if hidden(&r) {
-                    rows.push(lost(r));
+                    push(lost(r));
                 }
             }
             let mut row = old
@@ -583,11 +616,15 @@ impl Driver {
                     row.first_detected_s.get_or_insert(now);
                 }
             }
-            rows.push(row);
+            push(row);
         }
-        rows.extend(old.filter(hidden).map(lost));
-        self.records = Arc::new(rows);
-        self.roster = roster;
+        old.filter(hidden).map(lost).for_each(push);
+        if let Some(rows) = changed {
+            self.records = Arc::new(rows);
+        } else if prefix != self.records.len() {
+            self.records = Arc::new(self.records[..prefix].to_vec());
+        }
+        self.roster = near.ids.clone();
     }
 }
 

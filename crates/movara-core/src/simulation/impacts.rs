@@ -32,6 +32,12 @@ pub struct ContactImpact {
     pub relative_speed_mps: f64,
 }
 
+#[derive(Default)]
+pub(super) struct ResolvedContacts {
+    pub(super) impacts: Vec<ContactImpact>,
+    pub(super) static_stops: BTreeMap<u64, crate::StaticContact>,
+}
+
 pub(super) struct DrivenPath {
     pub motion: braking::Motion,
     pub segments: Vec<(usize, f64, f64)>,
@@ -40,6 +46,28 @@ pub(super) struct DrivenPath {
 }
 
 impl DrivenPath {
+    /// Roll the rear axle along the same centre path for both the proposed
+    /// vehicle and each continuous-contact sample. Coarse host ticks get
+    /// intermediate stations, so a long chord cannot cut across a turn.
+    pub(super) fn heading(
+        &self,
+        network: &RoadNetwork,
+        start: &Vehicle,
+        end: Pose3,
+        wheelbase: f64,
+        t: f64,
+    ) -> Result<f64, CoreError> {
+        let mut from = start.pose;
+        let mut i = 1;
+        while i as f64 * 0.1 < t - 1e-10 {
+            let mut mid = self.pose(network, start, i as f64 * 0.1)?;
+            mid.yaw = super::steering::rolling_yaw(from, mid, wheelbase);
+            from = mid;
+            i += 1;
+        }
+        Ok(super::steering::rolling_yaw(from, end, wheelbase))
+    }
+
     fn station(&self, start: &Vehicle, t: f64) -> (usize, f64, Option<LaneChange>) {
         let mut travel = self.motion.at(t).travel_m;
         if let Some(change) = self.change {
@@ -79,6 +107,7 @@ impl DrivenPath {
         network: &RoadNetwork,
         start: &Vehicle,
         radius: f64,
+        wheelbase: f64,
         dt: f64,
     ) -> Result<Vec<PoseSample>, CoreError> {
         // Open exits disappear as soon as the available path runs out.
@@ -98,9 +127,10 @@ impl DrivenPath {
                 }
             }
         }
-        let sample = |t| {
-            self.pose(network, start, t)
-                .map(|pose| PoseSample { t, pose })
+        let sample = |t| -> Result<PoseSample, CoreError> {
+            let mut pose = self.pose(network, start, t)?;
+            pose.yaw = self.heading(network, start, pose, wheelbase, t)?;
+            Ok(PoseSample { t, pose })
         };
         let mut samples = vec![PoseSample {
             t: 0.,
@@ -229,7 +259,16 @@ impl Body {
                 s[i].t - s[i - 1].t,
             )
         } else if let Some(motion) = self.motion {
-            lane_velocity(self.pose(t), motion.at(t).speed)
+            // Recover the incoming tangent from centre positions. The
+            // body itself is angled across this tangent while turning.
+            let knots = &self.sweep.samples;
+            let i = knots.partition_point(|p| p.t < t).clamp(1, knots.len() - 1);
+            let delta = difference(knots[i].pose.position, knots[i - 1].pose.position);
+            let mut pose = self.pose(t);
+            if delta.x.hypot(delta.y) > 1e-10 {
+                pose.yaw = delta.y.atan2(delta.x);
+            }
+            lane_velocity(pose, motion.at(t).speed)
         } else {
             self.velocity
         }
@@ -425,6 +464,12 @@ impl World {
         &self.contacts.last_impacts
     }
 
+    /// Automatic actors stopped by physical scenery on the last tick.
+    /// These contacts do not latch an accident or involve a second actor.
+    pub fn static_stops(&self) -> &BTreeMap<u64, crate::StaticContact> {
+        &self.contacts.static_stops
+    }
+
     pub(super) fn resolve_impacts(
         &self,
         vehicles: &mut [Vehicle],
@@ -433,7 +478,8 @@ impl World {
         paths: &BTreeMap<u64, DrivenPath>,
         dt: f64,
         mut controlled: Vec<PoseSample>,
-    ) -> Result<Vec<ContactImpact>, CoreError> {
+    ) -> Result<ResolvedContacts, CoreError> {
+        let mut static_stops = BTreeMap::new();
         let mut bodies = Vec::with_capacity(
             vehicles.len() + cyclists.len() + pedestrians.len() + self.environment.hazards.len(),
         );
@@ -445,10 +491,16 @@ impl World {
             let path = paths.get(&car.id);
             let ego = Some(car.id) == external;
             let driving = ego && self.ego.mode == crate::ControlMode::ExternalControl;
-            let samples = if driving {
+            let mut samples = if driving {
                 std::mem::take(&mut controlled)
             } else if let Some(path) = path {
-                path.samples(&self.map.network, start, footprint.bounding_radius(), dt)?
+                path.samples(
+                    &self.map.network,
+                    start,
+                    footprint.bounding_radius(),
+                    car.wheelbase(length),
+                    dt,
+                )?
             } else {
                 let from = if ego {
                     self.ego.sweep.map_or(start.pose, |s| s.0)
@@ -457,6 +509,25 @@ impl World {
                 };
                 linear_samples(from, car.pose, dt)
             };
+            // Resolve the actual swept, rotating body, including the
+            // final nose swing of a turn. Other traffic must see a stopped
+            // body for the remainder of the tick. Controlled actors were
+            // clipped by drive_ego and external physics owns its own pose.
+            let mut clipped = false;
+            if !ego
+                && start.accident.is_none()
+                && start.pose != car.pose
+                && let Some(hit) = self.map.scenery.clip(
+                    &mut samples,
+                    footprint,
+                    height,
+                    None,
+                    self.scenario.event_time,
+                )
+            {
+                static_stops.insert(car.id, hit);
+                clipped = true;
+            }
             let mut body = Body::new(car.id, footprint, height, samples);
             body.native_motor = driving
                 || (!ego
@@ -473,7 +544,7 @@ impl World {
                     .map_or_else(|| lane_velocity(car.pose, car.speed), |s| s.1);
             }
             body.motion = path.map(|p| p.motion);
-            body.sampled_velocity = driving || path.is_some_and(|p| p.change.is_some());
+            body.sampled_velocity = driving || clipped || path.is_some_and(|p| p.change.is_some());
             bodies.push(body);
         }
         let walkers: BTreeMap<_, _> = self.pedestrians.walkers.iter().map(|p| (p.id, p)).collect();
@@ -515,16 +586,26 @@ impl World {
             self.scenario.event_time,
             self.contacts.next_impact_id,
         );
-        if impacts.is_empty() {
-            return Ok(impacts);
+        if impacts.is_empty() && static_stops.is_empty() {
+            return Ok(ResolvedContacts::default());
         }
-        let stopped: BTreeMap<_, _> = bodies
-            .iter()
-            .filter_map(|b| {
-                b.stop
-                    .map(|(id, t, incoming)| (b.id(), (id, t, b.pose(t), incoming)))
-            })
-            .collect();
+        let mut stopped = BTreeMap::new();
+        for b in &bodies {
+            let id = b.id();
+            let accident = b.stop.map(|(contact, _, _)| contact);
+            if let Some(hit) = static_stops.get(&id) {
+                let t = (hit.time_s - self.scenario.event_time).clamp(0., dt);
+                if b.stop.is_none_or(|(_, other, _)| t <= other) {
+                    stopped.insert(id, (accident, t, b.pose(t), b.velocity_at(t)));
+                    continue;
+                }
+                // An earlier collision already prevented reaching the solid.
+                static_stops.remove(&id);
+            }
+            if let Some((_, t, incoming)) = b.stop {
+                stopped.insert(id, (accident, t, b.pose(t), incoming));
+            }
+        }
         for car in vehicles.iter_mut().chain(cyclists) {
             let Some(&(id, t, pose, incoming)) = stopped.get(&car.id) else {
                 continue;
@@ -565,17 +646,20 @@ impl World {
                 }
             }
             car.realized_acceleration = if t > SIMULTANEOUS_S {
-                rate(incoming, lane_velocity(start.pose, start.speed), t)
+                rate(incoming, start.road_velocity(), t)
             } else {
                 Vec3::ZERO
             };
-            let impact = &impacts[(id.0 - self.contacts.next_impact_id) as usize];
-            let other = if impact.first == car.id {
-                impact.second
-            } else {
-                impact.first
-            };
-            car.accident = Some((id, other));
+            if let Some(id) = id {
+                let impact = &impacts[(id.0 - self.contacts.next_impact_id) as usize];
+                let other = if impact.first == car.id {
+                    impact.second
+                } else {
+                    impact.first
+                };
+                car.accident = Some((id, other));
+            }
+            car.brake_light = true;
             car.pose = pose;
             car.speed = 0.;
             car.positive_accel = 0.;
@@ -591,10 +675,13 @@ impl World {
                     initial.s_along_path + (p.s_along_path - initial.s_along_path) * (t / dt);
             }
             p.pose = pose;
-            p.accident = Some(id);
+            p.accident = id;
             p.speed = 0.;
             p.running = false;
         }
-        Ok(impacts)
+        Ok(ResolvedContacts {
+            impacts,
+            static_stops,
+        })
     }
 }

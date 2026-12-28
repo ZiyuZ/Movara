@@ -18,16 +18,27 @@ pub(crate) fn oriented_profile(
     (lanes, walks)
 }
 
-pub(crate) fn widths(points: &[[f64; 2]], length: f64) -> Result<Vec<CubicPoly>, CoreError> {
+pub(crate) fn widths(
+    kind: &str,
+    points: &[[f64; 2]],
+    length: f64,
+) -> Result<Vec<CubicPoly>, CoreError> {
+    // A paved verge can be narrower than a usable travel lane and run
+    // out at a fork. Keep the minimum on all traversable lanes and walks.
+    let minimum = if matches!(kind, "border" | "shoulder") {
+        0.
+    } else {
+        1.
+    };
     if points.first().is_none_or(|p| p[0] != 0.)
         || points
             .iter()
-            .any(|[s, w]| !s.is_finite() || *s > length || !(1.0..=12.0).contains(w))
+            .any(|[s, w]| !s.is_finite() || *s > length || !(minimum..=12.0).contains(w))
         || points.windows(2).any(|p| p[1][0] - p[0][0] < 0.1)
     {
-        return Err(invalid(
-            "Start widths at 0 m, space stations at least 0.1 m apart within the road and use widths of 1 to 12 m",
-        ));
+        return Err(invalid(format!(
+            "Start widths at 0 m, space stations at least 0.1 m apart within the road and use widths of {minimum} to 12 m"
+        )));
     }
     // Hermite interpolation with zero slope at each control. Repeating a width
     // keeps a stretch constant. After the final control the width stays fixed.
@@ -57,7 +68,7 @@ pub(crate) fn set_crossings(
     auto_width: Option<f64>,
     points: &[[f64; 2]],
 ) -> Result<(), CoreError> {
-    let walks: Vec<_> = points
+    let mut walks: Vec<_> = points
         .iter()
         .enumerate()
         .map(|(i, &[s, width])| road_crossing(format!("crossing-{}-{i}", road.id), s, width))
@@ -77,12 +88,24 @@ pub(crate) fn set_crossings(
     if spans.windows(2).any(|p| p[0].1 > p[1].0) {
         return Err(invalid("Separate overlapping crosswalks"));
     }
+    // The standard editor specifies full-width crossings only. Keep
+    // explicitly lane-scoped crossings through nearby edits and undo.
+    walks.extend(
+        road.objects
+            .iter()
+            .filter(|w| !w.details.validity.is_empty())
+            .cloned(),
+    );
     road.junction_crosswalk_width = auto_width;
     road.objects = walks;
     Ok(())
 }
 pub(crate) fn manual_points(road: &AuthoredRoad) -> Vec<[f64; 2]> {
-    road.objects.iter().map(|w| [w.s, w.width]).collect()
+    road.objects
+        .iter()
+        .filter(|w| w.details.validity.is_empty())
+        .map(|w| [w.s, w.width])
+        .collect()
 }
 
 // Imported cross sections can include shoulders or omit either sidewalk.
@@ -125,9 +148,34 @@ pub(crate) fn width_factor(lane: &AuthoredLane, s: f64) -> f64 {
 pub(crate) fn carriageway(lanes: &[AuthoredLane], s: f64) -> f64 {
     lanes
         .iter()
-        .filter(|l| matches!(l.lane_type.as_str(), "driving" | "biking"))
+        .filter(|l| {
+            matches!(
+                l.lane_type.as_str(),
+                "driving" | "border" | "biking" | "shoulder"
+            )
+        })
         .map(|l| width_at(l, s))
         .sum()
+}
+
+pub(crate) fn post_inset(lanes: &[AuthoredLane], s: f64, desired: f64) -> f64 {
+    // Keep the middle of a narrow sidewalk clear. A post 75 cm from
+    // the kerb would sit exactly on a 1.5 m walkway's centreline.
+    lanes
+        .last()
+        .filter(|l| l.lane_type == "sidewalk")
+        .map_or(desired, |l| {
+            let w = width_at(l, s);
+            if w < 1.5 {
+                // A narrow verge cannot accommodate a post and a walking
+                // band. Place the post immediately beyond its outer edge.
+                w + 0.16
+            } else if w < 2.25 {
+                w - 0.16
+            } else {
+                (w * 0.5 - 0.6).min(desired)
+            }
+        })
 }
 
 // Both arrays use the same order as counts: right (forward), left (reverse).
@@ -339,7 +387,7 @@ pub(crate) fn blend_join(
                 } else {
                     pts.extend([[len - d, w], [len, shared]]);
                 }
-                l.widths = widths(&pts, len)?;
+                l.widths = widths(&l.lane_type, &pts, len)?;
             }
         }
     }
@@ -378,12 +426,62 @@ pub(crate) fn finish_walks(part: &mut AuthoredRoad) -> Result<(), CoreError> {
             .get_or_insert(movara_core::road_layout::CrossingOwner::Midblock);
         edge = walk.s + walk.width / 2. + 1.;
         let section = &part.spec.lane_sections[0];
+        if !walk.details.validity.is_empty() {
+            // OpenDRIVE object validity identifies one contiguous range
+            // from the island edge through the outermost travel lane.
+            let &[(from, to)] = walk.details.validity.as_slice() else {
+                return Err(invalid(
+                    "Choose one contiguous lane range for a refuge crossing",
+                ));
+            };
+            let side = if from > 0 {
+                &section.left
+            } else {
+                &section.right
+            };
+            let inside = from.unsigned_abs().min(to.unsigned_abs()) as usize;
+            let outside = from.unsigned_abs().max(to.unsigned_abs()) as usize;
+            if from > to
+                || from.signum() != to.signum()
+                || inside < 2
+                || outside >= side.len()
+                || side[outside].lane_type != "sidewalk"
+                || side[inside - 1..outside].iter().any(|l| {
+                    !matches!(
+                        l.lane_type.as_str(),
+                        "driving" | "biking" | "border" | "shoulder"
+                    )
+                })
+            {
+                return Err(invalid("Extend the refuge crossing to the outer sidewalk"));
+            }
+            let edge = carriageway(&side[..inside - 1], walk.s);
+            walk.length = carriageway(&side[inside - 1..outside], walk.s);
+            walk.t = f64::from(from.signum()) * (edge + walk.length / 2.);
+            walk.crossing_owner = Some(movara_core::road_layout::CrossingOwner::Refuge);
+            continue;
+        }
         let left = carriageway(&section.left, walk.s);
         let right = carriageway(&section.right, walk.s);
         walk.length = left + right;
         walk.t = (left - right) / 2.;
     }
     Ok(())
+}
+
+/// Generated signs use the generic catalogue on roads tagged outside Germany.
+/// Keep the original country on legacy projects without a road type.
+pub(crate) fn sign_catalogue(road: &AuthoredRoad, s: f64) -> &'static str {
+    match road
+        .types
+        .iter()
+        .rev()
+        .find(|t| t.s <= s)
+        .and_then(|t| t.country.as_deref())
+    {
+        None | Some("" | "DE" | "DEU") => "DE",
+        _ => "OpenDRIVE",
+    }
 }
 
 /// Regenerate the lateral position against the actual cross section after every cut.
@@ -429,6 +527,20 @@ pub(crate) fn speed_boards(
             {
                 return Err(invalid("Place speed signs beside an active carriageway"));
             }
+            if b.height_m.is_some_and(|h| !h.is_finite() || h <= 0.) {
+                return Err(invalid("Choose a positive sign height"));
+            }
+            for &(from, to) in &b.validity {
+                if from > to
+                    || [from, to]
+                        .iter()
+                        .any(|&id| !lanes.iter().any(|l| l.id == id && width_at(l, s) > 0.1))
+                {
+                    return Err(invalid(
+                        "Sign lane range must be on the selected carriageway",
+                    ));
+                }
+            }
             let (name, code) = if let Some(face) = b.face {
                 if b.kph.is_some() {
                     return Err(invalid("Only speed signs accept a speed"));
@@ -449,18 +561,60 @@ pub(crate) fn speed_boards(
                 id: format!("{}:limit:{i}", road.id),
                 name: name.into(),
                 s,
-                t: f64::from(b.side) * (carriageway(lanes, s) + 0.65),
-                z_offset: 0.,
+                t: f64::from(b.side) * (carriageway(lanes, s) + post_inset(lanes, s, 0.65)),
+                z_offset: b.height_m.unwrap_or_default(),
                 h_offset: 0.,
                 orientation: if b.side > 0 { "-" } else { "+" }.into(),
                 dynamic: false,
                 signal_type: code.into(),
-                country: "DE".into(),
+                country: sign_catalogue(road, s).into(),
                 subtype: String::new(),
                 value: b.kph,
                 unit: b.kph.map(|_| "km/h".into()),
-                validity: vec![],
+                validity: b.validity.clone(),
             })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod crossing_tests {
+    use super::*;
+    use movara_core::road_layout::CrossingOwner;
+
+    #[test]
+    fn refuge_follows_the_selected_side_and_survives_full_crossing_edits() {
+        for sign in [-1, 1] {
+            let mut road = construction::straight_road(1, [0., 0.], [100., 0.], true).unwrap();
+            let section = &mut road.lane_sections[0];
+            let side = if sign > 0 {
+                &mut section.left
+            } else {
+                &mut section.right
+            };
+            set_walk(side, sign, false);
+            side.push(lane(sign * 2, false));
+            side.push(lane(sign * 3, true));
+            set_walk(side, sign, true);
+            let mut zebra = road_crossing("island".into(), 63., 4.);
+            zebra
+                .details
+                .validity
+                .push(if sign > 0 { (2, 3) } else { (-3, -2) });
+            road.objects.push(zebra);
+            for manual in [&[[23., 5.]][..], &[]] {
+                set_crossings(&mut road, None, manual).unwrap();
+                finish_walks(&mut road).unwrap();
+                assert_eq!(manual_points(&road), manual);
+                let crossing = road.objects.last().unwrap();
+                assert_eq!(crossing.crossing_owner, Some(CrossingOwner::Refuge));
+                assert_eq!(crossing.t, f64::from(sign) * 7.);
+                assert_eq!(crossing.length, 7.);
+            }
+            for invalid_range in [(1, 2), (2, 2), (-1, 2), (2, 9999), (3, 2)] {
+                road.objects[0].details.validity[0] = invalid_range;
+                assert!(finish_walks(&mut road).is_err());
+            }
+        }
+    }
 }

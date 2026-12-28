@@ -42,15 +42,17 @@ function geometry(view: NetworkView, center: Vector3) {
 }
 export function crossingLamps(view: NetworkView, center: Vector3) {
     const lamps = []
-    for (const c of view.crosswalks) {
+    for (const [i, c] of view.crosswalks.entries()) {
         const points = path(c)
         if (c.signal_junction_id != null)
             for (const side of [-1, 1]) {
                 const end = points[side === 1 ? points.length - 1 : 0]
                 const p = offset(end, c.heading, side * 0.32, side * (c.width / 2 + 0.12))
+                const post = view.street_posts?.crossings[i]?.[side === 1 ? 1 : 0]
+                if (view.street_posts && !post) continue
                 lamps.push({
                     heading: c.heading + (side < 0 ? Math.PI : 0),
-                    p: toThree(p).sub(center),
+                    p: toThree(post ?? p).sub(center),
                     id: c.signal_junction_id,
                     group: c.signal_group,
                 })

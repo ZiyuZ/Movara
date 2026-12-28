@@ -1,5 +1,5 @@
-import { useLayoutEffect, useMemo, type ReactNode } from 'react'
-import { Matrix4, Vector3, type Mesh } from 'three'
+import { useLayoutEffect, useMemo, useRef, type ReactNode } from 'react'
+import { Matrix4, Vector3, type Mesh, type InstancedMesh } from 'three'
 import { useFrame, extend } from '@react-three/fiber'
 import { MeshStandardNodeMaterial } from 'three/webgpu'
 import {
@@ -115,17 +115,38 @@ function Details({
     model?: Mesh
     children?: ReactNode
 }) {
+    const ref = useRef<InstancedMesh>(null)
+    const eye = useMemo(() => new Vector3(Infinity, 0, 0), [items])
+    const at = useMemo(() => new Vector3(), [])
+    useLayoutEffect(() => {
+        const mesh = ref.current
+        if (!mesh) return
+        items.forEach((m, i) => mesh.setMatrixAt(i, m))
+        mesh.instanceMatrix.needsUpdate = true
+        mesh.computeBoundingSphere()
+        eye.x = Infinity
+    }, [eye, items, model])
+    // Street-level drain covers use the complete machined mesh. Only a
+    // handful can be resolved at the same time on a large road network.
+    useFrame(({ camera }) => {
+        const mesh = ref.current
+        if (!mesh || kind !== 'cover' || items.length < 40 ||
+            eye.distanceToSquared(camera.position) < 64) return
+        eye.copy(camera.position)
+        mesh.count = 0
+        for (const m of items) {
+            if (at.setFromMatrixPosition(m).distanceToSquared(eye) < 130 ** 2)
+                mesh.setMatrixAt(mesh.count++, m)
+        }
+        mesh.instanceMatrix.needsUpdate = true
+    })
     if (!items.length) return null
     return (
         <instancedMesh
+            ref={ref}
             name={'street-' + kind}
             receiveShadow
             args={[model?.geometry, model?.material, items.length]}
-            onUpdate={(mesh) => {
-                items.forEach((m, i) => mesh.setMatrixAt(i, m))
-                mesh.instanceMatrix.needsUpdate = true
-                mesh.computeBoundingSphere()
-            }}
         >
             {!model && <planeGeometry />}
             {children}

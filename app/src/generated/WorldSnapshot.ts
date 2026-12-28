@@ -9,6 +9,7 @@ import type { JunctionSignalSnapshot } from "./JunctionSignalSnapshot";
 import type { RoadHazard } from "./RoadHazard";
 import type { SignalControllerConfig } from "./SignalControllerConfig";
 import type { SignalSnapshot } from "./SignalSnapshot";
+import type { StaticContact } from "./StaticContact";
 import type { WalkingPolicy } from "./WalkingPolicy";
 
 /**
@@ -23,6 +24,10 @@ entities: Array<EntitySnapshot>,
  * Active accident contacts ordered by ascending [`crate::ContactId`].
  */
 active_contacts: Array<ActiveContact>,
+/**
+ * A blocking solid at the controlled participant, cleared on separation.
+ */
+static_contact?: StaticContact,
 /**
  * Contact onsets during the last completed step, including resolved contacts.
  */

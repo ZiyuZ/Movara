@@ -442,6 +442,14 @@ export function SceneAtmosphere({
             (weather && (!weather.compiled || weather.presenting))
         )
             return
+        // An asynchronous street compile can yield on another frame or even
+        // outlive a session change. Its output binding is the street G-buffer.
+        // Begin this canvas frame on the screen so the 2D pass and compositor
+        // never inherit the previous scene's multiple render targets.
+        if (gl instanceof WebGPURenderer) {
+            gl.setRenderTarget(null)
+            gl.setMRT(null)
+        }
         if (preparing) {
             const map = scene.getObjectByName('map')
             if (map instanceof Scene) gl.render(map, camera)

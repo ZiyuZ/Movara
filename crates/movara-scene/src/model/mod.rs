@@ -125,6 +125,28 @@ impl std::ops::DerefMut for AuthoredRoad {
 }
 
 impl AuthoredRoad {
+    /// Only local axes use the editor's ground-relative frame. Explicit
+    /// cycleways retain their authored access, including on bridges.
+    pub fn shoulder_cycling(&self) -> bool {
+        self.auto_junctions
+            && !self.roundabout
+            && self.ramp_anchor.is_none()
+            && self.types.iter().all(|t| {
+                matches!(
+                    t.kind.as_str(),
+                    "town"
+                        | "townLocal"
+                        | "townCollector"
+                        | "townArterial"
+                        | "townPlayStreet"
+                        | "lowSpeed"
+                )
+            })
+            && crate::compile::profile::range(self, 0., self.length)
+                .iter()
+                .all(|z| z.abs() < 2.)
+    }
+
     pub fn has_reference(&self) -> bool {
         !self.reference_controls.is_empty() || !self.reference_base.is_empty()
     }
@@ -331,7 +353,7 @@ impl ProjectLayout {
 
 /// A physical speed sign on one carriageway, keyed by reference station and lane sign.
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SpeedBoard {
     pub station: f64,
     pub side: i32,
@@ -340,6 +362,14 @@ pub struct SpeedBoard {
     pub face: Option<BoardFace>,
     /// None lifts the posted limit when the face is unspecified.
     pub kph: Option<f64>,
+    /// Inclusive OpenDRIVE lane ranges. An absent list applies to the
+    /// complete carriageway. Keep separate ranges separate when editing.
+    #[serde(default)]
+    pub validity: Vec<(i32, i32)>,
+    /// Sign centre above the road. None uses the standard mounting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub height_m: Option<f64>,
 }
 
 impl AuthoredRoad {
@@ -354,6 +384,8 @@ impl AuthoredRoad {
                 side: if sign.orientation == "+" { -1 } else { 1 },
                 kph: sign.value,
                 face: BoardFace::decode(&sign.signal_type),
+                validity: sign.validity.clone(),
+                height_m: (sign.z_offset != 0.).then_some(sign.z_offset),
             })
             .collect()
     }

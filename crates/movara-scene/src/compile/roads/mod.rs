@@ -1,6 +1,8 @@
 //! Compile local road axes without replacing the editable source roads.
 mod axis;
 mod connectors;
+#[cfg(test)]
+mod divided_tests;
 mod identity;
 mod imports;
 mod intersection;
@@ -88,6 +90,32 @@ pub(crate) fn resolve_with_spans(
     let mut input = Cow::Borrowed(layout);
     crate::compile::imported_widths::apply(&mut input)?;
     imports::apply(&mut input, controls)?;
+    // Resolve access before generating cycle paths through intersections.
+    // A profile edit may have lifted an ordinary street onto a viaduct
+    // since its shoulder was drawn. Keep authored widths reversible.
+    for i in 0..input.roads.len() {
+        let r = &input.roads[i];
+        if !r.auto_junctions
+            || !r.lane_sections.iter().any(|s| {
+                s.left
+                    .iter()
+                    .chain(&s.right)
+                    .any(|l| l.automatic_shoulder())
+            })
+        {
+            continue;
+        }
+        if r.shoulder_cycling() {
+            continue;
+        }
+        for s in &mut input.to_mut().roads[i].lane_sections {
+            for lane in s.left.iter_mut().chain(&mut s.right) {
+                if lane.lane_type == "biking" && lane.automatic_shoulder() {
+                    lane.lane_type = "shoulder".into();
+                }
+            }
+        }
+    }
     let resolved = resolve_roads(input, controls, ids, spans)?;
     Ok(resolved.into_geometry())
 }
@@ -107,10 +135,11 @@ fn resolve_roads(
             );
         }
     }
-    if !layout
-        .roads
-        .iter()
-        .any(|r| r.auto_junctions || r.ramp_anchor.is_some())
+    if layout.divided_roads.len() < 2
+        && !layout
+            .roads
+            .iter()
+            .any(|r| r.auto_junctions || r.ramp_anchor.is_some())
     {
         ids.validate(0)?;
         layout.validate_controls()?;
@@ -203,12 +232,20 @@ fn resolve_roads(
             continue;
         }
         let angle = (x - y).sin().abs().min(1.).asin();
-        let wa = section::clearance_sides(a, s);
-        let wb = if let Some((k, other, half)) = hit.divided {
-            [half + section::clearance_span(b, t).max(section::clearance_span(axes[k], other)); 2]
-        } else {
-            section::clearance_sides(b, t)
-        };
+        let corridors = [(i, s, x - y), (j, t, y - x)];
+        let widths: [_; 2] = std::array::from_fn(|index| {
+            let (axis, at, _) = corridors[index];
+            let road = axes[axis];
+            if let Some(opposite) = hit.opposite[index] {
+                let span = section::clearance_span(road, at).max(section::clearance_span(
+                    axes[opposite.axis],
+                    opposite.station,
+                ));
+                [opposite.half_median + span; 2]
+            } else {
+                section::clearance_sides(road, at)
+            }
+        });
         let ordinal = ids.number(&hit.key(&axes), &hit)?;
         let suffix = if ordinal == 0 {
             String::new()
@@ -236,11 +273,18 @@ fn resolve_roads(
             }
         }
         let junction = nodes.len();
-        let mut approaches = vec![(i, s, 0, wa, wb), (j, t, usize::from(i == j), wb, wa)];
-        if let Some((k, other, _)) = hit.divided {
-            approaches.push((k, other, 0, wb, wa));
+        // Both carriageways share their corridor's envelope. Work in
+        // the opposite travel direction for its return carriageway.
+        let mut approaches = Vec::with_capacity(4);
+        for (index, (axis, at, delta)) in corridors.into_iter().enumerate() {
+            let visit = usize::from(index == 1 && i == j);
+            approaches.push((axis, at, visit, index, delta));
+            if let Some(opposite) = hit.opposite[index] {
+                approaches.push((opposite.axis, opposite.station, 0, index, delta + PI));
+            }
         }
-        for (k, at, visit, own, cross) in approaches {
+        for (k, at, visit, index, delta) in approaches {
+            let (own, cross) = (widths[index], widths[1 - index]);
             let r = axes[k];
             // A wider walk tapering into a narrower corner needs space for
             // its excess width along this arm as well as across the junction.
@@ -255,14 +299,6 @@ fn resolve_roads(
                 // Project each arm onto the facing edge of the intersecting road.
                 // At a skew junction the nearest corner on our own cross section
                 // depends on the signed headings, including on a self-crossing.
-                let delta = if k == i && visit == 0 {
-                    x - y
-                } else if k == j {
-                    y - x
-                } else {
-                    // The second carriageway runs against the median axis.
-                    y + PI - x
-                };
                 let lateral = f64::from(side) * delta.sin();
                 let facing = cross[usize::from(lateral > 0.)];
                 let own_edge = own[usize::from(lateral * delta.cos() < 0.)];
@@ -648,7 +684,7 @@ fn resolve_roads(
                     let side = if at_start { 1. } else { -1. };
                     line.length = section::carriageway(lanes, line.s);
                     line.t = side * line.length / 2.;
-                    signal.t = side * (line.length + 0.75);
+                    signal.t = side * (line.length + section::post_inset(lanes, line.s, 0.75));
                 }
                 arms.push(Arm {
                     source,

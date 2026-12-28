@@ -93,7 +93,7 @@ impl RoadNetwork {
                     .search_routes(
                         (lane, None),
                         station,
-                        Some((goal, end)),
+                        &[(goal, end)],
                         &Delays::default(),
                         &permissions,
                         |_| true,
@@ -115,14 +115,26 @@ impl RoadNetwork {
         &self,
         origin: State,
         station: f64,
-        goal: Option<(usize, f64)>,
+        goals: &[(usize, f64)],
         costs: &Delays,
         permissions: &LanePermissions,
         allow_first_change: impl Fn(usize) -> bool,
     ) -> Vec<MotorRoute> {
-        // Multi-exit searches have no preferred destination. The initial
-        // position may be halfway along a lane, so only queued entrances use h.
-        let estimate = goal.and_then(|(id, _)| permissions.guidance.to(id));
+        // An empty set enumerates every exit. For a group of interchangeable
+        // destinations the smallest bound is admissible. Missing any table
+        // falls back to Dijkstra, just as for a single uncached destination.
+        let tables = goals
+            .iter()
+            .map(|&(id, _)| permissions.guidance.to(id))
+            .collect::<Option<Vec<_>>>()
+            .unwrap_or_default();
+        let estimate = |next: usize| {
+            tables
+                .iter()
+                .map(|h| h[next])
+                .reduce(f64::min)
+                .unwrap_or(0.)
+        };
         let mut visits = vec![Visit {
             lane: origin.0,
             station,
@@ -150,9 +162,12 @@ impl RoadNetwork {
             while let Some((index, direction)) = stack.pop() {
                 let at = visits[index];
                 let lane = &self.driving_lanes[at.lane];
-                let end = match goal {
-                    Some((id, s)) => (id == lane.index).then_some(s),
-                    None => permissions.is_exit(lane.index).then_some(lane.length),
+                let end = if goals.is_empty() {
+                    permissions.is_exit(lane.index).then_some(lane.length)
+                } else {
+                    goals
+                        .iter()
+                        .find_map(|&(id, s)| (id == lane.index).then_some(s))
                 };
                 if let Some(end) = end
                     && at.station <= end
@@ -169,8 +184,8 @@ impl RoadNetwork {
                         .is_none_or(|r| reached.improves(r, &visits))
                     {
                         routes.insert(at.lane, reached);
-                        if goal.is_some() {
-                            bound = seconds;
+                        if !goals.is_empty() {
+                            bound = seconds.min(bound);
                         }
                     }
                 }
@@ -182,7 +197,7 @@ impl RoadNetwork {
                     if seconds <= bound {
                         for next in self.motor_successors_from(lane, approach) {
                             let key = (next, self.next_approach(approach, at.lane, next));
-                            let priority = seconds + estimate.map_or(0., |h| h[next]);
+                            let priority = seconds + estimate(next);
                             if !priority.is_finite() || priority > bound + 1e-9 {
                                 continue;
                             }
@@ -218,8 +233,7 @@ impl RoadNetwork {
                     {
                         continue;
                     }
-                    let Some((end, arrival, last_start)) =
-                        change_segment(self, permissions, at.lane, next, at.station)
+                    let Some(change) = change_segment(self, permissions, at.lane, next, at.station)
                     else {
                         continue;
                     };
@@ -227,33 +241,34 @@ impl RoadNetwork {
                         lane,
                         &self.driving_lanes[next],
                         at.station,
-                        end,
-                        arrival,
+                        change,
                         at.seconds,
                     );
                     if seconds > bound {
                         continue;
                     }
-                    let start =
-                        (end - super::super::lane_permissions::MIN_CHANGE_ROOM_M).max(at.station);
-                    let spare = last_start - start - 4. * lane.speed_limit_at(start);
+                    let spare = change.preparation_slack(lane);
                     let change_rank = if spare < 0. {
                         spare
                     } else {
-                        at.distance + (start - at.station)
+                        at.distance + (change.start - at.station)
                     };
                     stack.push((visits.len(), Some(side)));
                     visits.push(Visit {
                         lane: next,
-                        station: arrival,
+                        station: change.arrival,
                         change_rank,
                         seconds,
-                        distance: at.distance + (end - at.station),
+                        distance: at.distance + (change.end - at.station),
                         parent: Some(index),
                     });
                 }
             }
         }
-        routes.into_values().map(|v| v.finish(&visits)).collect()
+        routes
+            .into_values()
+            .filter(|v| v.seconds <= bound)
+            .map(|v| v.finish(&visits))
+            .collect()
     }
 }

@@ -145,10 +145,15 @@ pub(crate) fn segment(
     if source.auto_junctions && !source.signals.is_empty() {
         let mut boards = source.speed_boards();
         boards.retain(|b| b.station >= start && (b.station < end || end == source.length));
-        for b in &mut boards {
-            b.station -= start;
+        // Width polynomials are already local here, but authored tapers still
+        // use source stations until slice_tapers. Evaluate both in the source
+        // frame, then give each board its segment-local identity and station.
+        let mut signals = section::speed_boards(source, &boards)?;
+        for (i, signal) in signals.iter_mut().enumerate() {
+            signal.id = format!("{}:limit:{i}", part.id);
+            signal.s -= start;
         }
-        part.signals = section::speed_boards(&part, &boards)?;
+        part.signals = signals;
     }
     Ok(part)
 }
@@ -212,6 +217,14 @@ pub(in crate::compile::roads) fn trim_dividers(road: &mut AuthoredRoad, first_ob
         let mut gaps: Vec<(f64, f64)> = Vec::new();
         for o in &road.spec.objects[first_object..] {
             let (start, end) = if o.object_type == "crosswalk" {
+                if !o.details.validity.is_empty()
+                    && !o.details.validity.iter().any(|&(from, to)| {
+                        let outer = lane.spec.id + lane.spec.id.signum();
+                        (from..=to).contains(&lane.spec.id) && (from..=to).contains(&outer)
+                    })
+                {
+                    continue;
+                }
                 let half = o.width * 0.5 + 0.5;
                 (o.s - half, o.s + half)
             } else if matches!(
@@ -257,6 +270,10 @@ pub(in crate::compile::roads) fn trim_dividers(road: &mut AuthoredRoad, first_ob
                 }
                 mark.kind = "none".into();
                 mark.lines.clear();
+                // No <type> element is written for an empty marking.
+                // Do not carry the interrupted stripe's type into a gap.
+                mark.type_name = None;
+                mark.type_width = None;
             }
             marks.push(mark);
         }
@@ -334,5 +351,145 @@ pub(in crate::compile::roads) fn attach(
             approach.clone(),
         ));
         part.objects.push(crossing);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::SpeedBoard;
+    use movara_core::road_layout::{LaneTaper, TaperMode};
+
+    #[test]
+    fn crossing_resumes_a_continuous_inset_line_without_stale_type_metadata() {
+        let mut road = crate::straight_road(1, [0., 0.], [70., 0.], false).unwrap();
+        let mark = &mut road.lane_sections[0].center.as_mut().unwrap().road_marks[0];
+        mark.type_name = Some("solid".into());
+        mark.type_width = Some(0.15);
+        mark.lines.push(movara_core::road_layout::RoadMarkLine {
+            explicit: false,
+            length: 6.,
+            space: 0.,
+            t_offset: -0.18,
+            s_offset: 0.,
+            width: 0.15,
+            color: "white".into(),
+            rule: "none".into(),
+        });
+        road.objects.push(road_crossing("walk".into(), 33., 4.));
+        trim_dividers(&mut road, 0);
+        let paint = &road.lane_sections[0].center.as_ref().unwrap().road_marks;
+        assert_eq!(paint.len(), 3);
+        assert!(paint[1].type_name.is_none() && paint[1].type_width.is_none());
+        assert!(paint[1].lines.is_empty());
+        assert_eq!(paint[2].lines, paint[0].lines);
+    }
+
+    #[test]
+    fn posts_clear_the_walking_band_on_both_sides() {
+        let mut r = crate::straight_road(1, [0., 0.], [60., 0.], false).unwrap();
+        let boards = [-1, 1].map(|side| SpeedBoard {
+            station: 28.,
+            validity: vec![],
+            height_m: None,
+            side,
+            face: None,
+            kph: Some(40.),
+        });
+        for (w, inset) in [
+            (1.0, 1.16),
+            (1.5, 1.34),
+            (2., 1.84),
+            (2.5, 0.65),
+            (4., 0.65),
+        ] {
+            let section = &mut r.lane_sections[0];
+            section.left[1].widths[0].a = w;
+            section.right[1].widths[0].a = w;
+            for (s, b) in section::speed_boards(&r, &boards)
+                .unwrap()
+                .iter()
+                .zip(&boards)
+            {
+                assert!((s.t - f64::from(b.side) * (3.5 + inset)).abs() < 1e-8);
+            }
+        }
+    }
+
+    #[test]
+    fn signs_follow_the_curb_across_transition_cuts() {
+        let mut r = crate::straight_road(1, [0., 0.], [350., 0.], false).unwrap();
+        let lanes = &mut r.lane_sections[0].right;
+        let mut second = lanes[0].clone();
+        second.id = -2;
+        second.tapers = vec![
+            LaneTaper {
+                tip: 60.,
+                wide: 120.,
+                mode: TaperMode::Shared,
+            },
+            LaneTaper {
+                tip: 280.,
+                wide: 220.,
+                mode: TaperMode::Shared,
+            },
+        ];
+        lanes[1].id = -3;
+        lanes[1].widths[0].a = 3.;
+        lanes.insert(1, second);
+        let width = section::nominal_width(&lanes[0], 0.);
+        let boards = [10., 90., 156., 250., 298.].map(|station| SpeedBoard {
+            station,
+            validity: vec![],
+            height_m: None,
+            side: -1,
+            face: None,
+            kph: Some(40.),
+        });
+        r.signals = section::speed_boards(&r, &boards).unwrap();
+        for (i, (start, end, n)) in [
+            (0., 60., 1.),
+            (60., 120., 1.5),
+            (120., 220., 2.),
+            (220., 280., 1.5),
+            (280., 350., 1.),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let part = segment(&r, i, start, end).unwrap();
+            assert_eq!(part.signals.len(), 1);
+            let sign = &part.signals[0];
+            assert_eq!(sign.id, format!("{}:limit:0", part.id));
+            assert_eq!(sign.s, boards[i].station - start);
+            assert!((sign.t + width * n + 0.65).abs() < 1e-8);
+        }
+    }
+
+    #[test]
+    fn a_cut_keeps_a_single_lane_speed_board_above_the_kerb() {
+        let mut r = crate::straight_road(1, [0., 0.], [90., 0.], false).unwrap();
+        let side = &mut r.spec.lane_sections[0].right;
+        let mut outside = side[0].clone();
+        outside.id = -2;
+        side[1].id = -3;
+        side.insert(1, outside);
+        let mut sign = SpeedBoard {
+            station: 58.,
+            side: -1,
+            validity: vec![(-2, -2)],
+            height_m: Some(4.15),
+            kph: Some(20.),
+            face: None,
+        };
+        r.signals = section::speed_boards(&r, std::slice::from_ref(&sign)).unwrap();
+        assert_eq!(r.speed_boards(), vec![sign.clone()]);
+        let part = segment(&r, 1, 40., 90.).unwrap();
+        assert_eq!(part.signals.len(), 1);
+        assert_eq!(part.signals[0].s, 18.);
+        assert_eq!(part.signals[0].validity, [(-2, -2)]);
+        assert_eq!(part.signals[0].z_offset, 4.15);
+        sign.side = 1;
+        assert!(section::speed_boards(&r, &[sign]).is_err());
     }
 }

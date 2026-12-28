@@ -77,6 +77,19 @@ pub(super) fn add_cuts(
         .flat_map(|l| &l.tapers)
     {
         let range = (t.wide.min(t.tip), t.wide.max(t.tip));
+        // An approach and its receiving arm can have different lane
+        // counts. When both ends of the width change are strictly inside
+        // the junction, the cut removes the whole transition. Do not
+        // create pavement seams in the connector area. Each arm is
+        // sliced independently, and the movement solver still requires
+        // a legal exit for every incoming lane.
+        if cuts.iter().any(|cut| {
+            cut.junction.is_some()
+                && cut.at - cut.setback[0] < range.0
+                && range.1 < cut.at + cut.setback[1]
+        }) {
+            continue;
+        }
         if ranges.contains(&range) {
             continue;
         }
@@ -183,20 +196,35 @@ pub(super) fn link_ends(a: &mut AuthoredRoad, front: bool, b: &mut AuthoredRoad,
         sides.reverse();
     }
     for (x, y) in [&mut a.left, &mut a.right].into_iter().zip(sides) {
-        let target = |i: usize, n: usize, other: &[crate::model::AuthoredLane]| {
-            let m = other.len() - usize::from(section::has_walk(other));
-            if i == n {
-                return other.get(m).map(|l| l.id);
-            }
-            if m == 0 {
-                return None;
-            }
-            let j = if n < m && i + 1 == n && other[i].lane_type == "taper" {
-                i + 1
-            } else {
-                i.min(m - 1)
+        // Lane numbers are local to each section. A border, cycle track
+        // or sidewalk outside a vanishing lane shifts one rank at the tip.
+        // Count the motor paths separately (including the reserved strip in
+        // a forced merge), and match all other lanes within their own type.
+        let targets = |from: &[crate::model::AuthoredLane], to: &[crate::model::AuthoredLane]| {
+            let motor = |l: &crate::model::AuthoredLane| {
+                matches!(l.lane_type.as_str(), "driving" | "taper")
             };
-            Some(other[j].id)
+            let n = from.iter().filter(|l| motor(l)).count();
+            let paths: Vec<_> = to.iter().filter(|l| motor(l)).collect();
+            let mut rank = 0;
+            from.iter()
+                .enumerate()
+                .map(|(i, lane)| {
+                    if !motor(lane) {
+                        let same = |l: &&crate::model::AuthoredLane| l.lane_type == lane.lane_type;
+                        let j = from[..i].iter().filter(same).count();
+                        return to.iter().filter(same).nth(j).map(|l| l.id);
+                    }
+                    let at = rank;
+                    rank += 1;
+                    let j = if n < paths.len() && rank == n && paths[at].lane_type == "taper" {
+                        at + 1
+                    } else {
+                        at.min(paths.len().checked_sub(1)?)
+                    };
+                    Some(paths[j].id)
+                })
+                .collect::<Vec<_>>()
         };
         let connect = |lane: &mut crate::model::AuthoredLane, start: bool, id: i32| {
             if start {
@@ -205,17 +233,15 @@ pub(super) fn link_ends(a: &mut AuthoredRoad, front: bool, b: &mut AuthoredRoad,
                 lane.successors = (id).into();
             }
         };
-        let (n, m) = (
-            x.len() - usize::from(section::has_walk(x)),
-            y.len() - usize::from(section::has_walk(y)),
-        );
-        for (i, lane) in x.iter_mut().enumerate() {
-            if let Some(id) = target(i, n, y) {
+        let xy = targets(x, y);
+        let yx = targets(y, x);
+        for (lane, dst) in x.iter_mut().zip(xy) {
+            if let Some(id) = dst {
                 connect(lane, front, id);
             }
         }
-        for (i, lane) in y.iter_mut().enumerate() {
-            if let Some(id) = target(i, m, x) {
+        for (lane, dst) in y.iter_mut().zip(yx) {
+            if let Some(id) = dst {
                 connect(lane, back, id);
             }
         }

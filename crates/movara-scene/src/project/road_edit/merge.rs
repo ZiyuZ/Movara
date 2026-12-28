@@ -106,13 +106,19 @@ fn reverse(r: &mut AuthoredRoad, reverse_geometry: bool) -> Result<(), CoreError
         sign.s = length - sign.s;
         sign.orientation = if sign.orientation == "+" { "-" } else { "+" }.into();
         sign.t = -sign.t;
+        for (from, to) in &mut sign.validity {
+            (*from, *to) = (-*to, -*from);
+        }
     }
-    let walks = r
-        .objects
-        .iter()
-        .rev()
-        .map(|w| [r.length - w.s, w.width])
-        .collect::<Vec<_>>();
+    r.objects.reverse();
+    for cross in &mut r.objects {
+        cross.s = length - cross.s;
+        cross.t = -cross.t;
+        for (from, to) in &mut cross.details.validity {
+            (*from, *to) = (-*to, -*from);
+        }
+    }
+    let walks = section::manual_points(r);
     section::set_crossings(r, r.junction_crosswalk_width, &walks)?;
     let section = &mut r.spec.lane_sections[0];
     for l in section
@@ -154,7 +160,7 @@ fn reverse(r: &mut AuthoredRoad, reverse_geometry: bool) -> Result<(), CoreError
             pts.insert(0, [0., pts[0][1]]);
         }
         pts[0][0] = 0.;
-        lane.spec.widths = section::widths(&pts, r.spec.length)?;
+        lane.spec.widths = section::widths(&lane.lane_type, &pts, r.spec.length)?;
     }
     Ok(())
 }
@@ -281,9 +287,14 @@ pub(in crate::project) fn merge(
         sign
     }));
     result.signals = section::speed_boards(&result, &boards)?;
-    let mut walks = section::manual_points(&a);
-
-    walks.extend(b.objects.iter().map(|w| [w.s + offset, w.width]));
+    result.objects = a.objects.clone();
+    result
+        .objects
+        .extend(b.objects.iter().cloned().map(|mut cross| {
+            cross.s += offset;
+            cross
+        }));
+    let walks = section::manual_points(&result);
     section::set_crossings(&mut result, auto, &walks)?;
     if !selected.types.is_empty() || !other.types.is_empty() {
         result.types = road_limits(&a);
@@ -393,7 +404,7 @@ pub(in crate::project) fn merge(
                     .map(|w| [offset + w.s0, w.a]),
             );
         }
-        dst.widths = section::widths(&widths, result.spec.length)?;
+        dst.widths = section::widths(&dst.lane_type, &widths, result.spec.length)?;
     }
     Ok(result)
 }

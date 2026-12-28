@@ -7,16 +7,38 @@ import { HelpTip } from '@/components/ui/help-tip'
 import { unique } from '@/events/model'
 import { navigate } from '@/store/camera'
 import type { WorkspaceData } from '@/shell/useWorkspace'
-import type { Location, PlacedVehicle, RoadSurface, TrafficLaneOption } from '@/generated'
+import type {
+    Location,
+    PlacedVehicle,
+    RoadSurface,
+    TrafficLaneOption,
+    VehicleModel,
+} from '@/generated'
 import { Choice, Numeric } from './Fields'
-import { sameLane } from './signalPreview'
+import { laneLabel, sameLane } from './signalPreview'
+import { ServiceStops } from './ServiceStops'
+import { Headsign } from './Headsign'
+
+export const models: (VehicleModel | 'Auto')[] = [
+    'Auto',
+    'CaoCao60',
+    'D1',
+    'Gl8',
+    'QinPlusEV',
+    'ModelY',
+    'Model3',
+    'Su7',
+    'Passat',
+    'Xingyuan',
+    'HigerA10',
+]
 
 function approach(lane: TrafficLaneOption, surfaces: RoadSurface[]) {
     const s = surfaces.find((r) => sameLane(lane.key, r.key))
     if (!s) return
-    const points = s.inner_boundary.map((p, i) =>
-        new Vector3().copy(p).lerp(s.outer_boundary[i], 0.5),
-    )
+    const points = s.travel_path
+        ? s.travel_path.map((p) => new Vector3().copy(p))
+        : s.inner_boundary.map((p, i) => new Vector3().copy(p).lerp(s.outer_boundary[i], 0.5))
     if (points.length < 2) return
     if (points[0].distanceTo(lane.start) > points[points.length - 1].distanceTo(lane.start))
         points.reverse()
@@ -60,6 +82,52 @@ function approach(lane: TrafficLaneOption, surfaces: RoadSurface[]) {
     }
 }
 
+function Itinerary({
+    editor,
+    car,
+    patch,
+}: {
+    editor: WorkspaceData['traffic']
+    car: PlacedVehicle
+    patch: (delta: Partial<PlacedVehicle>) => void
+}) {
+    const { t } = useTranslation()
+    const [open, setOpen] = useState(false)
+    const exits = editor.state?.exits ?? []
+    return (
+        <details onToggle={(ev) => setOpen(ev.currentTarget.open)}>
+            <summary className="cursor-pointer">
+                {t('Exit lane')} · {car.exit ? laneLabel(car.exit) : t('Auto')}
+                {car.stops?.length ? ' · ' + car.stops.length : ''}
+            </summary>
+            {open && (
+                <div className="grid gap-2 py-1">
+                    <Choice
+                        label={t('Exit lane')}
+                        choices={['Auto', ...exits.map((l) => laneLabel(l.key))]}
+                        value={car.exit ? laneLabel(car.exit) : 'Auto'}
+                        display={(v) => (v === 'Auto' ? t('Auto') : v)}
+                        set={(v) => {
+                            const exit = exits.find((l) => laneLabel(l.key) === v)
+                            patch(exit ? { exit: exit.key } : { exit: null, stops: undefined })
+                        }}
+                    />
+                    {car.exit && (
+                        <ServiceStops
+                            editor={editor}
+                            bus={car.model === 'HigerA10'}
+                            stops={car.stops}
+                            update={(points) =>
+                                patch({ stops: points.length ? points : undefined })
+                            }
+                        />
+                    )}
+                </div>
+            )}
+        </details>
+    )
+}
+
 export function InitialVehicles({ data }: { data: WorkspaceData }) {
     const { t } = useTranslation()
     const [shown, show] = useState(false)
@@ -97,64 +165,97 @@ export function InitialVehicles({ data }: { data: WorkspaceData }) {
                 </span>
             </summary>
             <fieldset disabled={e.pending} inert={e.pending}>
-                {cars.map((car, i) => {
-                    const l = lanes.find((l) => sameLane(car.start.key, l.key))
-                    function patch(delta: Partial<PlacedVehicle>) {
-                        change((list) =>
-                            list.map((c) => (c.name === car.name ? { ...c, ...delta } : c)),
-                        )
-                    }
-                    return (
-                        <div className="border-b py-1" key={car.name}>
-                            <div className="flex items-center justify-between">
-                                <Button
-                                    size="xs"
-                                    variant="ghost"
-                                    onClick={() =>
-                                        navigate(
-                                            'focus',
-                                            l?.at(l.station(car.start)) ?? { ...car.start, z: 0 },
-                                            38,
-                                        )
+                {shown &&
+                    cars.map((car, i) => {
+                        const l = lanes.find((l) => sameLane(car.start.key, l.key))
+                        function patch(delta: Partial<PlacedVehicle>) {
+                            change((list) =>
+                                list.map((c) => (c.name === car.name ? { ...c, ...delta } : c)),
+                            )
+                        }
+                        return (
+                            <div className="border-b py-1" key={car.name}>
+                                <div className="flex items-center justify-between">
+                                    <Button
+                                        size="xs"
+                                        variant="ghost"
+                                        onClick={() =>
+                                            navigate(
+                                                'focus',
+                                                l?.at(l.station(car.start)) ?? {
+                                                    ...car.start,
+                                                    z: 0,
+                                                },
+                                                38,
+                                            )
+                                        }
+                                    >
+                                        #{i + 1} {car.name} · {l?.label ?? car.start.key.road_id}
+                                    </Button>
+                                    <Button
+                                        size="icon-xs"
+                                        aria-label={t('Delete')}
+                                        variant="ghost"
+                                        onClick={() =>
+                                            change((list) =>
+                                                list.filter((c) => c.name !== car.name),
+                                            )
+                                        }
+                                    >
+                                        <Trash2 />
+                                    </Button>
+                                </div>
+                                {l && (
+                                    <Numeric
+                                        label={t('From entry')}
+                                        min={0}
+                                        max={l.length}
+                                        value={l.station(car.start)}
+                                        unit="m"
+                                        step={0.1}
+                                        set={(v) => patch({ start: start(l, v) })}
+                                    />
+                                )}
+                                <Choice
+                                    label={t('Vehicle model')}
+                                    value={car.model ?? 'Auto'}
+                                    choices={models}
+                                    display={(value) => t(value)}
+                                    set={(model) =>
+                                        patch({
+                                            model: model === 'Auto' ? undefined : model,
+                                            headsign:
+                                                model === 'HigerA10' ? car.headsign : undefined,
+                                            stops:
+                                                model === 'HigerA10'
+                                                    ? car.stops
+                                                    : car.stops?.map((s) => ({
+                                                          ...s,
+                                                          next_headsign: undefined,
+                                                      })),
+                                        })
                                     }
-                                >
-                                    #{i + 1} {car.name} · {l?.label ?? car.start.key.road_id}
-                                </Button>
-                                <Button
-                                    size="icon-xs"
-                                    aria-label={t('Delete')}
-                                    variant="ghost"
-                                    onClick={() =>
-                                        change((list) => list.filter((c) => c.name !== car.name))
-                                    }
-                                >
-                                    <Trash2 />
-                                </Button>
+                                />
+                                {car.model === 'HigerA10' && (
+                                    <Headsign
+                                        value={car.headsign}
+                                        set={(headsign) => patch({ headsign })}
+                                    />
+                                )}
+                                {!car.curb_stop && (
+                                    <Numeric
+                                        label={t('Initial speed')}
+                                        unit="m/s"
+                                        value={car.speed_mps}
+                                        max={75}
+                                        step={0.1}
+                                        set={(speed_mps) => patch({ speed_mps })}
+                                    />
+                                )}
+                                <Itinerary editor={e} car={car} patch={patch} />
                             </div>
-                            {l && (
-                                <Numeric
-                                    label={t('From entry')}
-                                    min={0}
-                                    max={l.length}
-                                    value={l.station(car.start)}
-                                    unit="m"
-                                    step={0.1}
-                                    set={(v) => patch({ start: start(l, v) })}
-                                />
-                            )}
-                            {!car.curb_stop && (
-                                <Numeric
-                                    label={t('Initial speed')}
-                                    unit="m/s"
-                                    value={car.speed_mps}
-                                    max={75}
-                                    step={0.1}
-                                    set={(speed_mps) => patch({ speed_mps })}
-                                />
-                            )}
-                        </div>
-                    )
-                })}
+                        )
+                    })}
                 {selected && (
                     <>
                         <Choice

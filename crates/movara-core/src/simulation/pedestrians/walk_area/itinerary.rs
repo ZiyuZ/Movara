@@ -179,7 +179,7 @@ impl World {
                 no_clearance = true;
                 return Ok((f64::INFINITY, None));
             };
-            let Some(points) = detour::plan(area, base, &self.environment.hazards) else {
+            let Some(points) = detour::plan(area, base, self) else {
                 return Ok((f64::INFINITY, None));
             };
             Ok((

@@ -9,6 +9,7 @@ import { diagnostic } from '@/i18n'
 
 const reasons = {
     signal: 'Traffic signal',
+    passenger_stop: 'Passenger stop',
     junction_queue: 'Junction queue',
     shared_lane: 'Shared lane',
     blocked_exit: 'Blocked exit',

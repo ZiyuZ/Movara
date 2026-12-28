@@ -133,7 +133,13 @@ pub(super) fn connector_width(
     from: f64,
     to: f64,
 ) -> Result<(), CoreError> {
-    let widths = section::blend_width(from, to, [0., link.length], link.length)?;
+    let widths = section::blend_width(
+        &link.lane_sections[0].right[0].lane_type,
+        from,
+        to,
+        [0., link.length],
+        link.length,
+    )?;
     link.lane_offsets = widths
         .iter()
         .map(|p| CubicPoly {
@@ -176,6 +182,11 @@ fn straight_path(
     to: &AuthoredRoad,
     dst: i32,
 ) -> Result<Vec<PlanGeometry>, CoreError> {
+    // A turn pocket on only one arm shifts the curbside cycle path.
+    // Fit a tangent continuation between the actual two strip centres.
+    if src != dst || (offset(from, src, a.inbound) - offset(to, dst, b.inbound)).abs() > 1e-6 {
+        return shifted(from, src, to, dst);
+    }
     if !a.source.auto_junctions {
         let varying = |side: &[crate::model::AuthoredLane]| {
             side.iter().take(src.unsigned_abs() as usize).any(|l| {
@@ -258,7 +269,28 @@ pub(super) fn connect(
     // Each pair of adjacent arms shares a pedestrian corner, even if the
     // traffic on either arm runs the other way. A walk-only link belongs to
     // the sidewalk graph and must never create a vehicle movement.
-    for (a, b) in arms.iter().zip(arms.iter().cycle().skip(1)) {
+    let facing = |a: &Arm, b: &Arm| (b.bearing - a.bearing).cos() > 1. - 1e-6;
+    for (i, a) in arms.iter().enumerate() {
+        // Opposing one-way carriageways of a divided street have the same
+        // outward bearing. Their inner curbs are refuge landings, not a
+        // corner making a U-turn between the two carriageways. Resolve the
+        // two outer curbs independently of road order and the 0/2π seam.
+        if a.inbound > 0 && arms.iter().any(|b| b.inbound < 0 && facing(a, b)) {
+            continue;
+        }
+        let Some(adjacent) = arms
+            .iter()
+            .cycle()
+            .skip(i + 1)
+            .take(arms.len() - 1)
+            .find(|b| !facing(a, b))
+        else {
+            continue;
+        };
+        let b = arms
+            .iter()
+            .find(|b| b.inbound > 0 && facing(adjacent, b))
+            .unwrap_or(adjacent);
         let from = &roads[a.road];
         let to = &roads[b.road];
         if a.source.roundabout && a.inbound > 0 || b.source.roundabout && b.inbound < 0 {
@@ -328,7 +360,7 @@ pub(super) fn connect(
             for (j, b) in arms.iter().enumerate() {
                 // Distinct physical carriageways may face the same arm.
                 // Returning on the opposite carriageway is not a normal turn.
-                if i == j || (b.bearing - a.bearing).cos() > 1. - 1e-6 {
+                if i == j || facing(a, b) {
                     continue;
                 }
                 let from = &roads[a.road];

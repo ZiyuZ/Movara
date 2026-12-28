@@ -6,6 +6,7 @@ import type { PavementMark } from "./PavementMark";
 import type { RoadMarking } from "./RoadMarking";
 import type { RoadSurface } from "./RoadSurface";
 import type { SignalMarker3D } from "./SignalMarker3D";
+import type { StreetPosts } from "./StreetPosts";
 import type { Vec3 } from "./Vec3";
 
 /**
@@ -15,7 +16,11 @@ export type NetworkView = { bounds_min: Vec3, bounds_max: Vec3, road_surfaces: A
 /**
  * Continuous barrier runs, trimmed at openings and pedestrian crossings.
  */
-guardrails: Array<GuardrailRun>, junction_corners?: { [key in string]: Array<JunctionCorner> }, road_markings: Array<RoadMarking>,
+guardrails: Array<GuardrailRun>,
+/**
+ * Ground-level signal and sign posts shared by drivers and renderers.
+ */
+street_posts?: StreetPosts, junction_corners?: { [key in string]: Array<JunctionCorner> }, road_markings: Array<RoadMarking>,
 /**
  * Sidewalk polylines for 2D visualization and pedestrian grounding.
  */

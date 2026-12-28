@@ -1,4 +1,5 @@
 use super::*;
+use crate::simulation::pedestrians::WalkerPlacement;
 enum Placement {
     UniformCruise,
     Background,
@@ -226,7 +227,19 @@ impl World {
                 lane,
                 s,
             )?;
+            car.headsign = item.headsign;
+            if let Some(model) = item.model
+                && !car.fit_body(
+                    crate::FleetEntry::Model(model),
+                    &network.driving_lanes[lane],
+                )
+            {
+                return Err(map_error(
+                    "Choose a lane wide and long enough for this vehicle",
+                ));
+            }
             if !lane_permissions.can_spawn(lane, s)
+                || map.blocked_spawn(&car, config)
                 || !spawn_is_clear(config, &car, vehicles.iter())
                 || network.has_oncoming_traffic(lane, |opposite| {
                     vehicles.iter().any(|v| v.lane_index == opposite)
@@ -240,7 +253,7 @@ impl World {
             if let Some(stop) = &item.curb_stop {
                 if item.speed_mps != 0.
                     || !(0.1..=86400.).contains(&stop.seconds)
-                    || network.driving_lanes[lane].right_adjacent_lane.is_some()
+                    || !map.has_curb(lane, s)
                 {
                     return Err(map_error(
                         "Choose a stopped vehicle in a curb lane and a valid duration",
@@ -256,6 +269,9 @@ impl World {
                     _ => (),
                 }
                 car.curb_remaining = stop.seconds;
+                if stop.loading {
+                    car.loading_doors();
+                }
                 car.brake_light = true;
             }
             car.planned = Some(i);
@@ -287,13 +303,19 @@ impl World {
                     s,
                 )?;
                 let lane = &network.driving_lanes[lane_index];
-                candidate.assign_body(config, lane);
+                candidate.assign_body(
+                    config,
+                    lane,
+                    population.fleet.as_deref().unwrap_or_default(),
+                );
                 if lane_permissions.can_spawn(lane.index, s)
+                    && !map.blocked_spawn(&candidate, config)
                     && (lane.speed_limit_at(s) == 0. || lane.can_traverse_from(s))
                     && !network.has_oncoming_traffic(lane.index, |opposite| {
                         vehicles.iter().any(|v: &Vehicle| v.lane_index == opposite)
                     })
                     && spawn_is_clear(config, &candidate, vehicles.iter())
+                    && !map.blocks_crosswalk(&candidate, config)
                     && !reserved
                         .iter()
                         .any(|p| p.overlaps_vehicle(p.pose, &candidate, config))
@@ -320,22 +342,39 @@ impl World {
         let (kerbs, plazas) = map.sidewalks.split_at(network.view.sidewalks.len());
         let mut pedestrians = spawn_pedestrians(
             kerbs,
-            &map.pedestrian_crossings,
+            &map,
             seed,
             &mut next_entity_id,
             config.target_pedestrian_count,
-            config.ambient_pedestrians,
+            if config.ambient_pedestrians {
+                WalkerPlacement::Roaming
+            } else {
+                WalkerPlacement::Sidewalk
+            },
             reserved,
         )?;
         if config.plaza_pedestrians > 0 && !plazas.is_empty() {
+            // Unrouted plaza walkers turn around at each end. On a
+            // passenger guide the same endpoints can be zebra landings,
+            // so leave those guides to the scheduled arrivals/departures.
+            let mut scheduled = vec![false; plazas.len()];
+            for walk in population.walkers.iter().filter(|w| w.schedule.is_some()) {
+                for point in std::iter::once(&walk.start).chain(walk.destination.as_ref()) {
+                    if let Some(i) = point.sidewalk(network)?.checked_sub(kerbs.len()) {
+                        scheduled[i] = true;
+                    }
+                }
+            }
             let first = pedestrians.len();
             pedestrians = spawn_pedestrians(
                 plazas,
-                &[],
+                &map,
                 seed ^ 0x706c617a61,
                 &mut next_entity_id,
                 Some(config.plaza_pedestrians),
-                false,
+                WalkerPlacement::Plaza {
+                    scheduled: &scheduled,
+                },
                 pedestrians,
             )?;
             for p in &mut pedestrians[first..] {
@@ -391,10 +430,13 @@ impl World {
             contacts: ContactState {
                 next_impact_id: 1,
                 last_impacts: Vec::new(),
+                static_stops: Default::default(),
                 ego_contacts: Vec::new(),
                 cleared_contact_ids: HashSet::new(),
             },
             pedestrians: PedestrianState {
+                boarded: Default::default(),
+                alighted: Default::default(),
                 walkers: pedestrians,
                 walk_streams: vec![],
             },
@@ -404,6 +446,7 @@ impl World {
                 demand_hz: 50,
             },
             traffic: TrafficState {
+                fleet: population.fleet.as_deref().unwrap_or_default().into(),
                 traffic_model_params: config.traffic_model.default_params(),
                 rng,
                 cyclist_rng: DeterministicRng::from_seed_and_entity(seed, u64::MAX - 2),

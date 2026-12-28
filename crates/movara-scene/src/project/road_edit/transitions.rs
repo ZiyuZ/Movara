@@ -9,9 +9,9 @@ pub(in crate::project) fn change_count(
     to: usize,
     mode: TaperMode,
 ) -> Result<(), CoreError> {
-    if !open(road) || !matches!(sign, -1 | 1) || !(1..=4).contains(&to) {
+    if !open(road) || !matches!(sign, -1 | 1) || !(1..=crate::MAX_DRIVING_LANES).contains(&to) {
         return Err(invalid(
-            "Choose an open road and one to four lanes on an existing side",
+            "Choose an open road and one to eight lanes on an existing side",
         ));
     }
     let [start, end] = range;

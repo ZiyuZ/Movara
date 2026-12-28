@@ -273,7 +273,7 @@ export function PlanFields({
 }) {
     const { t } = useTranslation()
     const [confirmFixed, askFixed] = useState(false)
-    const adaptive = p.flows.some((f) => f.policy === 'adaptive')
+    const adaptive = p.flows.some((f) => f.policy !== 'fixed')
     const duplicate =
         confirmFixed &&
         new Set(p.flows.map((f) => flowKey({ ...f, policy: 'fixed' }))).size !== p.flows.length
@@ -290,7 +290,7 @@ export function PlanFields({
             <Numeric
                 label={t('Target vehicles')}
                 value={p.cars}
-                max={100}
+                max={1000}
                 set={(cars) => patch({ cars })}
             />
             <Choice

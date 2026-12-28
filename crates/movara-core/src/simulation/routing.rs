@@ -1,5 +1,6 @@
 //! Trip intent is independent of the longitudinal driver. The graph remembers
 //! the incoming arm across shared junction lanes, just like physical traversal.
+mod curb;
 mod delays;
 mod search;
 
@@ -16,6 +17,9 @@ pub enum RoutePolicy {
     #[default]
     Adaptive,
     Fixed,
+    /// Adaptive OD flow to a road cross section, with no final lane constraint.
+    /// An exact stop, a fixed itinerary and a lane-specific OD stay unchanged.
+    AdaptiveRoad,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -26,10 +30,30 @@ pub struct MotorRoute {
     pub seconds: f64,
 }
 
+pub(super) use curb::{CURB_TOLERANCE_M, CurbCall};
 pub(super) use delays::Delays;
 
 // A preference for fewer manoeuvres, independent of the driver's actual duration.
 use crate::network::guidance::CHANGE_COST_S;
+
+#[derive(Clone, Copy)]
+struct ChangeSegment {
+    start: f64,
+    end: f64,
+    arrival: f64,
+    last_start: f64,
+}
+
+impl ChangeSegment {
+    fn preparation_slack(self, lane: &DirectedLane) -> f64 {
+        // The first possible launch may coincide with the last one.
+        // At cruising speed little time remains to find a gap there.
+        // Price the missing preparation time as a slowdown; a short
+        // opening remains usable when it is the only route.
+        let speed = lane.speed_limit_at(self.start).max(1.);
+        (self.last_start - self.start) / speed - CHANGE_COST_S
+    }
+}
 
 fn change_segment(
     net: &RoadNetwork,
@@ -37,18 +61,63 @@ fn change_segment(
     source: usize,
     target: usize,
     station: f64,
-) -> Option<(f64, f64, f64)> {
+) -> Option<ChangeSegment> {
     permissions.openings(source, target).find_map(|w| {
         let arrival = w.arrival(net, source, station)?;
-        let end =
-            (station.max(w.first_start) + super::lane_permissions::MIN_CHANGE_ROOM_M).min(w.end);
+        let start = station.max(w.first_start);
+        let end = (start + super::lane_permissions::MIN_CHANGE_ROOM_M).min(w.end);
         net.driving_lanes[source]
             .permits_motor_interval(station, end)
-            .then_some((end, arrival, w.last_start))
+            .then_some(ChangeSegment {
+                start,
+                end,
+                arrival,
+                last_start: w.last_start,
+            })
     })
 }
 
 impl RoadNetwork {
+    fn accepts_exit(&self, policy: RoutePolicy, exit: usize, candidate: usize) -> bool {
+        if policy != RoutePolicy::AdaptiveRoad || candidate == exit {
+            return candidate == exit;
+        }
+        let a = &self.driving_lanes[exit];
+        let b = &self.driving_lanes[candidate];
+        a.key.road_id == b.key.road_id
+            && a.key.section_index == b.key.section_index
+            && a.road_s_direction == b.road_s_direction
+    }
+
+    pub(super) fn route_for_exit<'a>(
+        &self,
+        routes: &'a [MotorRoute],
+        exit: usize,
+        policy: RoutePolicy,
+    ) -> Option<&'a MotorRoute> {
+        // The lane selected in the editor must itself be a valid destination.
+        let exact = routes.iter().find(|r| r.exit == exit)?;
+        if policy != RoutePolicy::AdaptiveRoad {
+            return Some(exact);
+        }
+        routes
+            .iter()
+            .filter(|r| self.accepts_exit(policy, exit, r.exit))
+            .min_by(|a, b| a.seconds.total_cmp(&b.seconds).then(a.exit.cmp(&b.exit)))
+    }
+
+    fn exit_goals(&self, exit: usize, policy: RoutePolicy) -> Vec<(usize, f64)> {
+        if policy != RoutePolicy::AdaptiveRoad {
+            return vec![(exit, self.driving_lanes[exit].length)];
+        }
+        self.exit_lanes
+            .iter()
+            .copied()
+            .filter(|&i| self.accepts_exit(policy, exit, i) && !self.driving_lanes[i].bicycle_only)
+            .map(|i| (i, self.driving_lanes[i].length))
+            .collect()
+    }
+
     /// Reachable network exits from an entry in uncongested travel time.
     pub fn motor_routes(&self, entry: usize) -> Result<Vec<MotorRoute>, CoreError> {
         self.routes_with_permissions(entry, &LanePermissions::build(self)?)
@@ -65,7 +134,7 @@ impl RoadNetwork {
         Ok(self.search_routes(
             (entry, None),
             0.,
-            None,
+            &[],
             &Delays::default(),
             permissions,
             |_| true,
@@ -78,7 +147,7 @@ impl RoadNetwork {
         let routes = self.search_routes(
             (lane, None),
             s,
-            None,
+            &[],
             &Delays::default(),
             &LanePermissions::build(self)?,
             |_| true,
@@ -112,7 +181,7 @@ impl RoadNetwork {
         self.search_routes(
             (lane, None),
             s,
-            Some((target, self.driving_lanes[target].length)),
+            &[(target, self.driving_lanes[target].length)],
             &Delays::default(),
             permissions,
             |_| true,
@@ -139,7 +208,7 @@ impl World {
             .search_routes(
                 (car.lane_index, car.approach),
                 car.s_along_lane,
-                None,
+                &[],
                 &Delays::default(),
                 &self.map.lane_permissions,
                 |_| true,
@@ -154,6 +223,8 @@ impl World {
 /// changes its destination or moves the vehicle to a different lane.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MotorTrip {
+    pub(super) calls: Arc<[CurbCall]>,
+    pub(super) served: usize,
     policy: RoutePolicy,
     path: Arc<[usize]>,
     cursor: usize,
@@ -171,6 +242,11 @@ impl MotorTrip {
     }
     pub fn remaining(&self) -> &[usize] {
         &self.path[self.cursor..]
+    }
+    /// A proposed suffix starts in the receiving lane. It constrains
+    /// longitudinal travel before it becomes the public, committed route.
+    pub(super) fn pending_suffix(&self) -> Option<&[usize]> {
+        self.pending.as_deref()
     }
     pub fn changes(&self) -> u32 {
         self.changes
@@ -190,6 +266,12 @@ impl MotorTrip {
 
 impl Vehicle {
     pub(super) fn planned_change(&self, net: &RoadNetwork) -> Option<usize> {
+        if self
+            .merge_target()
+            .is_some_and(|(lane, _)| lane == self.lane_index)
+        {
+            return None;
+        }
         let target = self.trip.as_ref()?.next()?;
         let lane = &net.driving_lanes[self.lane_index];
         (lane.left_adjacent_lane == Some(target) || lane.right_adjacent_lane == Some(target))
@@ -199,10 +281,13 @@ impl Vehicle {
     pub fn motor_trip(&self) -> Option<&MotorTrip> {
         self.trip.as_deref()
     }
+    pub(super) fn motor_trip_mut(&mut self) -> Option<&mut MotorTrip> {
+        self.trip.as_mut().map(Arc::make_mut)
+    }
     pub(super) fn review_due(&self, now: f64) -> bool {
         self.trip
             .as_ref()
-            .is_some_and(|t| t.policy == RoutePolicy::Adaptive && t.review_at <= now)
+            .is_some_and(|t| t.policy != RoutePolicy::Fixed && t.review_at <= now)
             && self.lane_change.is_none()
             && self.accident.is_none()
     }
@@ -215,6 +300,18 @@ impl Vehicle {
         let Some(trip) = self.trip.as_mut() else {
             return Ok(());
         };
+        // Planning, clipping and impact resolution share the same intent.
+        // Keep that allocation shared on ordinary steps within a lane. At
+        // a loop seam the cursor may advance even if the lane ID did not.
+        if !trip.changed
+            && (self.lane_change.is_some() || trip.pending.is_none())
+            && trip.remaining()[0] == self.lane_index
+            && trip.next() != Some(self.lane_index)
+        {
+            self.planned_successor = trip.next();
+            return Ok(());
+        }
+        let trip = Arc::make_mut(trip);
         if self.lane_change.is_none()
             && let Some(path) = trip.pending.take()
             && path[0] == self.lane_index
@@ -328,10 +425,10 @@ impl World {
         let mut station = car.s_along_lane;
         for pair in path.windows(2) {
             let (a, b) = (pair[0], pair[1]);
-            if let Some((_, arrival, _)) =
+            if let Some(change) =
                 change_segment(&self.map.network, &self.map.lane_permissions, a, b, station)
             {
-                station = arrival;
+                station = change.arrival;
                 continue;
             }
             station = 0.;
@@ -361,7 +458,9 @@ impl World {
             .find(|v| v.id == id)
             .unwrap();
         car.planned_successor = path.get(1).copied();
-        car.trip = Some(Box::new(MotorTrip {
+        car.trip = Some(Arc::new(MotorTrip {
+            calls: Default::default(),
+            served: 0,
             policy,
             path: Arc::from(path),
             cursor: 0,
@@ -386,17 +485,23 @@ impl World {
         target: usize,
         clear: f64,
     ) -> Option<MotorRoute> {
+        // Replanning directly to the exit would silently skip the call.
+        let trip = car.motor_trip()?;
+        if trip.served < trip.calls.len() {
+            return None;
+        }
         let net = &self.map.network;
-        let exit = *car.motor_trip()?.remaining().last()?;
+        let exit = *trip.remaining().last()?;
         net.search_routes(
             (target, car.approach),
             clear,
-            Some((exit, net.driving_lanes[exit].length)),
+            &net.exit_goals(exit, trip.policy),
             &Delays::default(),
             &self.map.lane_permissions,
             |_| true,
         )
-        .pop()
+        .into_iter()
+        .next()
     }
 
     pub(super) fn review_trip(
@@ -409,7 +514,7 @@ impl World {
         }
         let length = car.dimensions(self.config).0;
         let required = car.planned_change(&self.map.network);
-        let trip = car.trip.as_mut().unwrap();
+        let trip = Arc::make_mut(car.trip.as_mut().unwrap());
         trip.review_at = self.scenario.event_time + 4. + (car.id % 7) as f64 * 0.4;
         if required.is_some() && car.stopped_s < 12. {
             return None;
@@ -440,7 +545,8 @@ impl World {
         {
             return None;
         }
-        let current = car.motor_trip()?.remaining();
+        let trip = car.motor_trip()?;
+        let current = trip.remaining();
         let exit = *current.last().unwrap();
         if !current.iter().any(|i| costs.0.contains_key(i)) {
             return None;
@@ -466,7 +572,7 @@ impl World {
             .search_routes(
                 (lane.index, car.approach),
                 s,
-                Some((exit, net.driving_lanes[exit].length)),
+                &net.exit_goals(exit, trip.policy),
                 costs,
                 &self.map.lane_permissions,
                 |next| {
@@ -481,7 +587,8 @@ impl World {
                         && self.may_change_lane(car, next, 4.)
                 },
             )
-            .pop()?;
+            .into_iter()
+            .next()?;
         if route.seconds >= bound || route.lanes == current {
             return None;
         }
@@ -489,10 +596,24 @@ impl World {
         if route.lanes.get(1).is_some_and(|&next| {
             lane.left_adjacent_lane == Some(next) || lane.right_adjacent_lane == Some(next)
         }) {
+            // The search prices changes using the minimum sweep. A
+            // moving driver also needs the same four-second lookahead
+            // as the first move, measured up to the next launch.
+            if self.traffic_model() == TrafficModelPreset::MovaraNative
+                && let Some(next) = self
+                    .map
+                    .lane_permissions
+                    .deadline(net, &route.lanes[1..], None)
+            {
+                let end = net.driving_lanes[route.lanes[1]].parallel_station(lane, next.last_start);
+                if end - s < car.speed * 4. {
+                    return None;
+                }
+            }
             route.lanes.remove(0);
             return Some((route, gain));
         }
-        let trip = car.trip.as_mut().unwrap();
+        let trip = Arc::make_mut(car.trip.as_mut().unwrap());
         trip.path = route.lanes.into();
         trip.cursor = 0;
         trip.changed = true;
@@ -520,11 +641,47 @@ impl crate::CompiledMap {
     /// Follow the same legal openings as the route planner. Parallel lanes overlap in
     /// station space, so concatenating their complete polylines would turn the path back.
     pub fn preview_route(&self, entry: usize, exit: usize) -> Result<Vec<crate::Vec3>, CoreError> {
-        let Some(route) = self
-            .motor_routes(entry)?
-            .into_iter()
-            .find(|r| r.exit == exit)
-        else {
+        self.preview_flow(entry, exit, &[], None)
+    }
+
+    pub fn preview_flow(
+        &self,
+        entry: usize,
+        exit: usize,
+        stops: &[super::demand::FlowStop],
+        model: Option<crate::VehicleModel>,
+    ) -> Result<Vec<crate::Vec3>, CoreError> {
+        self.preview_flow_with_policy(entry, exit, stops, model, RoutePolicy::Fixed)
+    }
+
+    pub fn preview_flow_with_policy(
+        &self,
+        entry: usize,
+        exit: usize,
+        stops: &[super::demand::FlowStop],
+        model: Option<crate::VehicleModel>,
+        policy: RoutePolicy,
+    ) -> Result<Vec<crate::Vec3>, CoreError> {
+        if let Some(model) = model
+            && !self
+                .network
+                .driving_lanes
+                .get(entry)
+                .is_some_and(|l| model.fits(l))
+        {
+            return Err(parameter_error(
+                "model",
+                "Vehicle does not fit the entry lane",
+            ));
+        }
+        let (route, calls) = if !stops.is_empty() {
+            self.route_via_curb(entry, exit, stops, model)?
+        } else if let Some(route) =
+            self.network
+                .route_for_exit(&self.motor_routes(entry)?, exit, policy)
+        {
+            (route.clone(), vec![])
+        } else {
             return Ok(vec![]);
         };
         let net = &self.network;
@@ -532,12 +689,17 @@ impl crate::CompiledMap {
         let mut station = 0.;
         for (i, &index) in route.lanes.iter().enumerate() {
             let lane = &net.driving_lanes[index];
+            let from = calls
+                .iter()
+                .rev()
+                .find(|c| c.visit == i)
+                .map_or(station, |c| c.station);
             let change = route.lanes.get(i + 1).and_then(|&next| {
-                change_segment(net, &self.lane_permissions, index, next, station)
-                    .map(|(end, arrival, _)| (next, end, arrival))
+                change_segment(net, &self.lane_permissions, index, next, from)
+                    .map(|change| (next, change.end, change.arrival))
             });
             let end = change.map_or(lane.length, |(_, end, _)| {
-                (end - super::lane_permissions::MIN_CHANGE_ROOM_M).max(station)
+                (end - super::lane_permissions::MIN_CHANGE_ROOM_M).max(from)
             });
             let mut append = |p| {
                 if points.last() != Some(&p) {
@@ -573,4 +735,83 @@ impl crate::CompiledMap {
         }
         Ok(points)
     }
+}
+
+#[test]
+fn pending_reroute_reserves_the_second_change_before_the_solid_line() {
+    use crate::{WorldConfig, parse_xodr};
+    let doc = parse_xodr(
+        r#"<OpenDRIVE><header revMajor="1" revMinor="8"/>
+      <road id="a" length="280" junction="-1">
+      <planView><geometry s="0" x="0" y="0" hdg="0" length="280"><line/></geometry></planView>
+      <lanes><laneSection s="0"><right>
+      <lane id="-1" type="driving"><width sOffset="0" a="3.5" b="0" c="0" d="0"/></lane>
+      <lane id="-2" type="driving"><width sOffset="0" a="3.5" b="0" c="0" d="0"/>
+        <roadMark sOffset="0" type="broken" laneChange="both"/>
+        <roadMark sOffset="130" type="solid" laneChange="none"/></lane>
+      <lane id="-3" type="driving"><width sOffset="0" a="3.5" b="0" c="0" d="0"/></lane>
+      </right></laneSection></lanes></road></OpenDRIVE>"#,
+    )
+    .unwrap();
+    let net = RoadNetwork::from_xodr(&doc, 2.).unwrap();
+    let [a, b, c] = [-1, -2, -3].map(|id| {
+        net.driving_lanes
+            .iter()
+            .find(|l| l.key.lane_id == id)
+            .unwrap()
+            .index
+    });
+    let mut world = World::new(
+        net,
+        WorldConfig {
+            target_vehicle_count: 1,
+            target_pedestrian_count: Some(0),
+            target_cyclist_count: Some(0),
+            traffic_model: TrafficModelPreset::MovaraNative,
+            cruise_speed_mps: 14.,
+            heterogeneity: 0.,
+            ..Default::default()
+        },
+        38,
+    )
+    .unwrap();
+    let pose = world.network().sample_lane_pose(a, 50.).unwrap();
+    let car = &mut world.traffic.vehicles[0];
+    car.lane_index = a;
+    car.pose = pose;
+    car.speed = 14.;
+    car.s_along_lane = 50.;
+    let id = car.id;
+    world.assign_trip(id, &[a], RoutePolicy::Adaptive).unwrap();
+    let car = &mut world.traffic.vehicles[0];
+    car.lane_change = Some(super::LaneChange {
+        source_lane: a,
+        target_lane: b,
+        progress: 0.,
+        duration_s: 3.6,
+        signal_lead_s: 0.8,
+        sweep_m: 9.,
+        steering_bias: 0.,
+    });
+    car.motor_trip_mut().unwrap().propose_change(
+        MotorRoute {
+            exit: c,
+            lanes: vec![b, c],
+            distance: 230.,
+            seconds: 24.,
+        },
+        16.,
+        0.,
+    );
+    assert_eq!(car.motor_trip().unwrap().remaining(), &[a]);
+    for _ in 0..500 {
+        world.step(0.05).unwrap();
+        let car = &world.vehicles()[0];
+        if car.s_along_lane > 130. {
+            assert_eq!(car.lane_index, c);
+            assert_eq!(car.motor_trip().unwrap().changes(), 1);
+            return;
+        }
+    }
+    panic!("failed to finish the two shifts before the solid line");
 }

@@ -1,4 +1,6 @@
+import type { ProjectModel } from '@/api/modelFiles'
 import { ReferenceLayer } from '@/road/ReferenceLayer'
+import type { ProjectMap } from '@/lib/orthophoto'
 import { BoardSymbols } from '@/road/SpeedBoards'
 import { LanePins } from '@/road/LanePins'
 import { EventOverlay } from './EventOverlay'
@@ -168,12 +170,14 @@ class RendererBoundary extends Component<RendererProps, RendererState> {
 function Network({
     bookmark,
     view,
-    projectName,
+    projectModel,
+    aerial,
     points,
     walk,
     editor,
 }: {
-    projectName?: string
+    projectModel?: ProjectModel
+    aerial?: ProjectMap
     editor?: RoadEditor
     bookmark: ReturnType<typeof cameraBookmark>
     view: NetworkView
@@ -267,12 +271,13 @@ function Network({
                 />
             )}
             <RoadText view={view} center={center} />
-            <Map2DLayer {...props} active={!active} amount={amount} />
+            <Map2DLayer {...props} active={!active} amount={amount} aerial={aerial} />
             <Suspense fallback={null}>
                 {(requested || warm) && (
                     <Street3DLayer
                         {...props}
-                        projectName={projectName}
+                        bookmark={bookmark}
+                        projectModel={projectModel}
                         camera={camera}
                         active={active}
                         amount={amount}
@@ -286,12 +291,14 @@ function Network({
 }
 export default function NetworkCanvas({
     view,
-    projectName,
+    projectModel,
+    aerial,
     points,
     walk,
     editor,
 }: {
-    projectName?: string
+    projectModel?: ProjectModel
+    aerial?: ProjectMap
     editor?: RoadEditor
     view?: NetworkView
     points?: Vec3[]
@@ -356,7 +363,8 @@ export default function NetworkCanvas({
                 >
                     {view && (
                         <Network
-                            projectName={projectName}
+                            projectModel={projectModel}
+                            aerial={aerial}
                             bookmark={bookmark}
                             key={project}
                             editor={editor}

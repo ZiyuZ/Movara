@@ -19,6 +19,8 @@ pub(crate) struct SessionSpec {
     pub mode: Mode,
     pub dt: f64,
     pub initial: InitialState,
+    #[serde(default)]
+    pub wait_for_client: bool,
 }
 
 #[derive(Clone)]
@@ -88,6 +90,7 @@ pub(crate) fn period(dt: f64) -> Result<Duration, String> {
 impl Handle {
     pub fn start(
         spec: Arc<SessionSpec>,
+        start_paused: bool,
         view: axum::body::Bytes,
         map: Arc<CompiledMap>,
         workspace: crate::workspace::Workspace,
@@ -102,7 +105,16 @@ impl Handle {
         } = *spec;
         let interval = period(dt)?;
         let session = spec.initial.start(map).map_err(|e| e.to_string())?;
-        let info = SessionInfo::new(session_id, project_id, revision, mode, dt, &session);
+        let mut info = SessionInfo::new(
+            session_id,
+            project_id,
+            revision,
+            mode,
+            dt,
+            &session,
+            start_paused,
+        );
+        info.waiting_for_view = spec.wait_for_client && mode == Mode::Realtime;
         let first = Arc::new(Frame {
             info: info.clone(),
             snapshot: session.snapshot(),
@@ -199,6 +211,9 @@ impl Runtime {
                             loading: false,
                         },
                     );
+                    if self.sync_view_hold() {
+                        self.update();
+                    }
                     self.send_snapshot(id, None);
                 }
                 Some(Action::Input { id, message }) => {
@@ -219,16 +234,24 @@ impl Runtime {
             }
             // A full outgoing channel can also evict a controller.
             self.release_disconnected_driver();
-            // A departing window must release only its own hold, including
-            // when it was evicted during publication rather than by Leave.
-            if self.info.waiting_for_view && !self.clients.values().any(|c| c.loading) {
-                self.info.waiting_for_view = false;
+            // A full channel can evict a client while releasing another
+            // window's hold. Reconcile again if publication removed it.
+            while self.sync_view_hold() {
                 self.publish(None, None, false);
             }
             if previous_run != self.info.run_id || (!was_running && self.info.running()) {
                 timer.reset();
             }
         }
+    }
+
+    fn sync_view_hold(&mut self) -> bool {
+        let hold = self.info.mode == Mode::Realtime
+            && ((self.spec.wait_for_client && self.clients.is_empty())
+                || self.clients.values().any(|client| client.loading));
+        let changed = self.info.waiting_for_view != hold;
+        self.info.waiting_for_view = hold;
+        changed
     }
 
     fn release_disconnected_driver(&mut self) {
@@ -290,7 +313,7 @@ impl Runtime {
             }
             ClientMessage::SetViewLoading { loading, .. } => {
                 self.clients.get_mut(&id).unwrap().loading = loading;
-                self.info.waiting_for_view = self.clients.values().any(|c| c.loading);
+                self.sync_view_hold();
                 None
             }
             ClientMessage::SubmitCommand { command, .. } => {
@@ -323,6 +346,7 @@ impl Runtime {
         for client in self.clients.values_mut() {
             client.loading = false;
         }
+        self.sync_view_hold();
         self.publish(reply, None, true);
         self.workspace
             .publish(crate::workspace::WorkspaceEvent::SessionListChanged);

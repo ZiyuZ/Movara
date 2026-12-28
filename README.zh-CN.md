@@ -16,6 +16,8 @@
 
 打开[本地工作台](http://127.0.0.1:5173/)，从工程菜单选择地图。按 Ctrl+C 停止服务。更多启动方式见[开发指南](docs/zh/development.md)。
 
+自建场景放在 [projects/](projects/README.md) 下，每个工程一个目录。工作台会自动列出本地工程，分发时可打包为 `.movara.zip`。
+
 ## 许可
 
 代码采用 [Apache License 2.0](LICENSE)。素材来源与许可见 [CARLA 人物与乘用车](app/public/assets/carla/CREDITS.md)和 [CC0 模型与贴图](app/public/assets/cc0/CREDITS.md)。

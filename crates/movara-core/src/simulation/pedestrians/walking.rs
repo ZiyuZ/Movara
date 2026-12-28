@@ -43,8 +43,43 @@ impl PedestrianPace {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(in crate::simulation) struct WalkMotion {
+    pub velocity: Vec3,
+    pub acceleration: Vec3,
+    pub yaw_rate: f64,
+}
+
+impl Pedestrian {
+    /// A sidestep or a last stride onto a landing does not necessarily
+    /// follow the torso heading. Use the accepted footfall, not the
+    /// requested distance along the navigation graph.
+    pub(in crate::simulation) fn record_walk_motion(&mut self, from: &Self, dt: f64) {
+        debug_assert_eq!(self.id, from.id);
+        if self.accident.is_some() {
+            self.walk.motion = None;
+            return;
+        }
+        let difference =
+            |a: Vec3, b: Vec3| Vec3::new((a.x - b.x) / dt, (a.y - b.y) / dt, (a.z - b.z) / dt);
+        let v = difference(self.pose.position, from.pose.position);
+        let previous = from.walk.motion.map_or_else(
+            || crate::simulation::walking_velocity(from.pose, from.speed),
+            |m| m.velocity,
+        );
+        self.walk.motion = Some(WalkMotion {
+            velocity: v,
+            acceleration: difference(v, previous),
+            yaw_rate: normalize_angle(self.pose.yaw - from.pose.yaw) / dt,
+        });
+        self.speed = v.x.hypot(v.y).hypot(v.z);
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::simulation) struct Walker {
+    pub backpack: Option<crate::entity::Backpack>,
+    pub motion: Option<WalkMotion>,
     pub instruction: PedestrianPace,
     pub target_mps: Option<f64>,
     pub crossing_shift: f64,
@@ -59,11 +94,15 @@ pub(in crate::simulation) struct Walker {
     // Distance still to walk before considering the crossing just left.
     pub last_crossing: Option<(u32, f64)>,
     pub turn_s: f64,
+    pub blocked_s: f64,
+    pub sidestep: Option<crate::Vec2>,
     pub enter_delay_s: f64,
 }
 impl Default for Walker {
     fn default() -> Self {
         Self {
+            backpack: None,
+            motion: None,
             journey: None,
             instruction: PedestrianPace::Auto,
             target_mps: None,
@@ -76,6 +115,8 @@ impl Default for Walker {
             branch: 0,
             roaming: None,
             turn_s: 0.0,
+            blocked_s: 0.,
+            sidestep: None,
             enter_delay_s: 0.0,
         }
     }
@@ -142,6 +183,23 @@ impl WalkingPath {
         Ok(path)
     }
 
+    pub(super) fn half_width_at(&self, s: f64) -> f64 {
+        if self.widths.is_empty() {
+            return self.half_width;
+        }
+        let i = self
+            .stations
+            .partition_point(|&at| at <= s)
+            .clamp(1, self.stations.len() - 1);
+        let t =
+            ((s - self.stations[i - 1]) / (self.stations[i] - self.stations[i - 1])).clamp(0., 1.);
+        0.5 * (self.widths[i - 1] + t * (self.widths[i] - self.widths[i - 1]))
+    }
+
+    pub(super) fn offset_at(&self, s: f64) -> f64 {
+        (self.half_width_at(s) - 0.4).clamp(0., 0.43)
+    }
+
     pub(in crate::simulation) fn walk_pose(
         &self,
         s: f64,
@@ -149,8 +207,9 @@ impl WalkingPath {
     ) -> Result<Pose3, CoreError> {
         let mut pose = self.pose(s, direction)?;
         let (sin, cos) = pose.yaw.sin_cos();
-        pose.position.x += sin * self.offset;
-        pose.position.y -= cos * self.offset;
+        let offset = self.offset_at(s);
+        pose.position.x += sin * offset;
+        pose.position.y -= cos * offset;
         Ok(pose)
     }
 }
@@ -203,6 +262,12 @@ pub(in crate::simulation) fn connect_sidewalks(
     let mut ends = BTreeMap::<(i64, i64), Vec<(usize, f64, Pose3)>>::new();
     for (i, points) in network.view.sidewalks.iter().enumerate() {
         let mut path = WalkingPath::sidewalk(points, network.view.sidewalk_widths[i])?;
+        if let Some(widths) = network.sidewalk_profiles.get(&i)
+            && widths.len() == path.points.len()
+            && widths.iter().all(|w| w.is_finite() && *w >= 0.)
+        {
+            path.widths = widths.clone();
+        }
         path.surface = network
             .view
             .road_surfaces
@@ -286,6 +351,7 @@ impl World {
         p.walk.target_mps = speed;
         if pace == PedestrianPace::Hold {
             p.speed = 0.;
+            p.walk.motion = None;
         }
         Ok(())
     }
@@ -299,6 +365,13 @@ impl World {
     }
 
     pub fn set_pedestrian_model(&mut self, model: PedestrianModel) {
+        if model != self.config.pedestrian_model {
+            for p in &mut self.pedestrians.walkers {
+                p.walk.motion = None;
+                p.walk.sidestep = None;
+                p.walk.blocked_s = 0.;
+            }
+        }
         self.config.pedestrian_model = model;
     }
 

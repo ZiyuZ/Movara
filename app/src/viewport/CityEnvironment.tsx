@@ -37,6 +37,8 @@ import { useCamera } from '@/store/camera'
 import { sky, leafColor, snowCover } from './weather'
 import type { cityLayout } from './cityLayout'
 import { crownGeometry, foliage, bark } from './foliage'
+import { distantTree, treeLevel } from './treeDistance'
+import { treeShadows } from './treeShadows'
 import { canvas, sequence, tile } from './textures'
 
 const grassTint = mix(vec3(1), vec3(2.2, 2.1, 3.2), snowCover)
@@ -378,78 +380,125 @@ type Stands = ReturnType<typeof cityLayout>['trees']
 function TreeStand({
     tree,
     stand,
+    large,
 }: {
     tree: NonNullable<ReturnType<typeof useStreetAssets>['trees']>[number]
     stand: Stands[number]
+    large: boolean
 }) {
-    const close = useRef<InstancedMesh>(null),
-        far = useRef<InstancedMesh>(null),
-        wood = useRef<InstancedMesh>(null),
-        trunk = useRef<InstancedMesh>(null)
+    const leaves = useRef<InstancedMesh[]>([])
+    const branches = useRef<InstancedMesh[]>([])
+    const proxy = usePreferences(
+        (s) => large && (s.lighting === 'high' || s.lighting === 'balanced'),
+    )
+    const shadows = useRef<ReturnType<typeof treeShadows> | undefined>(undefined)
+    const levels = useMemo(() => {
+        const levels = [
+            { leaves: tree.leaf.geometry, trunk: tree.wood.geometry },
+            { leaves: tree.far, trunk: tree.trunk },
+        ]
+        if (large) levels.push(distantTree(tree.far), distantTree(tree.far, 14))
+        return levels
+    }, [tree, large])
     const last = useMemo(() => new Vector3(Infinity, 0, 0), [stand])
+    const sight = useMemo(
+        () => ({ forward: new Vector3(), last: new Vector3(), reach: 0 }),
+        [stand],
+    )
     const split = useMemo(() => new Uint8Array(stand.length), [stand])
     const map = tree.leaf.map
     const tint = useMemo(() => leafColor(map), [map])
     useLayoutEffect(() => {
-        for (const mesh of [close.current!, far.current!]) {
-            mesh.count = stand.length
+        for (let i = 0; i < levels.length; i++) {
+            const mesh = leaves.current[i]
+            const wood = branches.current[i]
+            mesh.count = wood.count = 0
             mesh.instanceColor = new InstancedBufferAttribute(stand.colors.slice(), 3)
-            mesh.instanceMatrix.array.set(stand.matrices)
-            mesh.instanceMatrix.needsUpdate = true
-            mesh.computeBoundingSphere()
+            wood.instanceMatrix = mesh.instanceMatrix
         }
-        // The two halves of a tree always change level together.
-        for (const [branches, leaves] of [
-            [wood.current!, close.current!],
-            [trunk.current!, far.current!],
-        ]) {
-            branches.instanceMatrix = leaves.instanceMatrix
-            branches.count = stand.length
-            branches.computeBoundingSphere()
-        }
-        far.current!.count = trunk.current!.count = 0
         last.x = Infinity
-    }, [stand, last, tree])
+        if (proxy) shadows.current = treeShadows(leaves.current, branches.current)
+        return () => {
+            shadows.current?.dispose()
+            shadows.current = undefined
+            for (const level of levels.slice(2)) {
+                level.trunk.dispose()
+                level.leaves.dispose()
+            }
+        }
+    }, [stand, last, levels, proxy])
     useFrame(({ camera }) => {
-        if (!useCamera.getState().street || last.distanceToSquared(camera.position) < 4) return
+        if (!useCamera.getState().street) return
+        // Leave the near field intact for offscreen shadow casters. Beyond
+        // it, cull against a cone wider than the screen diagonal so mirrors,
+        // moving crowns and turns don't reveal the edge of a packed stand.
+        const proj = camera.projectionMatrix.elements
+        const reach =
+            large && proj[15] === 0 ? 1 / Math.hypot(1, 1 / proj[0], 1 / proj[5]) - 0.13 : -1
+        if (large) camera.getWorldDirection(sight.forward)
+        if (
+            last.distanceToSquared(camera.position) < 4 &&
+            (!large ||
+                (sight.last.distanceToSquared(sight.forward) < 0.002 && sight.reach === reach))
+        )
+            return
+        sight.last.copy(sight.forward)
+        sight.reach = reach
         const first = !Number.isFinite(last.x)
         last.copy(camera.position)
         const m = stand.matrices
         let changed = first
         for (let i = 0; i < stand.length; i++) {
             const k = i * 16 + 12
-            const distance =
-                (m[k] - last.x) ** 2 + (m[k + 1] + 5 - last.y) ** 2 + (m[k + 2] - last.z) ** 2
-            const lod = Number(distance > (split[i] ? 82 : 95) ** 2)
+            const x = m[k] - last.x,
+                y = m[k + 1] + 5 - last.y,
+                z = m[k + 2] - last.z
+            const distance = x * x + y * y + z * z
+            const f = sight.forward
+            const hidden =
+                distance > 210 ** 2 &&
+                reach > 0 &&
+                x * f.x + y * f.y + z * f.z < reach * Math.sqrt(distance)
+            const lod = hidden ? 255 : treeLevel(distance, split[i], large)
             if (lod !== split[i]) {
                 changed = true
                 split[i] = lod
             }
         }
         if (!changed) return
-        const near = close.current!,
-            distant = far.current!
-        near.count = distant.count = 0
+        for (let i = 0; i < levels.length; i++) leaves.current[i].count = 0
         for (let i = 0; i < stand.length; i++) {
-            const mesh = split[i] ? distant : near
+            if (split[i] === 255) continue
+            const mesh = leaves.current[split[i]]
             mesh.instanceMatrix.array.set(m.subarray(i * 16, i * 16 + 16), mesh.count * 16)
             mesh.instanceColor!.array.set(stand.colors.subarray(i * 3, i * 3 + 3), mesh.count * 3)
             mesh.count++
         }
-        wood.current!.count = near.count
-        trunk.current!.count = distant.count
-        for (const mesh of [near, distant]) {
-            mesh.instanceColor!.needsUpdate = true
-            mesh.instanceMatrix.needsUpdate = true
+        for (let i = 0; i < levels.length; i++) {
+            const mesh = leaves.current[i]
+            const wood = branches.current[i]
+            mesh.visible = wood.visible = mesh.count > 0
+            wood.count = mesh.count
+            if (!mesh.count) continue
+            mesh.computeBoundingSphere()
+            wood.computeBoundingSphere()
+            for (const attr of [mesh.instanceColor!, mesh.instanceMatrix]) {
+                attr.clearUpdateRanges()
+                attr.addUpdateRange(0, mesh.count * attr.itemSize)
+                attr.needsUpdate = true
+            }
         }
+        shadows.current?.update()
     })
-    return [tree.leaf.geometry, tree.far].map((geometry, i) => (
+    return levels.map(({ leaves: geometry, trunk }, i) => (
         <Fragment key={geometry.uuid}>
             <instancedMesh
-                ref={i ? trunk : wood}
+                ref={(mesh) => {
+                    if (mesh) branches.current[i] = mesh
+                }}
                 name="tree-wood"
-                args={[i ? tree.trunk : tree.wood.geometry, undefined, stand.length]}
-                castShadow
+                args={[trunk, undefined, stand.length]}
+                castShadow={!proxy && i < 2}
                 receiveShadow
             >
                 <Standard
@@ -460,9 +509,12 @@ function TreeStand({
                 />
             </instancedMesh>
             <instancedMesh
-                ref={i ? far : close}
+                ref={(mesh) => {
+                    if (mesh) leaves.current[i] = mesh
+                }}
+                name="tree-leaves"
                 args={[geometry, undefined, stand.length]}
-                castShadow
+                castShadow={!proxy && i < 2}
                 receiveShadow
             >
                 <Standard
@@ -483,14 +535,21 @@ function TreeStand({
 export function Trees({
     trees,
     sites,
+    large = false,
 }: {
     trees: NonNullable<ReturnType<typeof useStreetAssets>['trees']>
     sites: ReturnType<typeof cityLayout>['trees']
+    large?: boolean
 }) {
     return trees.map(
         (tree, i) =>
             sites[i].length > 0 && (
-                <TreeStand key={tree.wood.geometry.uuid} tree={tree} stand={sites[i]} />
+                <TreeStand
+                    key={tree.wood.geometry.uuid}
+                    tree={tree}
+                    stand={sites[i]}
+                    large={large}
+                />
             ),
     )
 }

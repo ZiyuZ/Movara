@@ -21,6 +21,7 @@ export type Section = Pick<
     | 'crossing'
 > & {
     name: string
+    autoShoulder?: number
     widths: number[]
     center?: Pick<RoadSummary['markings'][number], 'pattern' | 'color' | 'width'>
 }
@@ -49,7 +50,7 @@ function section(
     }
 }
 const presets = [
-    section('Local street', 1, 3, 2, null),
+    { ...section('Local street', 1, 3, 2, 1.8), autoShoulder: 1.8 },
     section('Collector', 2, 3.25, 2.5, 1.8),
     section('Urban arterial', 3, 3.5, 3, 2.2, true),
     section('One-way street', 2, 3.25, 2, 1.8, false, true),
@@ -88,14 +89,16 @@ export function sectionEdits(s: Section, id: string): LayoutEdit[] {
     const edits: LayoutEdit[] = [
         { kind: 'road_lanes', id, forward: s.right, reverse: s.left },
         { kind: 'road_walks', id, left: l > 0, right: r > 0 },
-        {
-            kind: 'road_cycleways',
-            id,
-            left: s.cycleways[0],
-            right: s.cycleways[1],
-            median_guardrail: s.median_guardrail,
-            bike_guardrail: s.bike_guardrail,
-        },
+        s.autoShoulder
+            ? { kind: 'auto_shoulders', id, width: s.autoShoulder }
+            : {
+                  kind: 'road_cycleways',
+                  id,
+                  left: s.cycleways[0],
+                  right: s.cycleways[1],
+                  median_guardrail: s.median_guardrail,
+                  bike_guardrail: s.bike_guardrail,
+              },
         { kind: 'road_crossing', id, crossing: s.crossing },
     ]
     if (l || r) edits.push({ kind: 'road_sidewalks', id, left: l || 2, right: r || 2 })

@@ -17,6 +17,7 @@ import { editFeedback, editHint } from '@/store/notices'
 
 import type { Section } from './Templates'
 import type { Reference } from './reference'
+export const maxDrivingLanes = 8
 export type RoadTool =
     | 'select'
     | 'draw'
@@ -83,6 +84,7 @@ export function useRoad(project: ProjectInfo | undefined, active: boolean) {
         crossing: true,
         crossWidth: 3,
         template: undefined as Section | undefined,
+        autoShoulder: true,
         boardSide: -1,
         face: 'speed_limit' as BoardFace | 'speed_limit' | 'end_speed_limit',
         paintLane: -1,
@@ -91,6 +93,9 @@ export function useRoad(project: ProjectInfo | undefined, active: boolean) {
         paintKind: 'arrow_through' as PavementKind,
         median: 5,
         shoulder: 2,
+        urban: false,
+        sidewalk: 3,
+        cycleway: 2.5,
         highwayLanes: 3,
         highwayWidth: 3.5,
         rampRadius: 160,

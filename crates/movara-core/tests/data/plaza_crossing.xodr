@@ -1,0 +1,33 @@
+<OpenDRIVE>
+  <header revMajor="1" revMinor="8"/>
+  <road id="1" length="80" junction="-1">
+    <planView>
+      <geometry s="0" x="0" y="0" hdg="0" length="80">
+        <line/>
+      </geometry>
+    </planView>
+    <lanes>
+      <laneSection s="0">
+        <left>
+          <lane id="1" type="driving">
+            <width sOffset="0" a="3.5" b="0" c="0" d="0"/>
+          </lane>
+          <lane id="2" type="sidewalk">
+            <width sOffset="0" a="2" b="0" c="0" d="0"/>
+          </lane>
+        </left>
+        <right>
+          <lane id="-1" type="driving">
+            <width sOffset="0" a="3.5" b="0" c="0" d="0"/>
+          </lane>
+          <lane id="-2" type="sidewalk">
+            <width sOffset="0" a="2" b="0" c="0" d="0"/>
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+    <objects>
+      <object id="z" type="crosswalk" s="40" t="0" zOffset="0" hdg="1.570796326795" length="7" width="3"/>
+    </objects>
+  </road>
+</OpenDRIVE>

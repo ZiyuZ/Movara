@@ -44,6 +44,8 @@ pub struct RoadSummary {
     width: f64,
     sidewalks: [bool; 2],
     cycleways: [Option<f64>; 2],
+    /// None means a manual profile. Otherwise the value is cycle access.
+    automatic_shoulders: [Option<bool>; 2],
     median_guardrail: bool,
     bike_guardrail: bool,
     crossing: bool,
@@ -275,9 +277,14 @@ impl RoadSummary {
                 .map(|ls| ls.iter().any(|l| l.lane_type == "sidewalk")),
             cycleways: [&section.left, &section.right].map(|side| {
                 side.iter()
-                    .find(|l| l.lane_type == "biking")
+                    .find(|l| l.lane_type == "biking" || l.automatic_shoulder())
                     .and_then(|l| l.widths.first())
                     .map(|w| w.a)
+            }),
+            automatic_shoulders: [&section.left, &section.right].map(|side| {
+                side.iter()
+                    .find(|l| l.automatic_shoulder())
+                    .map(|l| l.lane_type == "biking" && (!r.auto_junctions || r.shoulder_cycling()))
             }),
             median_guardrail: r.median_guardrail,
             bike_guardrail: r.bike_guardrail,
@@ -291,7 +298,11 @@ impl RoadSummary {
             crossings: if imported {
                 vec![]
             } else {
-                r.objects.iter().map(|w| [w.s, w.width]).collect()
+                r.objects
+                    .iter()
+                    .filter(|w| w.details.validity.is_empty())
+                    .map(|w| [w.s, w.width])
+                    .collect()
             },
             walk_widths: [&section.left, &section.right].map(|ls| {
                 ls.iter()

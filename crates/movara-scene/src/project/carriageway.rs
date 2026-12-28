@@ -27,14 +27,20 @@ fn constant(a: f64) -> CubicPoly {
     }
 }
 
-pub(super) fn highway(
+#[derive(Clone, Copy)]
+pub(super) enum Edge {
+    Shoulder(f64),
+    Street { sidewalk: f64, cycleway: f64 },
+}
+
+pub(super) fn divided(
     first: i64,
     start: [f64; 2],
     end: [f64; 2],
     lanes: usize,
     width: f64,
     median: f64,
-    shoulder: f64,
+    edge: Edge,
 ) -> Result<Vec<AuthoredRoad>, CoreError> {
     let dx = end[0] - start[0];
     let dy = end[1] - start[1];
@@ -43,7 +49,13 @@ pub(super) fn highway(
         || !(1..=6).contains(&lanes)
         || !(2.5..=5.).contains(&width)
         || !(1.5..=30.).contains(&median)
-        || !(0.25..=6.).contains(&shoulder)
+        || match edge {
+            Edge::Shoulder(w) => !(0.25..=6.).contains(&w),
+            Edge::Street { sidewalk, cycleway } => {
+                !(1.5..=6.).contains(&sidewalk)
+                    || (cycleway != 0. && !(1.2..=4.5).contains(&cycleway))
+            }
+        }
     {
         return Err(invalid("Invalid divided road dimensions"));
     }
@@ -55,7 +67,7 @@ pub(super) fn highway(
         .map(|(id, a, b, sign)| {
             let offset = sign * median / 2. / length;
             let shift = |p: [f64; 2]| [p[0] + dy * offset, p[1] - dx * offset];
-            carriageway(id, shift(a), shift(b), lanes, width, shoulder)
+            carriageway(id, shift(a), shift(b), lanes, width, edge)
         })
         .collect()
 }
@@ -66,27 +78,36 @@ pub(super) fn carriageway(
     end: [f64; 2],
     lanes: usize,
     width: f64,
-    shoulder: f64,
+    edge: Edge,
 ) -> Result<AuthoredRoad, CoreError> {
     let mut road = crate::straight_road(id, start, end, false)?;
     road.auto_junctions = false;
     road.reference_controls = initial_controls(&road);
+    let (kind, speed) = match edge {
+        Edge::Shoulder(_) => ("motorway", 25.),
+        Edge::Street { .. } => {
+            road.junction_crosswalk_width = Some(4.5);
+            ("town", 50. / 3.6)
+        }
+    };
     road.types = vec![RoadType {
         country: None,
         s: 0.,
-        kind: "motorway".into(),
-        speed: Some(RoadSpeed::LimitMps(25.)),
+        kind: kind.into(),
+        speed: Some(RoadSpeed::LimitMps(speed)),
     }];
     let sec = &mut road.lane_sections[0];
-    let strip = |id, w| {
+    let strip = |id, w, kind: &str| {
         let mut lane = crate::compile::construction::lane(id, true);
-        lane.lane_type = "shoulder".into();
+        lane.lane_type = kind.into();
         lane.widths = vec![constant(w)];
-        lane.road_marks.clear();
+        if kind != "biking" {
+            lane.road_marks.clear();
+        }
         lane
     };
     sec.center = Some(crate::compile::construction::lane(0, true));
-    sec.left = vec![strip(1, 0.75)];
+
     sec.right = (1..=lanes)
         .map(|n| {
             let mut lane = crate::compile::construction::lane(-(n as i32), n == lanes);
@@ -94,7 +115,25 @@ pub(super) fn carriageway(
             lane
         })
         .collect();
-    sec.right.push(strip(-(lanes as i32) - 1, shoulder));
+    let outer = -(lanes as i32) - 1;
+    match edge {
+        Edge::Shoulder(w) => {
+            sec.left = vec![strip(1, 0.75, "shoulder")];
+            sec.right.push(strip(outer, w, "shoulder"));
+        }
+        Edge::Street { sidewalk, cycleway } => {
+            // The narrow inside strip forms the refuge at the median.
+            sec.left = vec![strip(1, 0.75, "sidewalk")];
+            if cycleway > 0. {
+                sec.right.push(strip(outer, cycleway, "biking"));
+            }
+            sec.right.push(strip(
+                outer - i32::from(cycleway > 0.),
+                sidewalk,
+                "sidewalk",
+            ));
+        }
+    }
     Ok(road)
 }
 
@@ -365,4 +404,51 @@ pub(super) fn join_destination(
         link(road, front, target, other);
     }
     Ok(())
+}
+
+#[test]
+fn urban_corridors_are_editable_crossings_with_one_undo_step() {
+    let mut project = RoadProject::blank("Boulevard".to_string());
+    let draw = |start, end| LayoutEdit::CreateDividedStreet {
+        start,
+        end,
+        lanes: 3,
+        width: 3.5,
+        median: 12.,
+        sidewalk: 3.,
+        cycleway: 2.5,
+    };
+    let run = |p: &mut RoadProject, action| p.transact_build(p.base(), action).unwrap();
+    run(
+        &mut project,
+        ProjectAction::Apply(vec![draw([-250., 0.], [250., 0.])]),
+    );
+    let build = run(
+        &mut project,
+        ProjectAction::Apply(vec![draw([0., -250.], [0., 250.])]),
+    );
+    let crossing = build.resolved(&project).unwrap();
+    assert_eq!(crossing.junctions.len(), 1);
+    let signal_count = |build: &SceneBuild| {
+        build
+            .network
+            .as_ref()
+            .unwrap()
+            .view
+            .signals
+            .iter()
+            .filter(|s| s.dynamic)
+            .count()
+    };
+    assert_eq!(signal_count(&build), 4);
+    assert!(project.export_xodr().unwrap().xml.contains("junction"));
+    let undo = run(&mut project, ProjectAction::Undo);
+    assert_eq!(signal_count(&undo), 0);
+    assert_eq!(project.layout().divided_roads.len(), 1);
+    let redo = run(&mut project, ProjectAction::Redo);
+    assert_eq!(signal_count(&redo), 4);
+    assert_eq!(
+        redo.resolved(&project).unwrap().junctions[0].id,
+        crossing.junctions[0].id
+    );
 }

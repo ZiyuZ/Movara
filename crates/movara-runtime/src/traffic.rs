@@ -6,6 +6,7 @@ use movara_core::{
 };
 use movara_scene::{PlanHistory, TrafficPlan, TrafficPlanSet};
 pub(crate) use reconcile::repair;
+pub use reconcile::validate_network;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -84,6 +85,12 @@ pub struct HistoryRequest {
 pub struct RoutePreviewRequest {
     entry: LaneKey,
     exit: LaneKey,
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    policy: Option<movara_core::simulation::RoutePolicy>,
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    model: Option<movara_core::VehicleModel>,
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    stops: Option<Vec<movara_core::simulation::demand::FlowStop>>,
 }
 
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
@@ -240,7 +247,15 @@ pub fn change_plans(
 pub fn route(map: &CompiledMap, req: RoutePreviewRequest) -> Result<RoutePreviewResponse, Error> {
     let a = endpoint(map, &req.entry, true)?;
     let b = endpoint(map, &req.exit, false)?;
-    let points = map.preview_route(a, b).map_err(Error::invalid)?;
+    let points = map
+        .preview_flow_with_policy(
+            a,
+            b,
+            req.stops.as_deref().unwrap_or_default(),
+            req.model,
+            req.policy.unwrap_or_default(),
+        )
+        .map_err(Error::invalid)?;
     Ok(RoutePreviewResponse {
         reachable: !points.is_empty(),
         points,

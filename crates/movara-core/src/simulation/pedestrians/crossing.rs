@@ -4,8 +4,11 @@ use crate::network::Crosswalk3D;
 
 pub(in crate::simulation) fn connect_crosswalk(
     crosswalk: &Crosswalk3D,
-    sidewalks: &[WalkingPath],
+    sidewalks: &mut [WalkingPath],
+    kerbs: usize,
+    scenery: &crate::scenery::StaticIndex,
 ) -> Result<Option<PedestrianCrossing>, CoreError> {
+    let refuge = crosswalk.owner == Some(crate::road_layout::CrossingOwner::Refuge);
     let shaped = !crosswalk.centerline.is_empty();
     if !crosswalk.contours.is_empty() && !shaped {
         return Ok(None);
@@ -37,11 +40,12 @@ pub(in crate::simulation) fn connect_crosswalk(
         } else {
             4.0
         };
-        for (sidewalk_index, sidewalk) in sidewalks
-            .iter()
-            .enumerate()
-            .filter(|(i, path)| landing.map_or_else(|| path.length() >= 6., |target| *i == target))
-        {
+        for (sidewalk_index, sidewalk) in sidewalks.iter().enumerate().filter(|(i, path)| {
+            if *i >= kerbs {
+                return refuge;
+            }
+            landing.map_or_else(|| path.length() >= 6., |target| *i == target)
+        }) {
             for (index, points) in sidewalk.points.windows(2).enumerate() {
                 let [a, b] = [points[0], points[1]];
                 let (dx, dy) = (b.x - a.x, b.y - a.y);
@@ -56,6 +60,19 @@ pub(in crate::simulation) fn connect_crosswalk(
                 let side =
                     (point.x - crosswalk.center.x) * cos + (point.y - crosswalk.center.y) * sin;
                 let distance = (point.x - edge.x).hypot(point.y - edge.y);
+                if sidewalk_index >= kerbs {
+                    // Only a deliberately aligned endpoint can be a refuge.
+                    // Never infer a zebra at an incidental path intersection.
+                    let s = sidewalk.stations[index] + fraction * length;
+                    let along = (point.x - edge.x) * sin - (point.y - edge.y) * cos;
+                    if distance > 1.0
+                        || along.abs() > 0.1
+                        || (point.z - edge.z).abs() > 0.25
+                        || s.min(sidewalk.length() - s) > 0.01
+                    {
+                        continue;
+                    }
+                }
                 if (shaped || side * sign >= 0.25 * crosswalk.length)
                     && (point.z - edge.z).abs() <= 1.0
                     && distance < best_distance
@@ -72,10 +89,29 @@ pub(in crate::simulation) fn connect_crosswalk(
     let (Some((a, s_a, point_a)), Some((b, s_b, point_b))) = (connect(-1.0), connect(1.0)) else {
         return Ok(None);
     };
-    if a == b {
+    if a == b || (refuge && (a >= kerbs) == (b >= kerbs)) {
         return Ok(None);
     }
-    let offset = ((crosswalk.width - 0.8) * 0.5).clamp(0., 0.46);
+    let mut offset = ((crosswalk.width - 0.8) * 0.5).clamp(0., 0.46);
+    if refuge {
+        // A one-person-wide protected strip. Keep passengers on the
+        // middle of it rather than offsetting towards the moving lane.
+        let island = &mut sidewalks[a.max(b)];
+        island.half_width = 0.4;
+        island.offset = 0.;
+        // A path continuing straight across a cycle track can have
+        // space for one file only on the platform. A normal two-way
+        // crossing would land the passenger outside the queue strip.
+        let (s, heading) = if a > b {
+            (s_a, strip.pose(0., 1.)?.yaw)
+        } else {
+            (s_b, strip.pose(strip.length(), 1.)?.yaw)
+        };
+        let lateral = offset * (island.pose(s, 1.)?.yaw - heading).cos().abs();
+        if lateral + super::Pedestrian::RADIUS > island.half_width {
+            offset = 0.;
+        }
+    }
     let points = strip.points.iter().copied();
     let mut path = vec![point_a];
     path.extend(points);
@@ -93,7 +129,7 @@ pub(in crate::simulation) fn connect_crosswalk(
     let ends = [headings[0], headings[headings.len() - 1]];
     headings.insert(0, ends[0]);
     headings.push(ends[1]);
-    let directed = |sign: f64| {
+    let directed = |sign: f64, offset: f64| {
         let mut line = path
             .iter()
             .zip(&headings)
@@ -105,10 +141,10 @@ pub(in crate::simulation) fn connect_crosswalk(
         // The graph attaches at a centerline station. Stop the approach
         // on the walking band facing the curb, with room for one body
         // before the paint. Do not double back to the graph node.
-        let trim = |landing: Vec3, edge: Vec3, sidewalk: usize| {
+        let trim = |landing: Vec3, edge: Vec3, sidewalk: usize, station: f64| {
             let d = (edge.x - landing.x).hypot(edge.y - landing.y);
             let inset = sidewalks[sidewalk]
-                .offset
+                .offset_at(station)
                 .min((d - super::Pedestrian::RADIUS).max(0.));
             if inset > 0. {
                 blend_point(landing, edge, inset / d)
@@ -117,16 +153,39 @@ pub(in crate::simulation) fn connect_crosswalk(
             }
         };
         let last = line.len() - 1;
-        line[0] = trim(line[0], line[1], a);
-        line[last] = trim(line[last], line[last - 1], b);
+        line[0] = trim(line[0], line[1], a, s_a);
+        line[last] = trim(line[last], line[last - 1], b, s_b);
         if sign < 0. {
             line.reverse();
         }
         crossing_line(line)
     };
+    // Never route somebody into a blocked exit on the far side of the
+    // road. Where only the middle is clear, use the same alternating
+    // single-file rule as on a narrow island. Otherwise leave the paint
+    // in the map but omit the impassable connection from the walk graph.
+    let directed = loop {
+        let paths = [directed(1., offset)?, directed(-1., offset)?];
+        if paths.iter().all(|p| {
+            p.points.windows(2).all(|q| {
+                !scenery.walk_blocked(
+                    q[0],
+                    q[1],
+                    super::Pedestrian::RADIUS,
+                    super::Pedestrian::HEIGHT,
+                )
+            })
+        }) {
+            break paths;
+        }
+        if offset == 0. {
+            return Ok(None);
+        }
+        offset = 0.;
+    };
     Ok(Some(PedestrianCrossing {
         sidewalks: [(a, s_a), (b, s_b)],
-        directed: [directed(1.)?, directed(-1.)?],
+        directed,
         path: crossing_line(path)?,
         headings: ends,
         half_width: crosswalk.width * 0.5,

@@ -8,12 +8,14 @@ use crate::{
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Body {
-    id: u64,
+    pub(super) id: u64,
     pub(super) pose: Pose3,
     pub(super) length: f64,
     pub(super) width: f64,
     pub(super) height: f64,
     pub(super) speed: f64,
+    // Specific to the observer and frozen at the time of the sighting.
+    pub(super) tail_crosses: bool,
 }
 
 impl Body {
@@ -26,8 +28,74 @@ impl Body {
             width,
             height,
             speed: car.speed,
+            tail_crosses: false,
         }
     }
+
+    /// A bus turns away from the adjacent lane but the outside corner of
+    /// its rear bumper first moves *into* it. Project that corner on the
+    /// visible turn indicated by the lamp. Do not use the driver's plan.
+    pub(super) fn tail_crosses_lane(
+        self,
+        world: &World,
+        observer: &Vehicle,
+        other: &Vehicle,
+    ) -> Result<bool, CoreError> {
+        if self.length <= 6. || other.right_blinker == other.left_blinker {
+            return Ok(false);
+        }
+        let network = world.network();
+        let lane = &network.driving_lanes[observer.lane_index];
+        if lane.is_junction_lane || lane.length - observer.s_along_lane > 40. {
+            return Ok(false);
+        }
+        let neighbor = if other.right_blinker {
+            lane.right_adjacent_lane
+        } else {
+            lane.left_adjacent_lane
+        };
+        let Some(adjacent) = neighbor else {
+            return Ok(false);
+        };
+        let source = &network.driving_lanes[adjacent];
+        let entering = other.lane_index == adjacent;
+        if entering && source.length - other.s_along_lane > 20.
+            || !entering && other.s_along_lane > self.length * 0.75
+        {
+            return Ok(false);
+        }
+        let seam = network.sample_lane_pose(lane.index, lane.length)?;
+        let (sin, cos) = seam.yaw.sin_cos();
+        let side = if other.right_blinker { 1. } else { -1. };
+        let half_width = observer.dimensions(world.config).1 * 0.5;
+        for &index in &source.successors {
+            let turn = &network.driving_lanes[index];
+            if !turn.is_junction_lane || !entering && index != other.lane_index {
+                continue;
+            }
+            // The maximum swing on an arc is near half a body length.
+            // Sample on both sides as a clothoid can shift this point.
+            for at in [0.25, 0.5, 0.75] {
+                let s = (self.length * at).min(turn.length);
+                if !entering && s < other.s_along_lane {
+                    continue;
+                }
+                let pose = network.sample_lane_pose(index, s)?;
+                let (dy, dx) = (pose.yaw - seam.yaw).sin_cos();
+                if side * dy >= -0.1 || dx < 0. {
+                    continue;
+                }
+                let cross = (pose.position.y - seam.position.y) * cos
+                    - (pose.position.x - seam.position.x) * sin;
+                let outside = side * (cross - dy * self.length * 0.5) + dx * self.width * 0.5;
+                if outside + half_width > -0.2 {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
     /// The front car can choose a different turn. Its rear still occupies
     /// the common approach until the actual footprint clears the corridor.
     pub fn following_gap(
@@ -54,7 +122,11 @@ impl Body {
             return None;
         }
         let (gap, side) = self.clearance(car.pose, 0., length, width);
-        (side < 0. && gap >= -0.05).then_some((gap, self.speed * alignment, self.id))
+        ((side < 0. || self.tail_crosses) && gap >= -0.05).then_some((
+            gap,
+            self.speed * alignment,
+            self.id,
+        ))
     }
     // Signed clearance along the axes of a candidate vehicle pose.
     fn clearance(self, pose: Pose3, t: f64, length: f64, width: f64) -> (f64, f64) {
@@ -288,6 +360,7 @@ impl World {
                         width: h.width,
                         height: h.height,
                         speed: 0.,
+                        tail_crosses: false,
                     }),
             )
             .chain(frame.pedestrians.iter().map(|p| Body {
@@ -297,6 +370,7 @@ impl World {
                 width: 0.7,
                 height: p.height(),
                 speed: p.speed,
+                tail_crosses: false,
             }));
         let mut near = Vec::new();
         let mut nearest = horizon;
@@ -329,6 +403,14 @@ impl World {
         let ramp = (v * 1.45).max(5.).min(nearest);
         let end = start + nearest + length + ramp;
         if end > lane.length - 0.5 * length {
+            return Ok(None);
+        }
+        // Return to centre before boarding or passing a waypoint. Serving
+        // it can expose a required lane change whose launch is inside the
+        // detour. Both manoeuvres require exclusive lateral control.
+        if car.merge_target().is_some_and(|(at, station)| {
+            at == lane.index && end > station - super::routing::CURB_TOLERANCE_M
+        }) {
             return Ok(None);
         }
         if lane.widths.len() != lane.stations.len() || lane.widths.is_empty() {
@@ -370,8 +452,13 @@ impl World {
                 initial,
             })
         });
+        let swept = crate::Footprint::Rectangle {
+            length: length + 0.14,
+            width: width + 0.14,
+        };
         for (i, candidate) in std::iter::once(car.lateral).chain(alternatives).enumerate() {
             let mut gap = f64::INFINITY;
+            let mut previous = car.pose;
             for i in 1..=steps {
                 let s = start + (end - start) * i as f64 / steps as f64;
                 let mut pose = self.map.network.sample_lane_pose(lane.index, s)?;
@@ -384,6 +471,16 @@ impl World {
                         break;
                     }
                     path.apply(&mut pose, s);
+                    // On the outside of a bend the body lags the
+                    // path tangent. Reject a side step that fits the
+                    // lane on paper but swings a corner into the rail.
+                    let mut body = pose;
+                    body.yaw = super::steering::rolling_yaw(previous, pose, car.wheelbase(length));
+                    if self.map.static_overlap(body, swept, height).is_some() {
+                        gap = f64::NEG_INFINITY;
+                        break;
+                    }
+                    previous = body;
                 }
                 for body in &near {
                     let (x, y) = body.clearance(pose, (s - start) / v, length, width);
@@ -409,5 +506,108 @@ impl World {
             }
         }
         Ok(best)
+    }
+}
+
+#[cfg(test)]
+mod turn_tests {
+    use super::*;
+    use crate::{RoadNetwork, VehicleBody, VehicleModel, parse_xodr};
+
+    // Two parallel queues departing on the same green. The adjacent bus
+    // leaves on the arc, and the delivery van wants to pass it.
+    fn outside_lane(width: f64, right: bool) -> (World, Vehicle, Vehicle) {
+        let (inside, outside, y, k) = if right {
+            (-2, -1, -width, -1. / (11.4 + width / 2.))
+        } else {
+            (-1, -2, 0., 1. / (11.4 - width / 2.))
+        };
+        let xml = format!(
+            r#"<OpenDRIVE><header revMajor="1" revMinor="8"/>
+          <road id="main" length="80" junction="-1">
+          <planView><geometry s="0" x="0" y="0" hdg="0" length="80"><line/></geometry></planView>
+          <lanes><laneSection s="0"><right>
+          <lane id="-1" type="driving"><width sOffset="0" a="{width}" b="0" c="0" d="0"/></lane>
+          <lane id="-2" type="driving"><width sOffset="0" a="{width}" b="0" c="0" d="0"/></lane>
+          </right></laneSection></lanes></road>
+          <road id="turn" length="16" junction="-1">
+          <planView><geometry s="0" x="80" y="{y}" hdg="0" length="16"><arc curvature="{k}"/></geometry></planView>
+          <lanes><laneSection s="0"><right>
+          <lane id="-1" type="driving"><width sOffset="0" a="{width}" b="0" c="0" d="0"/></lane>
+          </right></laneSection></lanes></road></OpenDRIVE>"#
+        );
+        let mut net = RoadNetwork::from_xodr(&parse_xodr(&xml).unwrap(), 2.).unwrap();
+        let lane = |i| {
+            net.driving_lanes
+                .iter()
+                .position(|l| l.key.road_id == "main" && l.key.lane_id == i)
+                .unwrap()
+        };
+        let (a, b) = (lane(inside), lane(outside));
+        let j = net
+            .driving_lanes
+            .iter()
+            .position(|l| l.key.road_id == "turn")
+            .unwrap();
+        net.driving_lanes[a].successors.push(j);
+        net.driving_lanes[j].is_junction_lane = true;
+        net.driving_lanes[j].predecessors.push(a);
+        let w = World::new(
+            net,
+            WorldConfig {
+                target_vehicle_count: 2,
+                target_pedestrian_count: Some(0),
+                target_cyclist_count: Some(0),
+                ..Default::default()
+            },
+            17,
+        )
+        .unwrap();
+        let mut bus = w.vehicles()[0].clone();
+        let mut van = w.vehicles()[1].clone();
+        bus.vehicle_model = Some(VehicleModel::HigerA10);
+        bus.vehicle_body = Some(VehicleBody::CityBus);
+        bus.right_blinker = right;
+        bus.left_blinker = !right;
+        bus.planned_successor = None;
+        van.vehicle_model = None;
+        van.vehicle_body = Some(VehicleBody::DeliveryVan);
+        for (car, lane, s) in [(&mut bus, a, 74.), (&mut van, b, 64.)] {
+            car.lane_index = lane;
+            car.s_along_lane = s;
+            car.pose = w.network().sample_lane_pose(lane, s).unwrap();
+        }
+        (w, van, bus)
+    }
+
+    #[test]
+    fn only_a_visible_turn_with_insufficient_outside_clearance_needs_a_gap() {
+        for right in [true, false] {
+            for width in [3.3, 4.2] {
+                let (w, van, mut bus) = outside_lane(width, right);
+                let mut body = Body::observed(&bus, w.config);
+                body.tail_crosses = body.tail_crosses_lane(&w, &van, &bus).unwrap();
+                assert_eq!(
+                    body.following_gap(&van, van.dimensions(w.config)).is_some(),
+                    width < 4.
+                );
+                let j = w.network().driving_lanes[bus.lane_index].successors[0];
+                bus.lane_index = j;
+                bus.s_along_lane = 1.;
+                assert_eq!(body.tail_crosses_lane(&w, &van, &bus).unwrap(), width < 4.);
+                bus.s_along_lane = 9.;
+                assert!(!body.tail_crosses_lane(&w, &van, &bus).unwrap());
+                bus.s_along_lane = 1.;
+                body.length = 4.8;
+                assert!(!body.tail_crosses_lane(&w, &van, &bus).unwrap());
+                bus.left_blinker = false;
+                bus.right_blinker = false;
+                assert!(
+                    !Body::observed(&bus, w.config)
+                        .tail_crosses_lane(&w, &van, &bus)
+                        .unwrap()
+                );
+            }
+        }
     }
 }

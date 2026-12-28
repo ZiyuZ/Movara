@@ -51,11 +51,14 @@ pub(super) struct ScenarioState {
 pub(super) struct ContactState {
     pub(super) next_impact_id: u64,
     pub(super) last_impacts: Vec<ContactImpact>,
+    pub(super) static_stops: std::collections::BTreeMap<u64, crate::StaticContact>,
     pub(super) ego_contacts: Vec<ActiveContact>,
     pub(super) cleared_contact_ids: HashSet<u64>,
 }
 #[derive(Debug, Clone)]
 pub(super) struct PedestrianState {
+    pub(super) boarded: std::collections::BTreeMap<u64, u64>,
+    pub(super) alighted: std::collections::BTreeMap<u64, u64>,
     pub(super) walkers: Vec<Pedestrian>,
     pub(super) walk_streams: Vec<population::WalkStream>,
 }
@@ -67,6 +70,7 @@ pub(super) struct DemandState {
 }
 #[derive(Debug, Clone)]
 pub(super) struct TrafficState {
+    pub(super) fleet: Arc<[crate::FleetEntry]>,
     pub(super) traffic_model_params: TrafficModelParams,
     pub(super) rng: DeterministicRng,
     pub(super) cyclist_rng: DeterministicRng,

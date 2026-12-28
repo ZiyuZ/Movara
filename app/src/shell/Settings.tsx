@@ -442,6 +442,18 @@ export function Settings() {
                                 <HelpTip label={t('Street below 220 m · Map above 280 m')} />
                             </h4>
                             <div className="settings-group">
+                                {!demo && (
+                                    <label className="setting-row">
+                                        <span className="setting-label">
+                                            {t('Satellite basemap')}
+                                            <HelpTip label={t('Show satellite imagery in 2D when available.')} />
+                                        </span>
+                                        <Switch
+                                            checked={p.satellite}
+                                            onCheckedChange={(satellite) => save({ satellite })}
+                                        />
+                                    </label>
+                                )}
                                 <label className="setting-row">
                                     <span className="setting-label">
                                         {t('Orthographic by default')}

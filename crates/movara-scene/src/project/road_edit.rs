@@ -360,11 +360,7 @@ pub(super) fn split(r: &AuthoredRoad, s: f64, id: String) -> Result<[AuthoredRoa
     for part in [&mut a, &mut b] {
         part.auto_junctions = true;
         part.signals = section::speed_boards(part, &part.speed_boards())?;
-        let walks = part
-            .objects
-            .iter()
-            .map(|o| [o.s, o.width])
-            .collect::<Vec<_>>();
+        let walks = section::manual_points(part);
         section::set_crossings(part, r.junction_crosswalk_width, &walks)?;
     }
     if !r.tangents.is_empty() {

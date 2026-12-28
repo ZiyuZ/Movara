@@ -5,8 +5,14 @@ import type { Vec3 } from "./Vec3";
 /**
  * Matched edges in increasing road s. Inner is the edge nearest lane zero.
  */
-export type RoadSurface = { key: LaneKey, kind: string, is_junction_lane: boolean, junction_id: number | null,
+export type RoadSurface = { key: LaneKey, kind: string, cycle_shoulder?: boolean, is_junction_lane: boolean, junction_id: number | null,
 /**
  * Reference stations relative to the lane section, paired with both edges.
  */
-stations: Array<number>, inner_boundary: Array<Vec3>, outer_boundary: Array<Vec3>, };
+stations: Array<number>, inner_boundary: Array<Vec3>, outer_boundary: Array<Vec3>,
+/**
+ * Primary travel direction, sampled on the traffic path. Present on
+ * tapers and lanes where the sign alone would give the wrong direction.
+ * The surface still describes the physical pavement in increasing s.
+ */
+travel_path?: Array<Vec3>, };

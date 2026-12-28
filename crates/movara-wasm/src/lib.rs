@@ -179,7 +179,7 @@ fn project_request(p: &mut Project, method: &str, tail: &[&str], body: &str) -> 
             };
             let (history, response) =
                 traffic::change_plans(p.map()?.clone(), p.traffic().clone(), next, change)?;
-            *p.traffic_mut() = history;
+            p.replace_traffic(history);
             p.traffic_revision = next.traffic_revision;
             encode(response)
         }

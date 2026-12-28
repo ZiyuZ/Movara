@@ -1,0 +1,93 @@
+import { expect, test } from 'bun:test'
+import { Vector3 } from 'three'
+import { compactStrip, surfaces } from '../src/viewport/surfaces'
+import type { NetworkView, Vec3 } from '../src/generated'
+
+const straight = (y: number) => Array.from({ length: 33 }, (_, x) => ({ x, y, z: 0.02 * x }))
+
+test('the cycle shoulder and gutter share a seam and taper together without extra paint', () => {
+    const inner = straight(0)
+    const outer = straight(1.8).map(p => p.x < 4 ? { ...p, y: 1.8 * p.x / 4 } : p)
+    const [ground, lines] = surfaces({
+        pavement_marks: [], road_markings: [], sidewalks: [],
+        road_surfaces: [{
+            key: { lane_id: 2 }, kind: 'biking', cycle_shoulder: true,
+            inner_boundary: inner, outer_boundary: outer,
+        }],
+    } as unknown as NetworkView, new Vector3())
+    expect(lines.positions.length).toBe(0)
+    const offsets = new Set<number>()
+    for (let i = 0; i < ground.positions.length; i += 3) {
+        const x = ground.positions[i], y = -ground.positions[i + 2]
+        expect(ground.positions[i + 1]).toBeCloseTo(0.02 * x, 5)
+        expect(y).toBeGreaterThanOrEqual(0)
+        expect(y).toBeLessThanOrEqual(Math.min(1.8, 1.8 * x / 4) + 1e-6)
+        if (x === 32) offsets.add(Math.round(y * 100))
+    }
+    expect([...offsets].sort((a, b) => a - b)).toEqual([0, 154, 180])
+})
+
+test('the two road edges can only skip identical translations on both sides', () => {
+    const a = straight(0), b = straight(3.5)
+    const [left, right] = compactStrip(a, b)
+    expect(left.length).toBeLessThan(6)
+    expect(left[0]).toBe(a[0])
+    expect(right.at(-1)).toBe(b.at(-1))
+    expect(right.map(p => p.x)).toEqual(left.map(p => p.x))
+    for (const change of ['y', 'z'] as const) {
+        const outer = straight(3.5)
+        outer[13][change] += 0.001
+        const [l, r] = compactStrip(a, outer)
+        expect(l).toContain(a[13])
+        expect(r).toContain(outer[13])
+        expect(r).toContain(outer[12])
+        expect(r).toContain(outer[14])
+    }
+})
+
+test('explicit dashed paint keeps its phase, elevation and final fragment across a grade break', () => {
+    const line = straight(0).map(({ x, y, z }) => ({ x, y, z: x <= 10 ? 0 : z - 0.2 }))
+    const markings = (points: Vec3[]) => surfaces({
+        pavement_marks: [], road_surfaces: [], sidewalks: [],
+        road_markings: [{
+            color: 'white', polyline: points,
+            lines: [{ width: 0.15, s_offset: 1.25, t_offset: 0.2, length: 3, space: 3 }],
+        }],
+    } as unknown as NetworkView, new Vector3())[1].positions
+    const p = markings(line)
+    const painted = new Set<number>()
+    for (let i = 0; i < p.length; i += 3) {
+        painted.add(p[i])
+        expect(p[i+1]).toBeCloseTo(0.02 * Math.max(0, p[i]-10), 6)
+        expect(Math.abs(-p[i+2] - 0.2)).toBeCloseTo(0.075, 6)
+    }
+    const span = (s: number) => s <= 10 ? s : 10 + (s-10) / Math.hypot(1, 0.02)
+    for (const endpoint of [1.25, 4.25, 7.25, 10, 10.25, 13.25, 16.25, 31.25]) {
+        expect([...painted].some(v => Math.abs(v - span(endpoint)) < 0.00001)).toBeTrue()
+    }
+    expect(Math.max(...painted)).toBe(32)
+})
+
+test('a reversed footpath uses the same raised tactile surface and keeps a deck above it', () => {
+    const inner = straight(0), outer = straight(1.8)
+    const path = straight(0.9).reverse()
+    const draw = (sidewalks: Vec3[][]) => surfaces({
+        pavement_marks: [], road_markings: [],
+        road_surfaces: [{key: {opposite: false}, kind:'sidewalk', inner_boundary:inner, outer_boundary:outer}],
+        sidewalks, sidewalk_widths: sidewalks.map(()=>1.8),
+    } as unknown as NetworkView, new Vector3())[0]
+    const {positions, paving} = draw([path])
+    expect(positions).toEqual(draw([]).positions)
+    expect(positions.length).toBe(paving.length)
+    let raised = 0
+    for(let i=0;i<positions.length;i+=3) {
+        if(!paving[i+2]) continue
+        const y = positions[i+1] - positions[i]*.02
+        const inGuide = Math.abs(paving[i+1]-.9)<.151
+        if (inGuide) raised++
+        expect(y).toBeCloseTo(inGuide ? .142 : .13, 5)
+    }
+    expect(raised).toBeGreaterThan(0)
+    const deck = path.map(p=>({...p,z:p.z+6.4}))
+    expect(draw([path,deck]).positions.length).toBeGreaterThan(positions.length)
+})

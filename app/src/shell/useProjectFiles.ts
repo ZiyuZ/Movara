@@ -1,22 +1,40 @@
 import { useEffect } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import type { ProjectInfo } from '@/generated'
-import { exportProject, exportXodr } from '@/api/http'
+import { exportPackage, exportProject, exportXodr } from '@/api/http'
+import { backgroundTask } from '@/store/background'
 import { markExported, useUnexported } from '@/store/exports'
 import { notify, report } from '@/store/notices'
 import { i18n } from '@/i18n'
 import { demo } from '@/wasm/transport'
 
-async function download({ project, xml }: { project: ProjectInfo; xml: boolean }) {
+type Format = 'project' | 'xodr' | 'package'
+async function pack(id: string) {
+    const task = backgroundTask()
+    task.report('Packaging project', 0, 0)
+    try {
+        return await exportPackage(id, (loaded, total) =>
+            task.report('Downloading package', loaded, total),
+        )
+    } finally {
+        task.finish()
+    }
+}
+
+async function download({ project, format }: { project: ProjectInfo; format: Format }) {
     const id = project.project_id
+    const xml = format === 'xodr'
     const version = useUnexported.getState()[id]
     const result = xml ? await exportXodr(id) : null
     const blob = result
         ? new Blob([result.xml], { type: 'application/xml' })
-        : await exportProject(id)
+        : format === 'package'
+          ? await pack(id)
+          : await exportProject(id)
     const link = document.createElement('a')
     link.href = URL.createObjectURL(blob)
-    link.download = project.name + (xml ? '.xodr' : '.movara.json')
+    link.download =
+        project.name + (xml ? '.xodr' : format === 'package' ? '.movara.zip' : '.movara.json')
     link.click()
     setTimeout(() => URL.revokeObjectURL(link.href), 10000)
     if (!xml) markExported(id, version)
@@ -25,7 +43,11 @@ async function download({ project, xml }: { project: ProjectInfo; xml: boolean }
     else notify('success', i18n.t('Download started') + ' · ' + link.download)
 }
 
-export function useProjectFiles(project: ProjectInfo | undefined, pending: boolean, draft: boolean) {
+export function useProjectFiles(
+    project: ProjectInfo | undefined,
+    pending: boolean,
+    draft: boolean,
+) {
     const edits = useUnexported()
     const exporting = useMutation({ mutationFn: download, onError: report })
     const blocked = pending || draft || exporting.isPending
@@ -44,9 +66,15 @@ export function useProjectFiles(project: ProjectInfo | undefined, pending: boole
     return {
         edits,
         blocked,
-        download(xml = false) {
-            if (!project?.editable || blocked || (xml && !project.driving_lanes)) return
-            exporting.mutate({ project, xml })
+        download(format: Format = 'project') {
+            if (
+                !project?.editable ||
+                blocked ||
+                (format === 'xodr' && !project.driving_lanes) ||
+                (demo && format === 'package')
+            )
+                return
+            exporting.mutate({ project, format })
         },
     }
 }

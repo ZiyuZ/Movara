@@ -67,22 +67,9 @@ impl LaneSigns {
                     if lane.signal_group.is_none() && signs.markers.is_empty() {
                         continue;
                     }
-                    let Ok(s) = lane.lane_station(mark.road_s) else {
+                    let Some((s, edge)) = net.stripe_station(lane, mark)? else {
                         continue;
                     };
-                    let pose = net.sample_lane_pose(lane.index, s)?;
-                    let (sin, cos) = mark.heading.sin_cos();
-                    let dx = pose.position.x - mark.center.x;
-                    let dy = pose.position.y - mark.center.y;
-                    let normal = (pose.yaw - mark.heading).sin().abs();
-                    if normal < 0.5
-                        || (dx * cos + dy * sin).abs() > mark.length * 0.5
-                        || (dy * cos - dx * sin).abs() > mark.width * 0.5
-                        || (pose.position.z - mark.center.z).abs() > 1.0
-                    {
-                        continue;
-                    }
-                    let edge = s - mark.width * 0.5 / normal;
                     // After serving STOP the driver may still have to queue
                     // for a conflicting movement. Hold at the painted line
                     // instead of advancing into the pedestrian crossing.

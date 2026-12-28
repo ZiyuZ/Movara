@@ -116,6 +116,9 @@ impl World {
         p.speed = 0.;
         p.walk.crossing_shift = 0.;
         p.walk.crossing_side_mps = 0.;
+        p.walk.blocked_s = 0.;
+        p.walk.sidestep = None;
+        p.walk.motion = None;
         p.walk.last_crossing = None;
         p.walk.enter_delay_s = 0.;
         if let Some((sidewalk, s, center)) = self.sidewalk_at(p.pose) {
@@ -252,9 +255,9 @@ impl World {
                 pose,
             });
         }
-        let sidewalk = self.sidewalk_at(pose);
-        let lane = self.map.surface_near(pose.position);
-        let lane_pose = lane
+        let mut sidewalk = self.sidewalk_at(pose);
+        let mut lane = self.map.surface_near(pose.position);
+        let mut lane_pose = lane
             .map(|(i, s)| self.network().sample_lane_pose(i, s))
             .transpose()?;
         state.on_sidewalk = sidewalk.is_some();
@@ -270,6 +273,31 @@ impl World {
             sample.pose.position.z = first_z + (pose.position.z - first_z) * sample.t / dt;
         }
         *samples.last_mut().unwrap() = PoseSample { t: dt, pose };
+        let (shape, height) = if let Some(b) = &bike {
+            let (length, width, height) = b.dimensions(self.config);
+            (Footprint::Rectangle { length, width }, height)
+        } else {
+            let p = person.as_ref().unwrap();
+            (p.footprint(), p.height())
+        };
+        state.blocked = self.map.scenery.clip(
+            &mut samples,
+            shape,
+            height,
+            state.blocked,
+            self.scenario.event_time,
+        );
+        if state.blocked.is_some() {
+            speed = 0.;
+            state.angular_velocity = Vec3::ZERO;
+            pose = samples.last().unwrap().pose;
+            sidewalk = self.sidewalk_at(pose);
+            lane = self.map.surface_near(pose.position);
+            lane_pose = lane
+                .map(|(i, s)| self.network().sample_lane_pose(i, s))
+                .transpose()?;
+            state.on_sidewalk = sidewalk.is_some();
+        }
         state.velocity = lane_velocity(pose, speed);
         if let Some(b) = bike {
             b.pose = pose;
@@ -293,7 +321,7 @@ impl World {
                     riding::RidingAction::Waiting
                 };
             }
-            b.brake_light = input.brake > 0.;
+            b.brake_light = input.brake > 0. || state.blocked.is_some();
             b.steering_angle = state.steering;
             b.realized_acceleration = Vec3::new(
                 (state.velocity.x - previous.x) / dt,
@@ -304,6 +332,7 @@ impl World {
         if let Some(p) = person {
             p.pose = pose;
             p.speed = speed;
+            p.walk.motion = None;
             p.running = speed > 2.;
             p.sudden_cross = None;
             if let Some((index, s, _)) = sidewalk {

@@ -281,7 +281,7 @@ impl RoadNetwork {
             .collect();
         for crosswalk in &mut self.view.crosswalks {
             let junction = match &crosswalk.owner {
-                Some(CrossingOwner::Midblock) => None,
+                Some(CrossingOwner::Midblock | CrossingOwner::Refuge) => None,
                 Some(CrossingOwner::Approach(key)) => {
                     let id = ids.get(key.junction.as_str()).ok_or_else(|| {
                         map_error(format!("Unknown crossing junction {}", key.junction))

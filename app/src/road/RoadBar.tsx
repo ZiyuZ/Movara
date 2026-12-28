@@ -1,6 +1,9 @@
+import { maxDrivingLanes } from './useRoad'
+import { demo } from '@/wasm/transport'
 import { useTranslation } from 'react-i18next'
 import {
     FilePlus2,
+    FileArchive,
     Download,
     Undo2,
     Redo2,
@@ -41,9 +44,19 @@ export function RoadFiles({ data }: Props) {
                         {t('Export project')}
                         <kbd className="ml-auto">Ctrl S</kbd>
                     </Item>
+                    {!demo && (
+                        <Item
+                            disabled={data.files.blocked}
+                            onSelect={() => data.files.download('package')}
+                        >
+                            <FileArchive />
+                            {t('Export project package')}
+                            <span className="ml-auto text-muted-foreground">.zip</span>
+                        </Item>
+                    )}
                     <Item
                         disabled={!project.driving_lanes || data.files.blocked}
-                        onSelect={() => data.files.download(true)}
+                        onSelect={() => data.files.download('xodr')}
                     >
                         <Download />
                         {t('Export OpenDRIVE')}
@@ -169,6 +182,14 @@ export function RoadBar({ data }: Props) {
                 )}
                 {tool === 'highway' && (
                     <div className="traffic-fields">
+                        <label>
+                            {t('Urban street')}
+                            <Switch
+                                size="sm"
+                                checked={o.urban}
+                                onCheckedChange={(urban) => configure({ ...o, urban })}
+                            />
+                        </label>
                         <Numeric
                             label={t('Lanes per side')}
                             min={1}
@@ -194,15 +215,38 @@ export function RoadBar({ data }: Props) {
                             value={o.median}
                             set={(median) => configure({ ...o, median })}
                         />
-                        <Numeric
-                            label={t('Shoulder')}
-                            unit="m"
-                            min={0.25}
-                            max={6}
-                            step={0.05}
-                            value={o.shoulder}
-                            set={(shoulder) => configure({ ...o, shoulder })}
-                        />
+                        {o.urban ? (
+                            <>
+                                <Numeric
+                                    label={t('Cycle lanes')}
+                                    unit="m"
+                                    min={1.2}
+                                    max={4.5}
+                                    step={0.1}
+                                    value={o.cycleway}
+                                    set={(cycleway) => configure({ ...o, cycleway })}
+                                />
+                                <Numeric
+                                    label={t('Sidewalks')}
+                                    unit="m"
+                                    min={1.5}
+                                    max={6}
+                                    step={0.1}
+                                    value={o.sidewalk}
+                                    set={(sidewalk) => configure({ ...o, sidewalk })}
+                                />
+                            </>
+                        ) : (
+                            <Numeric
+                                label={t('Shoulder')}
+                                unit="m"
+                                min={0.25}
+                                max={6}
+                                step={0.05}
+                                value={o.shoulder}
+                                set={(shoulder) => configure({ ...o, shoulder })}
+                            />
+                        )}
                     </div>
                 )}
                 {(tool === 'draw' || tool === 'ring') && (
@@ -217,17 +261,27 @@ export function RoadBar({ data }: Props) {
                                             <Numeric
                                                 label={t('Left lanes')}
                                                 value={o.left}
-                                                max={4}
+                                                max={maxDrivingLanes}
                                                 min={o.right ? 0 : 1}
                                                 set={(left) => configure({ ...o, left })}
                                             />
                                             <Numeric
                                                 label={t('Right lanes')}
                                                 value={o.right}
-                                                max={4}
+                                                max={maxDrivingLanes}
                                                 min={o.left ? 0 : 1}
                                                 set={(right) => configure({ ...o, right })}
                                             />
+                                            <label title={t('Automatic shoulder access')}>
+                                                {t('Auto shoulders')}
+                                                <Switch
+                                                    size="sm"
+                                                    checked={o.autoShoulder}
+                                                    onCheckedChange={(autoShoulder) =>
+                                                        configure({ ...o, autoShoulder })
+                                                    }
+                                                />
+                                            </label>
                                         </>
                                     )}
                                     <Button

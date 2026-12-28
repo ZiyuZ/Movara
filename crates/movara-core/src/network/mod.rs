@@ -5,6 +5,7 @@ pub(crate) mod geometry;
 pub(crate) mod guidance;
 mod joins;
 pub(crate) mod lane_permissions;
+mod masts;
 mod sign_schedule;
 mod surfaces;
 mod turn_permissions;
@@ -15,6 +16,7 @@ pub use geometry::DEFAULT_SPEED_LIMIT_MPS;
 pub use geometry::are_vertically_separated;
 pub use joins::LaneJoin;
 pub use lane_permissions::MergeWindow;
+pub use masts::{SignalMast, StreetPosts};
 pub use sign_schedule::{ConditionalSign, SignCalendar, SignWindow};
 pub use surfaces::{RoadMarking, RoadSurface};
 
@@ -307,6 +309,11 @@ pub struct SignalMarker3D {
     pub approach: Option<ApproachDirection>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub approach_lanes: Vec<SignalLane>,
+    /// Resolved support for a ground-level binding spanning several lanes.
+    /// The original signal station and validity still define the stop line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub mast: Option<SignalMast>,
     /// Indices into RoadNetwork::driving_lanes at the signal station.
     #[serde(default)]
     pub lane_indices: Vec<usize>,
@@ -386,6 +393,7 @@ pub struct SidewalkEnd {
 pub enum GuardrailKind {
     Median,
     Bike,
+    Concrete,
 }
 
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
@@ -393,6 +401,11 @@ pub enum GuardrailKind {
 pub struct GuardrailRun {
     pub kind: GuardrailKind,
     pub points: Vec<Vec3>,
+    /// Base width and height in metres at each centreline sample.
+    /// Standard metal rails use their type dimensions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub dimensions: Option<Vec<[f64; 2]>>,
 }
 
 /// Geometry shared by renderers and surface queries, without routing or conflict tables.
@@ -406,6 +419,10 @@ pub struct NetworkView {
     /// Continuous barrier runs, trimmed at openings and pedestrian crossings.
     #[serde(default)]
     pub guardrails: Vec<GuardrailRun>,
+    /// Ground-level signal and sign posts shared by drivers and renderers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub street_posts: Option<StreetPosts>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub junction_corners: std::collections::BTreeMap<String, Vec<JunctionCorner>>,
     #[serde(default)]
@@ -430,6 +447,10 @@ pub struct NetworkView {
 pub struct RoadNetwork {
     pub name: String,
     pub view: NetworkView,
+    /// Fixed physical surfaces in project space. Independent of graphical
+    /// tiles, actor detail and the lifetime of any connected viewport.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub static_objects: Vec<crate::StaticObject>,
     pub driving_lanes: Vec<DirectedLane>,
     /// Approach, current lane, next lane. Keep a single physical lane after merges.
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
@@ -440,6 +461,10 @@ pub struct RoadNetwork {
     /// Open-boundary exit lane indices (`successors.is_empty()`).
     pub exit_lanes: Vec<usize>,
     pub sidewalk_keys: Vec<LaneKey>,
+    /// Variable widths in walking order, sampled at view.sidewalks[i].
+    /// The view's minimum width is still used for spawn eligibility.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub(crate) sidewalk_profiles: std::collections::BTreeMap<usize, Vec<f64>>,
     /// Undirected connections declared by the source map, ordered and deduplicated.
     pub sidewalk_links: Vec<[SidewalkEnd; 2]>,
     #[serde(default)]
@@ -447,6 +472,33 @@ pub struct RoadNetwork {
 }
 
 impl RoadNetwork {
+    /// Centre and leading edge in the direction of travel. Stop lines may be
+    /// skew, run across several lanes, or belong to another deck at the same XY.
+    pub(crate) fn stripe_station(
+        &self,
+        lane: &DirectedLane,
+        mark: &PavementMark,
+    ) -> Result<Option<(f64, f64)>, CoreError> {
+        let Ok(s) = lane.lane_station(mark.road_s) else {
+            return Ok(None);
+        };
+        let pose = self.sample_lane_pose(lane.index, s)?;
+        let (sin, cos) = mark.heading.sin_cos();
+        let dx = pose.position.x - mark.center.x;
+        let dy = pose.position.y - mark.center.y;
+        let normal = (pose.yaw - mark.heading).sin().abs();
+        if normal < 0.5
+            || (dx * cos + dy * sin).abs() > mark.length * 0.5
+            || (dy * cos - dx * sin).abs() > mark.width * 0.5
+            || (pose.position.z - mark.center.z).abs() > 1.0
+        {
+            return Ok(None);
+        }
+        let edge = s - mark.width * 0.5 / normal;
+
+        Ok(Some((s, edge)))
+    }
+
     /// Two separated spawn points can still be on a head-on course. Follow a
     /// shared strip through section seams, ending at the first one-way lane.
     pub(crate) fn has_oncoming_traffic(

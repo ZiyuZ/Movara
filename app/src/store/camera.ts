@@ -4,7 +4,7 @@ import { create } from 'zustand'
 import { useUI } from './uiStore'
 
 export type Projection = 'auto' | '2d' | '3d'
-export type ViewMode = 'perspective' | 'ortho' | 'chase' | 'hood'
+export type ViewMode = 'perspective' | 'ortho' | 'chase' | 'hood' | 'fly'
 type Destination = 'fit' | 'focus' | 'north'
 const wipers = ['Auto', 'Slow wipe', 'Fast wipe', 'Wipers off'] as const
 export function cycleWipers() {
@@ -53,6 +53,11 @@ export function lookAt(eye: Vec3, target: Vec3) {
     }))
 }
 export function changeView(view: ViewMode) {
+    if (view === 'fly') {
+        if (useUI.getState().mode !== 'drive')
+            useCamera.setState({ view, target: null, projection: '3d', street: true })
+        return
+    }
     useCamera.setState({ view, target: null })
 }
 export function setProjection(projection: Projection) {

@@ -1,5 +1,5 @@
 //! Replan within one walkable surface when the obstacle set changes.
-use super::{Pedestrian, RoadSurface, Vec2, Vec3, delta, segment_clearance2};
+use super::{Pedestrian, RoadSurface, Vec2, Vec3, World, delta, segment_clearance2};
 use crate::{environment::RoadHazard, network::are_vertically_separated};
 
 fn corners(h: &RoadHazard, margin: f64) -> [Vec2; 4] {
@@ -41,22 +41,36 @@ pub(super) fn blocked(hazards: &[RoadHazard], a: Vec3, b: Vec3) -> bool {
 /// The unobstructed route supplies vertices around bends. Add alternative
 /// vertices on both sides of *every* obstacle, then find the shortest visible
 /// polyline. No graph is constructed on an unobstructed walk.
-pub(super) fn plan(
-    area: &RoadSurface,
-    base: Vec<Vec3>,
-    hazards: &[RoadHazard],
-) -> Option<Vec<Vec3>> {
-    if !base.windows(2).any(|p| blocked(hazards, p[0], p[1])) {
+pub(super) fn plan(area: &RoadSurface, base: Vec<Vec3>, world: &World) -> Option<Vec<Vec3>> {
+    if !base.windows(2).any(|p| world.walk_obstructed(p[0], p[1])) {
         return Some(base);
     }
+    let corners_near =
+        world
+            .map
+            .scenery
+            .walking_corners(&base, Pedestrian::RADIUS, Pedestrian::HEIGHT);
     let goal = base.len() - 1;
     let mut nodes = base;
-    for h in hazards.iter().filter(|h| h.kind.is_blocking()) {
+    for point in corners_near {
+        if let Some(p) = area.ground(point)
+            && area.clear_step(point, point)
+            && !world.walk_obstructed(p, p)
+        {
+            nodes.push(p);
+        }
+    }
+    for h in world
+        .environment
+        .hazards
+        .iter()
+        .filter(|h| h.kind.is_blocking())
+    {
         for point in corners(h, Pedestrian::RADIUS + 0.06) {
             if let Some(p) = area.ground(point)
                 && !are_vertically_separated(p.z, Pedestrian::HEIGHT, h.pose.position.z, h.height)
                 && area.clear_step(point, point)
-                && !blocked(hazards, p, p)
+                && !world.walk_obstructed(p, p)
             {
                 nodes.push(p);
             }
@@ -80,7 +94,7 @@ pub(super) fn plan(
                 continue;
             }
             let next = cost[i] + delta(b.xy(), a.xy()).length().hypot(b.z - a.z);
-            if next < cost[j] && area.clear_step(a.xy(), b.xy()) && !blocked(hazards, a, b) {
+            if next < cost[j] && area.clear_step(a.xy(), b.xy()) && !world.walk_obstructed(a, b) {
                 cost[j] = next;
                 prev[j] = i;
             }
@@ -93,12 +107,12 @@ pub(super) fn plan(
         route.push(nodes[i]);
     }
     route.reverse();
-    Some(round_corners(area, &route, hazards))
+    Some(round_corners(area, &route, world))
 }
 
 // Round only where the walker's entire footprint still clears the curb
 // and all obstacles. A narrow bend can require the original corner.
-fn round_corners(area: &RoadSurface, route: &[Vec3], hazards: &[RoadHazard]) -> Vec<Vec3> {
+fn round_corners(area: &RoadSurface, route: &[Vec3], world: &World) -> Vec<Vec3> {
     use crate::network::geometry::blend_point;
     let mut out = vec![route[0]];
     for w in route.windows(3) {
@@ -118,9 +132,9 @@ fn round_corners(area: &RoadSurface, route: &[Vec3], hazards: &[RoadHazard]) -> 
                 })
                 .collect::<Option<Vec<_>>>();
             if let Some(arc) = arc
-                && arc
-                    .windows(2)
-                    .all(|p| area.clear_step(p[0].xy(), p[1].xy()) && !blocked(hazards, p[0], p[1]))
+                && arc.windows(2).all(|p| {
+                    area.clear_step(p[0].xy(), p[1].xy()) && !world.walk_obstructed(p[0], p[1])
+                })
             {
                 out.extend(arc);
                 rounded = true;

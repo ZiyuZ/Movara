@@ -4,8 +4,7 @@ use super::*;
 use crate::contact::PoseSample;
 use crate::math::normalize_angle;
 
-const MAX_STEER: f64 = 0.6;
-const STEER_RATE: f64 = 1.6;
+use crate::simulation::steering::{MAX_STEER, STEER_RATE};
 const GRAVITY: f64 = 9.81;
 
 impl World {
@@ -26,13 +25,20 @@ impl World {
         };
         let input = state.control;
         let old_velocity = state.velocity;
-        let wheelbase = car.dimensions(self.config).0 * 0.62;
+        let (length, width, height) = car.dimensions(self.config);
+        let wheelbase = car.wheelbase(length);
+        let door_interlock = car.drive_doors(dt, 0.);
+        if car.doors.is_none() {
+            state.finish_bus_call();
+        }
         let locked = car.accident.is_some() || !self.contacts.ego_contacts.is_empty();
         samples.push(PoseSample {
             t: 0.,
             pose: car.pose,
         });
-        if locked {
+        if locked || door_interlock {
+            state.velocity = Vec3::ZERO;
+            state.angular_velocity = Vec3::ZERO;
             car.speed = 0.;
             car.realized_acceleration = Vec3::ZERO;
             car.brake_light = true;
@@ -125,6 +131,22 @@ impl World {
             t += h;
             samples.push(PoseSample { t, pose: car.pose });
         }
+        state.blocked = self.map.scenery.clip(
+            &mut samples,
+            Footprint::Rectangle { length, width },
+            height,
+            state.blocked,
+            self.scenario.event_time,
+        );
+        if state.blocked.is_some() {
+            car.pose = samples.last().unwrap().pose;
+            car.speed = 0.;
+            state.angular_velocity = Vec3::ZERO;
+            if let Some((index, s)) = self.map.surface_near(car.pose.position) {
+                car.lane_index = index;
+                car.s_along_lane = s;
+            }
+        }
         let k = curvature(
             state.steering,
             wheelbase,
@@ -132,6 +154,8 @@ impl World {
             self.effective_friction_at(car.pose.position),
         );
         let beta = (k * wheelbase * 0.5).asin();
+        car.steering_angle = state.steering;
+        car.course = Some(normalize_angle(car.pose.yaw + beta));
         let (sin, cos) = (car.pose.yaw + beta).sin_cos();
         let vz = car.speed * (car.pose.roll.tan() * beta.sin() - car.pose.pitch.tan() * beta.cos());
         state.velocity = Vec3::new(car.speed * cos, car.speed * sin, vz);
@@ -140,7 +164,7 @@ impl World {
             (state.velocity.y - old_velocity.y) / dt,
             (state.velocity.z - old_velocity.z) / dt,
         );
-        car.brake_light = input.brake > 0.;
+        car.brake_light = input.brake > 0. || state.blocked.is_some();
         car.signal(input.turn_signal);
         Ok((state, samples))
     }

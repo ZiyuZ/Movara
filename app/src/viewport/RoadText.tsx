@@ -14,12 +14,26 @@ function Lettering({ mark, center }: { mark: PavementMark; center: Vector3 }) {
         ctx.font = 'bold 300px "Inter Variable","Noto Sans SC",sans-serif'
         ctx.textAlign = 'center'
         const box = ctx.measureText(text)
-        ctx.fillText(
-            text,
-            256,
-            192 + (box.actualBoundingBoxAscent - box.actualBoundingBoxDescent) / 2,
-            508,
-        )
+        // A one-character road stencil has explicit dimensions. Fill the
+        // painted rectangle even when the fallback CJK font is square.
+        const width = box.actualBoundingBoxLeft + box.actualBoundingBoxRight
+        const height = box.actualBoundingBoxAscent + box.actualBoundingBoxDescent
+        if (/^\p{Script=Han}$/u.test(text) && width > 0 && height > 0) {
+            ctx.translate(c.width / 2, c.height / 2)
+            ctx.scale((c.width * 0.92) / width, (c.height * 0.94) / height)
+            ctx.fillText(
+                text,
+                (box.actualBoundingBoxLeft - box.actualBoundingBoxRight) / 2,
+                (box.actualBoundingBoxAscent - box.actualBoundingBoxDescent) / 2,
+            )
+        } else {
+            ctx.fillText(
+                text,
+                256,
+                192 + (box.actualBoundingBoxAscent - box.actualBoundingBoxDescent) / 2,
+                508,
+            )
+        }
         const tex = new CanvasTexture(c)
         tex.anisotropy = 8
         ref.current!.map = tex

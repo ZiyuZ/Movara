@@ -57,3 +57,11 @@ export function movementColor(m: TurnOption, j: JunctionSignalSnapshot) {
         return m.group === 'NorthSouth' ? j.north_south_left : j.east_west_left
     return m.group === 'NorthSouth' ? j.north_south : j.east_west
 }
+
+export const laneLabel = (k: LaneKey) =>
+    'R' +
+    k.road_id +
+    (k.section_index ? '·' + k.section_index : '') +
+    '/' +
+    k.lane_id +
+    (k.opposite ? ' ↺' : '')

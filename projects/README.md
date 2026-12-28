@@ -1,0 +1,54 @@
+# 本地工程
+
+在这里为自己的工程各建一个文件夹。Git 默认忽略这些文件夹。公共示例仍放在 `assets/maps/` 和 `assets/scenes/`，线上演示只使用发布清单中的示例。
+
+## 打开工程
+
+假设工程叫 RiverPark，选择下面任一种方式。
+
+- 收到资源包时，将文件放到 `projects/RiverPark/RiverPark.movara.zip`。也可直接在工作台「打开文件」中选取 ZIP，按需导入静态场景或交通。
+- 自己制作场景时，将工程文档放到 `projects/RiverPark/RiverPark.movara.json`。只有路网时也可放置 `RiverPark.xodr`。
+
+从仓库根目录启动 `just`，打开工作台首页或工程菜单中的「本地工程」。新放入的文件夹在重新聚焦窗口或刷新页面后显示。也可以直接打开 [RiverPark](http://127.0.0.1:5173/?local=RiverPark)。工程文档、XODR 和 ZIP 同时存在时按此顺序选择入口。
+
+## 文件布局
+
+文件夹名是工程标识。主文件和三维资源沿用此标识。其余文件按需添加。
+
+```text
+projects/RiverPark/
+  RiverPark.movara.json
+  RiverPark.xodr
+  catalog.json
+  scenes/
+    RiverPark.glb
+    RiverPark.ortho.json
+    RiverPark/
+      tile_0_0.glb
+      aerial.webp
+  vehicles/
+    D1.glb
+  scripts/
+  docs/
+  dist/
+```
+
+可选的 `catalog.json` 用于显示工程名称和说明，最大 8 KiB。省略时使用文件夹名。
+
+```json
+{"title":"滨河公园","description":"沿河道路与公交接驳"}
+```
+
+## 打包与备份
+
+以下命令从仓库根目录执行。前两条使用运行中的本地服务。打包可独立执行，默认生成 `projects/RiverPark/RiverPark.movara.zip`。纯路网项目可省略 `--require-scene`。
+
+```bash
+movara project local
+movara project open projects/RiverPark
+movara project pack projects/RiverPark --require-scene
+```
+
+打包读取磁盘上的文档、模型引用的分块、底图和所需车型。编辑中的未保存修改可在工作台直接导出。脚本、笔记、截图和测试数据留在工程目录。应另行备份整个目录，尤其是在清理工作区或删除本地仓库前。详见[工程与分发命令](../docs/zh/cli.md#本地工程目录)。
+
+「本地」指运行服务的机器。与他人共享服务时，对方也能看到工程列表并打开工程。

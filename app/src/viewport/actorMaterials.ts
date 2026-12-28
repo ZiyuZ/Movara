@@ -1,14 +1,18 @@
+import { variantFor as hash, walkerIndex } from './vehicleIdentity'
 import { walkers } from '@/lib/streetFiles'
 import {
+    CanvasTexture,
     Color,
     Mesh,
     type Material,
     MeshPhysicalMaterial,
     MeshStandardMaterial,
     type Object3D,
+    type Texture,
+    SRGBColorSpace,
 } from 'three'
 import { MeshStandardNodeMaterial } from 'three/webgpu'
-import { materialColor, mix, smoothstep, texture, uniform, uv, vec3 } from 'three/tsl'
+import { luminance, materialColor, mix, smoothstep, texture, uniform, uv } from 'three/tsl'
 
 import { finishes } from '@/store/actorAssets'
 import type { EntitySnapshot } from '@/generated'
@@ -18,19 +22,27 @@ const carPaints = paints.map((color) => new Color(color))
 export const deliveryYellow = new Color('#e5a326')
 export const sharedBlue = new Color('#1fa5cb')
 const frames = [...carPaints, sharedBlue]
-const hash = (id: number) => Math.imul(id, 0x9e3779b1) >>> 0
 const frameIndex = (e: EntitySnapshot) =>
     e.rider?.kind === 'SharedBike' ? paints.length : (e.id + 1) % paints.length
 
 export const frameColor = (e: EntitySnapshot) => frames[frameIndex(e)]
 export const carColor = (id: number, paint = hash(id) % paints.length) => carPaints[paint]
 
-const fabrics = ['#ffffff', '#c5deed', '#dcc3ad', '#accac3', '#d1aab6']
+const fabrics = ['#ffffff', '#7faad8', '#fcb38a', '#7ec3b3', '#e991a9', '#aaa5d6', '#bac4d0']
+const brightness = (c: Color) => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b
+const dyes = fabrics.map((hex, i) => {
+    const color = new Color(hex)
+    // Keep folds and stitching visible on dark coats. The first option retains the atlas.
+    return color.multiplyScalar((i === 0 ? 1 : 1.25) / brightness(color))
+})
 // The distant silhouette uses the dominant coat colour from each bundled atlas.
 const coats = walkers.map(([, base]) =>
-    fabrics.map((tint) => new Color(base).multiply(new Color(tint))),
+    dyes.map((dye, i) => {
+        const color = new Color(base)
+        return i === 0 ? color : color.lerp(dye.clone().multiplyScalar(brightness(color)), 0.85)
+    }),
 )
-export const coatColor = (id: number) => coats[(id - 1) % coats.length][hash(id) % fabrics.length]
+export const coatColor = (id: number) => coats[walkerIndex(id, coats.length)][hash(id) % fabrics.length]
 
 // Recolour frame enamel while retaining shading and decals.
 function cycleMaterials(mat: MeshStandardMaterial) {
@@ -57,10 +69,52 @@ function cycleMaterials(mat: MeshStandardMaterial) {
 // across its instances and keeps the original UVs, AO and normal maps.
 export class ActorMaterials {
     private variants = new Map<MeshStandardMaterial, Material[]>()
+    private plates: Texture[] = []
+    private signs = new Map<MeshStandardMaterial, Map<string, MeshStandardMaterial>>()
+
+    /** One emissive texture per service, shared by front, side and rear signs. */
+    private destination(mat: MeshStandardMaterial, text: string) {
+        let signs = this.signs.get(mat)
+        if (!signs) this.signs.set(mat, (signs = new Map()))
+        const ready = signs.get(text)
+        if (ready) return ready
+        const el = document.createElement('canvas')
+        el.width = 512
+        el.height = 72
+        const ctx = el.getContext('2d')
+        if (!ctx) return mat
+        ctx.fillStyle = '#101519'
+        ctx.fillRect(0, 0, el.width, el.height)
+        ctx.fillStyle = '#ffbf52'
+        ctx.font = 'bold 54px "Microsoft YaHei", "Noto Sans CJK SC", sans-serif'
+        ctx.textAlign = 'center'
+        ctx.textBaseline = 'middle'
+        ctx.fillText(text, 256, 38, 494)
+        const screen = mat.clone()
+        const texture = new CanvasTexture(el)
+        texture.flipY = false
+        texture.colorSpace = SRGBColorSpace
+        screen.map = screen.emissiveMap = texture
+        signs.set(text, screen)
+        return screen
+    }
 
     prepare(mesh: Mesh, human: boolean, vehicle: boolean) {
         const mat = mesh.material
         if (!(mat instanceof MeshStandardMaterial) || this.variants.has(mat)) return
+        const rows = mat.userData.movaraRows
+        if (mat.name === 'Plate' && mat.map && Number.isInteger(rows) && rows > 1 && rows <= 32) {
+            const source = mat.map
+            this.variants.set(mat, Array.from({ length: rows }, (_, index) => {
+                const plate = mat.clone()
+                const map = source.clone()
+                map.offset.y = index / rows
+                plate.map = plate.emissiveMap = map
+                this.plates.push(map)
+                return plate
+            }))
+            return
+        }
         if (mat.name === 'city-bicycle_body1') {
             this.variants.set(mat, cycleMaterials(mat))
             return
@@ -74,7 +128,7 @@ export class ActorMaterials {
                 const jacket = uv().x.greaterThan(0.5).and(uv().y.lessThan(0.5))
                 this.variants.set(
                     mat,
-                    fabrics.map((tint) => {
+                    dyes.map((dye, i) => {
                         const cloth = new MeshStandardNodeMaterial({
                             map: mat.map,
                             normalMap: mat.normalMap,
@@ -88,9 +142,12 @@ export class ActorMaterials {
                             metalness: 0,
                         })
                         cloth.opacityNode = albedo.a
-                        cloth.colorNode = albedo.rgb.mul(
-                            jacket.select(uniform(new Color(tint)).rgb, vec3(1)),
+                        const fabric = mix(
+                            albedo.rgb,
+                            luminance(albedo.rgb).mul(uniform(dye).rgb),
+                            uniform(i ? 0.85 : 0),
                         )
+                        cloth.colorNode = jacket.select(fabric, albedo.rgb)
                         return cloth
                     }),
                 )
@@ -142,29 +199,47 @@ export class ActorMaterials {
     }
 
     apply(body: Object3D, entity: EntitySnapshot) {
-        if (!this.variants.size) return
+        if (!this.variants.size && !entity.headsign) return
         const factory = entity.kind === 'EgoVehicle'
-        let repaint: ((index?: number) => void) | undefined
+        const painted: [Mesh, Material[]][] = []
         body.traverse((o) => {
             if (!(o instanceof Mesh)) return
+            if (entity.headsign && o.material.name === 'Route' && o.material instanceof MeshStandardMaterial) {
+                o.material = this.destination(o.material, entity.headsign)
+                return
+            }
             const options = this.variants.get(o.material)
             if (!options) return
             const original = hash(entity.id) % options.length
             if (o.material.name === 'city-bicycle_body1') {
                 o.material = options[frameIndex(entity)]
+            } else if (o.material.name === 'Plate') {
+                o.material = options[original]
             } else if (o.material.name === 'paint') {
-                // Stock cars have a single tintable paint mesh at both levels of detail.
-                repaint = (index = original) => {
-                    o.material = options[index]
-                }
+                painted.push([o, options])
             } else {
                 o.material = options[factory && o.material.map ? 0 : original]
             }
         })
-        return repaint
+        if (!painted.length) return
+        let current = -1
+        return (index = hash(entity.id) % painted[0][1].length) => {
+            if (current === index) return
+            current = index
+            for (const [mesh, options] of painted) mesh.material = options[index] ?? options[0]
+        }
     }
 
     dispose() {
+        for (const signs of this.signs.values()) {
+            for (const mat of signs.values()) {
+                mat.map?.dispose()
+                mat.dispose()
+            }
+        }
+        this.signs.clear()
+        this.plates.forEach((map) => map.dispose())
+        this.plates = []
         for (const options of this.variants.values()) for (const m of options) m.dispose()
         this.variants.clear()
     }

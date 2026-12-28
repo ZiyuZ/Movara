@@ -160,6 +160,7 @@ impl World {
             user.pose = pose;
         }
         user.speed = 0.;
+        user.walk.motion = None;
     }
 
     pub(in crate::simulation) fn advance_sudden_cross(

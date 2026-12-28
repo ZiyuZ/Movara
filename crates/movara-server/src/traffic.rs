@@ -41,7 +41,7 @@ async fn change(
             .map_err(ApiError::internal)??;
     let mut p = project.write().await;
     p.check_version(version)?;
-    let previous = std::mem::replace(p.traffic_mut(), history);
+    let previous = p.replace_traffic(history);
     p.traffic_revision = next.traffic_revision;
     drop(p);
     drop(previous);

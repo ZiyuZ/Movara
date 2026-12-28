@@ -5,8 +5,13 @@ use crate::{
 };
 use axum::extract::ws::{Message, Utf8Bytes, WebSocket};
 use futures_util::{SinkExt, StreamExt};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{Notify, mpsc, watch};
 use uuid::Uuid;
+
+/// Optional browser transport. One 'ready' admits the latest replaceable
+/// snapshot. The first snapshot, command receipts, barriers, events and every
+/// lockstep step use the reliable channel and never wait for a render.
+pub(crate) const VIEWPORT_PROTOCOL: &str = "movara.viewport.v1";
 
 pub(crate) struct Output {
     receipts: mpsc::Sender<Utf8Bytes>,
@@ -52,10 +57,18 @@ pub(crate) async fn serve(socket: WebSocket, handle: Handle, role: ClientRole) {
     let Some(first) = frames.recv().await else {
         return;
     };
+    // A socket may appear writable long after the browser main thread has
+    // fallen behind. Keep just one credit, even across bursts of receipts.
+    let viewport = socket.protocol().is_some_and(|p| p == VIEWPORT_PROTOCOL);
+    let ready = Notify::new();
     let (mut writer, mut reader) = socket.split();
     let receive = async {
         while let Some(Ok(message)) = reader.next().await {
             let message = match message {
+                Message::Text(text) if viewport && text.as_str() == "ready" => {
+                    ready.notify_one();
+                    continue;
+                }
                 Message::Text(text) => serde_json::from_str(&text).map_err(|e| e.to_string()),
                 Message::Binary(_) => Err("Expected a JSON text frame".into()),
                 Message::Close(_) => break,
@@ -85,7 +98,9 @@ pub(crate) async fn serve(socket: WebSocket, handle: Handle, role: ClientRole) {
                     pending = latest.borrow_and_update().clone();
                     continue;
                 }
-                () = std::future::ready(()), if pending.is_some() => pending.take().unwrap(),
+                () = async { if viewport { ready.notified().await } }, if pending.is_some() => {
+                    pending.take().unwrap()
+                }
             };
             if writer.send(Message::Text(frame)).await.is_err() {
                 break;

@@ -63,6 +63,7 @@ pub(super) struct Neighborhood {
     pub boxes: std::sync::Arc<[super::visibility::SightBox]>,
     pub walkers: SpatialIndex,
     pub ids: std::sync::Arc<[u64]>,
+    live_words: Vec<u64>,
     pub people: Vec<std::sync::Arc<super::Pedestrian>>,
     pub radius: f64,
     pub vehicle_speed: f64,
@@ -104,7 +105,21 @@ impl Neighborhood {
             .chain(world.environment.hazards.iter().map(|h| h.id))
             .collect();
         ids.sort_unstable();
+        // IDs normally grow in a compact range. Share a membership test
+        // between drivers and cap its memory by the live population.
+        // Sparse IDs from imported scenarios still use the sorted list.
+        let words = ids.last().map_or(0, |&id| {
+            (id / 64 + 1).min(ids.len().div_ceil(4) as u64) as usize
+        });
+        let mut live_words = vec![0; words];
+        for &id in &ids {
+            if id / 64 >= words as u64 {
+                break;
+            }
+            live_words[(id / 64) as usize] |= 1 << (id % 64);
+        }
         Self {
+            live_words,
             ids: ids.into(),
             boxes: boxes.into(),
             vehicles,
@@ -120,6 +135,14 @@ impl Neighborhood {
             radius,
             vehicle_speed,
             walk_speed,
+        }
+    }
+
+    pub fn contains_id(&self, id: u64) -> bool {
+        if id / 64 < self.live_words.len() as u64 {
+            self.live_words[(id / 64) as usize] & (1 << (id % 64)) != 0
+        } else {
+            self.ids.binary_search(&id).is_ok()
         }
     }
 

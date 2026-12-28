@@ -1,3 +1,5 @@
+mod project;
+use project::Project;
 mod query;
 mod road;
 mod sim;
@@ -76,13 +78,15 @@ impl Api {
         data: Option<V>,
     ) -> Result<reqwest::Response> {
         let req = self.http.request(method, self.base.join(path)?);
-        let res = if let Some(v) = data {
+        let req = if let Some(v) = data {
             req.json(&v)
         } else {
             req
-        }
-        .send()
-        .await?;
+        };
+        Self::send(req).await
+    }
+    async fn send(req: reqwest::RequestBuilder) -> Result<reqwest::Response> {
+        let res = req.send().await?;
         if !res.status().is_success() {
             return Err(format!("{} {}", res.status(), res.text().await?).into());
         }
@@ -154,79 +158,17 @@ fn xyz(s: &str) -> std::result::Result<[f64; 3], String> {
 fn counts(s: &str) -> std::result::Result<[usize; 2], String> {
     numbers(s, ':')
 }
-#[derive(clap::Subcommand)]
-enum Project {
-    List,
-    New {
-        name: String,
-    },
-    Open {
-        path: Option<String>,
-        #[arg(long)]
-        upload: Option<PathBuf>,
-    },
-    Delete {
-        project_id: Uuid,
-    },
-    Export {
-        #[arg(long,value_parser=["project","xodr"])]
-        format: String,
-        #[arg(long)]
-        out: PathBuf,
-    },
-}
-impl Project {
-    async fn run(self, api: &Api) -> Result<V> {
-        match self {
-            Self::List => api.get("projects").await,
-            Self::New { name } => api.post("projects", json!({"blank":{"name":name}})).await,
-            Self::Open { path, upload } => {
-                let data = match (path, upload) {
-                    (Some(p), None) => json!({"path":p}),
-                    (None, Some(file)) => {
-                        let text = fs::read_to_string(&file)?;
-                        if file
-                            .extension()
-                            .is_some_and(|x| x.eq_ignore_ascii_case("xodr"))
-                        {
-                            json!({"xodr":text})
-                        } else {
-                            json!({"project":serde_json::from_str::<V>(&text)?})
-                        }
-                    }
-                    _ => return Err("Provide a server path or --upload FILE".into()),
-                };
-                api.post("projects", data).await
-            }
-            Self::Delete { project_id } => api.delete(&format!("projects/{project_id}")).await,
-            Self::Export { format, out } => {
-                let res = api
-                    .request(
-                        Method::GET,
-                        &format!("{}/export/{format}", api.project().await?),
-                        None,
-                    )
-                    .await?;
-                let mut warnings = json!([]);
-                let data = if format == "xodr" {
-                    let doc = res.json::<V>().await?;
-                    warnings = doc["warnings"].clone();
-                    doc["xml"]
-                        .as_str()
-                        .ok_or("Missing XML")?
-                        .as_bytes()
-                        .to_vec()
-                } else {
-                    res.bytes().await?.to_vec()
-                };
-                fs::write(&out, &data)?;
-                Ok(json!({"path":out,"bytes":data.len(),"warnings":warnings}))
-            }
-        }
-    }
-}
 async fn run(cli: Cli) -> Result<V> {
     let opt = cli.options;
+    if let Action::Project(Project::Pack {
+        source,
+        out,
+        assets_dir,
+        require_scene,
+    }) = cli.action
+    {
+        return project::pack(source, out, assets_dir, require_scene).await;
+    }
     let url = opt
         .server
         .clone()

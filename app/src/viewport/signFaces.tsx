@@ -7,7 +7,7 @@ export function staticFace(s: SignalMarker3D): SignFace | undefined {
     if (s.dynamic || s.stop_line) return
     return s.sign ?? undefined
 }
-type Face = SignFace | { kind: 'walk' | 'wait' }
+type Face = SignFace | { kind: 'walk' | 'wait' | 'give_way_cn' | 'cycle_lamp' }
 const cache = new Map<string, { texture: CanvasTexture; users: number }>()
 
 function artwork(face: Face) {
@@ -46,9 +46,14 @@ function artwork(face: Face) {
             polygon(8, 232, red)
             text('STOP', 155, white)
             break
+        case 'give_way_cn':
         case 'yield':
             polygon(3, 256, red)
             polygon(3, 178, white)
+            if (face.kind === 'give_way_cn') {
+                ctx.translate(0, -14)
+                text('让', 117, '#16191d')
+            }
             break
         case 'speed_limit':
         case 'end_speed_limit':
@@ -102,15 +107,21 @@ function artwork(face: Face) {
                 for (let i = -2; i <= 2; i++) ctx.fillRect(62 * i - 19, 139, 38, 15)
             }
             break
+        case 'cycle_lamp':
         case 'cycle_path':
         case 'keep_right':
         case 'straight_only':
-            polygon(96, 256, white)
-            polygon(96, 242, '#165aaa')
+            if(face.kind==='cycle_lamp'){
+                polygon(64,256,'#06090d')
+                ctx.scale(1.19,1.19)
+            }else{
+                polygon(96, 256, white)
+                polygon(96, 242, '#165aaa')
+            }
             ctx.fillStyle = white
-            if (face.kind === 'cycle_path') {
+            if (face.kind === 'cycle_path' || face.kind === 'cycle_lamp') {
                 ctx.strokeStyle = white
-                ctx.lineWidth = 16
+                ctx.lineWidth = face.kind==='cycle_lamp'?23:16
                 ctx.lineJoin = 'round'
                 for (const x of [-108, 108]) {
                     ctx.beginPath()

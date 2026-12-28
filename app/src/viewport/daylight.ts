@@ -2,10 +2,15 @@ import { type PerspectiveCamera, DirectionalLight, MathUtils, Vector3 } from 'th
 import { CSMShadowNode } from 'three/addons/csm/CSMShadowNode.js'
 import type { LightingQuality } from '@/store/preferences'
 
+// Shadow cameras see both normal stage objects (layer zero) and simplified
+// casters. Street, picking and mirror cameras stay on the normal layer.
+export const shadowOnly = 3
+
 export function sunlight(quality: LightingQuality) {
     const light = new DirectionalLight()
     const shadow = light.shadow
     light.castShadow = quality !== 'performance'
+    shadow.camera.layers.enable(shadowOnly)
     const resolution = quality === 'ultra' ? 3072 : 2048
     shadow.mapSize.set(resolution, resolution)
     Object.assign(shadow.camera, {

@@ -1,4 +1,7 @@
 use super::*;
+use crate::network::lane_permissions::MERGE_BUFFER_M;
+use crate::simulation::LaneChange;
+use crate::simulation::lane_change::shared_spacing;
 
 struct Obstruction {
     id: u64,
@@ -8,6 +11,79 @@ struct Obstruction {
 }
 
 impl World {
+    // A late second merge may no longer have room to stagger the two
+    // queues. Give the crossing stream its gap before entering the middle
+    // lane. Keep the bus's full sweep so its front stays clear of the
+    // lane beyond. Include other drivers already taking the same space.
+    fn blocks_next_queue(
+        &self,
+        car: &Vehicle,
+        change: LaneChange,
+        occupants: &LaneOccupants,
+    ) -> bool {
+        let length = car.dimensions(self.config).0;
+        if length <= 6. {
+            return false;
+        }
+        let Some(next) = self.next_merge(car, change.target_lane) else {
+            return false;
+        };
+        let run = change.sweep() + car.speed * change.signal_lead_s + MERGE_BUFFER_M;
+        if car.s_along_lane + run <= next.wait {
+            return false;
+        }
+        let source = &self.network().driving_lanes[car.lane_index];
+        let other = &self.network().driving_lanes[next.target];
+        let at = source.parallel_station(other, car.s_along_lane);
+        let end = source.parallel_station(other, car.s_along_lane + run);
+        let horizon = change.signal_lead_s + change.duration_s;
+        let params = self.traffic_model_params();
+        let crossing = &occupants[next.target];
+        // A stationary queue on the far side may itself be waiting to
+        // merge into this middle lane. Until its leader commits, even a
+        // full throttle launch cannot carry that queue past its last
+        // legal start. Projecting through the line can lock three queues
+        // together. Once committed it also occupies the middle lane,
+        // where the live gap reservation takes precedence.
+        let waiting_at = if car.stopped_s >= 1. {
+            crossing
+                .iter()
+                .filter_map(|&(id, s, speed)| {
+                    if speed >= 0.01 || s >= at {
+                        return None;
+                    }
+                    let other = self.vehicle_by_id(id)?;
+                    if other.stopped_s < 1.
+                        || other.lane_index != next.target
+                        || other.lane_change.is_some()
+                        || other.planned_change(self.network()) != Some(change.target_lane)
+                    {
+                        return None;
+                    }
+                    let window = self.map.lane_permissions.deadline(
+                        self.network(),
+                        other.motor_trip()?.remaining(),
+                        other.merge_target(),
+                    )?;
+                    Some((s, s.max(window.last_start)))
+                })
+                .max_by(|a, b| a.0.total_cmp(&b.0))
+        } else {
+            None
+        };
+        crossing.iter().any(|&(id, s, speed)| {
+            let gap = self.center_clearance(length, id) + params.min_gap_m;
+            let mut reach = s + speed * horizon + 0.5 * params.max_accel * horizon * horizon;
+            if let Some((head, limit)) = waiting_at
+                && s <= head
+                && speed < 0.01
+            {
+                reach = reach.min(limit);
+            }
+            s - end < gap && reach - at > -gap
+        })
+    }
+
     // A skewed wreck can obstruct both lanes, including an externally
     // controlled vehicle whose last assigned lane no longer matches its pose.
     fn obstructions(&self) -> Result<Vec<Obstruction>, CoreError> {
@@ -221,22 +297,42 @@ impl World {
                 {
                     let station = change.target_station(&self.map.network, vehicle.s_along_lane);
                     let horizon = change.signal_lead_s + change.duration_s;
-                    let margin = vehicle.dimensions(self.config).0
-                        + driver_parameters(self.traffic_model_params(), vehicle.driver_profile)
+                    let length = vehicle.dimensions(self.config).0;
+                    let min_gap =
+                        driver_parameters(self.traffic_model_params(), vehicle.driver_profile)
                             .min_gap_m;
-                    let unsafe_gap = |s: f64, v: f64| {
+                    let margin = length + min_gap;
+                    let unsafe_gap = |id: u64, s: f64, v: f64| {
                         let gap = s - station;
                         let projected = gap + (v - vehicle.speed) * horizon;
-                        gap.abs() < margin || projected * gap.signum() < margin
+                        let body = self.center_clearance(length, id);
+                        let required = if gap < 0.
+                            && v < 0.01
+                            && vehicle.speed < 0.01
+                            && occupants[lane.index].iter().any(|&(i, at, _)| {
+                                i == id && vehicle.s_along_lane - at >= body + min_gap - 0.01
+                            }) {
+                            shared_spacing(
+                                lane,
+                                &self.map.network.driving_lanes[change.target_lane],
+                                vehicle.s_along_lane,
+                                body,
+                                min_gap,
+                            )
+                        } else {
+                            body + min_gap
+                        };
+                        gap.abs().min(projected * gap.signum()) < required
                     };
                     if occupants[change.target_lane]
                         .iter()
-                        .any(|&(_, s, v)| unsafe_gap(s, v))
+                        .any(|&(id, s, v)| unsafe_gap(id, s, v))
+                        || (native && self.blocks_next_queue(&vehicle, change, &occupants))
                         || self.external_ego().is_some_and(|ego| {
                             self.map
                                 .surface_near(ego.pose.position)
                                 .is_some_and(|(lane, s)| {
-                                    lane == change.target_lane && unsafe_gap(s, ego.speed)
+                                    lane == change.target_lane && unsafe_gap(ego.id, s, ego.speed)
                                 })
                         })
                         || blocks.iter().any(|b| {
@@ -253,7 +349,7 @@ impl World {
                 if vehicle.lane_change.is_some()
                     && let Some((route, gain)) = proposal
                 {
-                    vehicle.trip.as_mut().unwrap().propose_change(
+                    vehicle.motor_trip_mut().unwrap().propose_change(
                         route,
                         gain,
                         self.scenario.event_time,

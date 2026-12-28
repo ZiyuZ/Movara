@@ -12,16 +12,28 @@ pub(crate) fn validate_axis(r: &AuthoredRoad) -> Result<[(f64, f64); 2], CoreErr
     };
     let standard = |lanes: &[crate::model::AuthoredLane], sign: i32| {
         let outer = lanes.len() - usize::from(section::has_walk(lanes));
-        let bike = outer > 0 && lanes[outer - 1].lane_type == "biking";
-        (r.roundabout || outer <= 4 + usize::from(bike))
+        let strip = lanes[..outer]
+            .last()
+            .map(|l| l.lane_type.as_str())
+            .filter(|kind| matches!(*kind, "biking" | "shoulder"));
+        // An optional buffer can protect either a cycleway or a sidewalk
+        // from long vehicles on a bend. It is never a driving lane.
+        let inside = outer - usize::from(strip.is_some());
+        let border = inside >= 2 && lanes[inside - 1].lane_type == "border";
+        let motor = inside - usize::from(border);
+        (r.roundabout || motor <= crate::MAX_DRIVING_LANES)
             && lanes.iter().enumerate().all(|(i, l)| {
                 let walk = i + 1 == lanes.len() && section::has_walk(lanes);
                 l.id == sign * (i as i32 + 1)
                     && l.lane_type
                         == if walk {
                             "sidewalk"
-                        } else if bike && i + 1 == outer {
-                            "biking"
+                        } else if i + 1 == outer
+                            && let Some(kind) = strip
+                        {
+                            kind
+                        } else if border && i + 1 == inside {
+                            "border"
                         } else {
                             "driving"
                         }
@@ -64,7 +76,7 @@ pub(crate) fn validate_axis(r: &AuthoredRoad) -> Result<[(f64, f64); 2], CoreErr
         return Err(invalid(format!("Road {} is not a local road axis", r.id)));
     }
     for l in s.left.iter().chain(&s.right) {
-        let expected = section::widths(&section::controls(&l.widths), r.length)?;
+        let expected = section::widths(&l.lane_type, &section::controls(&l.widths), r.length)?;
         if !expected
             .iter()
             .zip(&l.widths)
@@ -238,6 +250,44 @@ pub(super) fn divided_axes(
 }
 
 impl Axis {
+    pub fn median(&self, forward: &AuthoredRoad) -> AuthoredRoad {
+        let mut median = forward.clone();
+        let (sn, cs) = self.heading.sin_cos();
+        for g in &mut median.geometries {
+            g.x -= sn * self.half;
+            g.y += cs * self.half;
+        }
+        median
+    }
+
+    pub fn reverse_station(
+        &self,
+        station: f64,
+        median: &AuthoredRoad,
+        reverse: &AuthoredRoad,
+    ) -> Result<f64, CoreError> {
+        let (sn, cs) = self.heading.sin_cos();
+        let other = reverse.length - station;
+        if station <= 0. || station >= median.length || other <= 0. || other >= reverse.length {
+            return Err(invalid(
+                "Move the crossing away from the end of the divided road",
+            ));
+        }
+        let p = median.eval_reference_line(station)?;
+        let q = reverse.eval_reference_line(other)?;
+        if (q.position.x - p.position.x + sn * self.half)
+            .hypot(q.position.y - p.position.y - cs * self.half)
+            > 0.05
+            || (q.position.z - p.position.z).abs() > 1e-5
+            || (q.heading - p.heading).cos() > -1. + 1e-6
+        {
+            return Err(invalid(
+                "Align both carriageways and their elevations at the crossing",
+            ));
+        }
+        Ok(other)
+    }
+
     pub fn crossings(
         &self,
         road: &AuthoredRoad,
@@ -245,12 +295,8 @@ impl Axis {
         roads: &[&AuthoredRoad],
     ) -> Result<Vec<Hit>, CoreError> {
         let reverse = roads[self.reverse];
-        let mut median = forward.clone();
+        let median = self.median(forward);
         let (sn, cs) = self.heading.sin_cos();
-        for g in &mut median.geometries {
-            g.x -= sn * self.half;
-            g.y += cs * self.half;
-        }
         let mut hits = crossings(road, &median)?;
         // A branch may terminate on the near inner edge, at the median,
         // or on its far edge. Project its endpoint tangent onto the median.
@@ -289,25 +335,8 @@ impl Axis {
             if angle.sin().abs() < 45_f64.to_radians().sin() - 1e-8 {
                 return Err(invalid("Cross roads at an angle of at least 45°"));
             }
-            let other = reverse.length - station;
-            if station <= 0. || station >= forward.length || other <= 0. || other >= reverse.length
-            {
-                return Err(invalid(
-                    "Move the crossing away from the end of the divided road",
-                ));
-            }
+            let other = self.reverse_station(station, &median, reverse)?;
             let p = median.eval_reference_line(station)?;
-            let q = reverse.eval_reference_line(other)?;
-            if (q.position.x - p.position.x + sn * self.half)
-                .hypot(q.position.y - p.position.y - cs * self.half)
-                > 0.05
-                || (q.position.z - p.position.z).abs() > 1e-5
-                || (q.heading - p.heading).cos() > -1. + 1e-6
-            {
-                return Err(invalid(
-                    "Align both carriageways and their elevations at the crossing",
-                ));
-            }
             // Keep the authored endpoint station for the three-way topology,
             // but measure curb setbacks from the centre of the median.
             let median_offset = (p.position.x - approach.position.x) * heading.cos()
@@ -323,4 +352,31 @@ impl Axis {
         }
         Ok(result)
     }
+}
+
+#[test]
+fn an_apron_between_the_last_motor_lane_and_the_walkway_is_not_a_motor_lane() {
+    let mut road = crate::straight_road(1, [0., 0.], [100., 0.], true).unwrap();
+    let mut buffer = lane(-2, true);
+    buffer.lane_type = "border".into();
+    buffer.widths[0].a = 1.24;
+    let side = &mut road.lane_sections[0].right;
+    side[1].id = -3;
+    side.insert(1, buffer.clone());
+    validate_axis(&road).unwrap();
+    assert_eq!(section::counts(&road), [1, 1]);
+    let right = &road.lane_sections[0].right;
+    assert_eq!(
+        section::carriageway(right, 20.),
+        right[0].widths[0].a + 1.24
+    );
+    // Neither an island by itself nor a border between motor lanes
+    // is a conventional outer strip.
+    let side = &mut road.lane_sections[0].right;
+    side[2].id = -4;
+    side.insert(2, lane(-3, true));
+    assert!(validate_axis(&road).is_err());
+    buffer.id = -1;
+    road.lane_sections[0].right = vec![buffer];
+    assert!(validate_axis(&road).is_err());
 }

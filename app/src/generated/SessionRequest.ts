@@ -2,4 +2,13 @@
 import type { Mode } from "./Mode";
 import type { ScenarioConfig } from "./ScenarioConfig";
 
-export type SessionRequest = { project_id: string, plan_index?: number | null, scenario?: ScenarioConfig | null, mode?: Mode | null, dt?: number | null, };
+export type SessionRequest = { project_id: string, plan_index?: number | null,
+/**
+ * Keep a realtime session at tick zero until the operator is ready.
+ */
+start_paused?: boolean | null,
+/**
+ * Hold a realtime clock while no client is connected. This is independent
+ * of operator pause. Omit for unattended simulations and API sessions.
+ */
+wait_for_client?: boolean | null, scenario?: ScenarioConfig | null, mode?: Mode | null, dt?: number | null, };

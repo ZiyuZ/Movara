@@ -314,16 +314,22 @@ export function RoadOverlay({ editor, center }: { editor: RoadEditor; center: Ve
                     setPoints(anchors)
                     return
                 }
+                const corridor = {
+                    start: anchors[0],
+                    end: point,
+                    lanes: opts.highwayLanes,
+                    width: opts.highwayWidth,
+                    median: opts.median,
+                }
                 ed.submit([
-                    {
-                        kind: 'create_highway',
-                        start: anchors[0],
-                        end: point,
-                        lanes: opts.highwayLanes,
-                        width: opts.highwayWidth,
-                        median: opts.median,
-                        shoulder: opts.shoulder,
-                    },
+                    opts.urban
+                        ? {
+                              ...corridor,
+                              kind: 'create_divided_street',
+                              cycleway: opts.cycleway,
+                              sidewalk: opts.sidewalk,
+                          }
+                        : { ...corridor, kind: 'create_highway', shoulder: opts.shoulder },
                 ])
                 clear()
             } else if (tool === 'ramp' && road && station !== undefined) {
@@ -361,6 +367,7 @@ export function RoadOverlay({ editor, center }: { editor: RoadEditor; center: Ve
                     setPoints(anchors)
                     return
                 }
+                const id = ed.state?.next_road_id
                 ed.submit([
                     {
                         kind: 'draw_road',
@@ -371,12 +378,11 @@ export function RoadOverlay({ editor, center }: { editor: RoadEditor; center: Ve
                         counts: [opts.right, opts.left],
                         target: null,
                     },
-                    ...(opts.template && ed.state?.next_road_id
-                        ? sectionEdits(
-                              { ...opts.template, crossing: opts.crossing },
-                              ed.state.next_road_id,
-                          )
-                        : []),
+                    ...(id && opts.template
+                        ? sectionEdits({ ...opts.template, crossing: opts.crossing }, id)
+                        : id && opts.autoShoulder
+                          ? [{ kind: 'auto_shoulders' as const, id, width: 1.8 }]
+                          : []),
                 ])
                 clear()
             } else if (tool === 'ring') {
@@ -404,6 +410,7 @@ export function RoadOverlay({ editor, center }: { editor: RoadEditor; center: Ve
                             {
                                 station,
                                 side: opts.boardSide,
+                                validity: [],
                                 kph: opts.face === 'speed_limit' ? opts.kph : null,
                                 ...(opts.face === 'speed_limit' || opts.face === 'end_speed_limit'
                                     ? {}
@@ -529,7 +536,8 @@ export function RoadOverlay({ editor, center }: { editor: RoadEditor; center: Ve
     const ghost = points.map((p) => local(p))
     if (cursor && (tool === 'draw' || tool === 'highway' || extending))
         ghost.push(local(cursor.point))
-    const verge = o.median / 2 + o.highwayLanes * o.highwayWidth + o.shoulder
+    const carriageway = o.median / 2 + o.highwayLanes * o.highwayWidth
+    const verge = carriageway + (o.urban ? o.cycleway + o.sidewalk : o.shoulder)
     const draft = ghost.length === 3 ? arc(ghost) : ghost
     function draw(path: Vector3[], width = 2, color = '#009ba5') {
         return <DraftLine points={path} width={width} color={color} />
@@ -613,7 +621,16 @@ export function RoadOverlay({ editor, center }: { editor: RoadEditor; center: Ve
                                   : -3.5 * o.right,
                         ),
                     )}
-                    {draw(draft, 1, '#db9514')}
+                    {tool === 'highway' &&
+                        [-1, 1].map((side) => (
+                            <group key={side}>
+                                {draw(edge((side * o.median) / 2), 1, '#db9514')}
+                                {draw(edge(side * carriageway), 1)}
+                                {o.urban &&
+                                    draw(edge(side * (carriageway + o.cycleway)), 1, '#42ab72')}
+                            </group>
+                        ))}
+                    {tool !== 'highway' && draw(draft, 1, '#db9514')}
                 </>
             )}
             {tool === 'ring' && cursor && (

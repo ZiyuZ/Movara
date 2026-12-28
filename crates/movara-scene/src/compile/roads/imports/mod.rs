@@ -14,7 +14,7 @@ pub(super) use segments::{attach, check_approach_space, clipped, trim_dividers};
 use std::collections::BTreeMap;
 
 /// The automatic junction solver uses plan-view lines and minor arcs, with
-/// driving lanes numbered from the centre and optional shoulders and sidewalks.
+/// driving lanes numbered from the centre, shoulders, a cycle lane and a sidewalk.
 pub fn can_intersect_import(road: &AuthoredRoad) -> bool {
     if road.temporary_lanes.is_some() || road.lane_sections.is_empty() {
         return false;
@@ -30,7 +30,16 @@ pub fn can_intersect_import(road: &AuthoredRoad) -> bool {
             }
             match l.lane_type.as_str() {
                 "driving" if driving && !l.bidirectional() && l.forward(road) == (l.id < 0) => {}
-                "shoulder" => driving = false,
+                // The cycle track may sit behind a physical separation
+                // strip, including on an imported divided carriageway.
+                "shoulder" | "border" => driving = false,
+                "biking"
+                    if i + 1 == side.len() - usize::from(section::has_walk(side))
+                        && !l.bidirectional()
+                        && l.forward(road) == (l.id < 0) =>
+                {
+                    driving = false;
+                }
                 "sidewalk" if i + 1 == side.len() => {}
                 _ => return false,
             }
@@ -149,7 +158,10 @@ pub(super) fn paint_from(mut mark: RoadMarkSpec, at: f64) -> RoadMarkSpec {
     }
     mark.lines.retain_mut(|l| {
         l.s_offset -= d;
-        if l.s_offset < 0. && !l.explicit && l.length + l.space > 0. {
+        if l.s_offset < 0. && !l.explicit && l.space == 0. {
+            // A continuous offset line resumes immediately after the cut.
+            l.s_offset = 0.;
+        } else if l.s_offset < 0. && !l.explicit && l.length + l.space > 0. {
             l.s_offset = -(-l.s_offset).rem_euclid(l.length + l.space);
         }
         if l.explicit && l.s_offset < 0. {

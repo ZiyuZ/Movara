@@ -1,5 +1,6 @@
 use super::*;
 pub(super) struct SweptObbSafetyFilter<'a> {
+    pub(super) scenery: Option<&'a crate::scenery::StaticIndex>,
     pub(super) footprint: Footprint,
     pub(super) clearance: Footprint,
     pub(super) height: f64,
@@ -10,7 +11,25 @@ pub(super) struct SweptObbSafetyFilter<'a> {
 }
 
 impl SweptObbSafetyFilter<'_> {
+    fn body_pose(&self, vehicle: &Vehicle, mut point: Pose3) -> Pose3 {
+        if !vehicle.is_cyclist()
+            && let Footprint::Rectangle { length, .. } = self.footprint
+        {
+            point.yaw = crate::simulation::steering::rolling_yaw(
+                vehicle.pose,
+                point,
+                vehicle.wheelbase(length),
+            );
+        }
+        point
+    }
     fn blocks(&self, vehicle: &Vehicle, pose: Pose3) -> bool {
+        if self
+            .scenery
+            .is_some_and(|s| s.overlap(pose, self.footprint, self.height).is_some())
+        {
+            return true;
+        }
         let hits = |other: Pose3, footprint, height, clearance| {
             if are_vertically_separated(pose.position.z, self.height, other.position.z, height) {
                 return false;
@@ -83,12 +102,12 @@ impl SweptObbSafetyFilter<'_> {
         for step in 1..=samples {
             let fraction = step as f64 / samples as f64;
             let candidate = pose_at(fraction)?;
-            if self.blocks(vehicle, candidate) {
+            if self.blocks(vehicle, self.body_pose(vehicle, candidate)) {
                 let mut blocked = fraction;
                 for _ in 0..8 {
                     let mid = safe.midpoint(blocked);
                     let candidate = pose_at(mid)?;
-                    if self.blocks(vehicle, candidate) {
+                    if self.blocks(vehicle, self.body_pose(vehicle, candidate)) {
                         blocked = mid;
                     } else {
                         safe = mid;
@@ -116,7 +135,7 @@ impl SweptObbSafetyFilter<'_> {
                 r.advance(d, &network.driving_lanes[lane], s)
                     .apply(&mut pose);
             }
-            Ok(pose)
+            Ok(self.body_pose(vehicle, pose))
         };
         let mut traveled = 0.0;
         let mut previous = (vehicle.lane_index, vehicle.s_along_lane);
@@ -181,6 +200,7 @@ impl World {
             .map(|car| (car.id, body(car, self.config)))
             .collect();
         let safety = SweptObbSafetyFilter {
+            scenery: Some(&self.map.scenery),
             footprint,
             clearance: footprint,
             height,

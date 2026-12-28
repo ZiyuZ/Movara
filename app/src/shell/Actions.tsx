@@ -14,6 +14,7 @@ import { Tooltip, TooltipTrigger, TooltipContent } from '@/components/ui/tooltip
 import {
     CirclePlus,
     Download,
+    FileArchive,
     FilePlus2,
     FolderOpen,
     Keyboard,
@@ -115,9 +116,18 @@ export function Palette({ data }: { data: WorkspaceData }) {
                                 {t('Export project')}
                                 <kbd className="ml-auto">Ctrl S</kbd>
                             </CommandItem>
+                            {!demo && (
+                                <CommandItem
+                                    disabled={data.files.blocked}
+                                    onSelect={run(() => data.files.download('package'))}
+                                >
+                                    <FileArchive />
+                                    {t('Export project package')}
+                                </CommandItem>
+                            )}
                             <CommandItem
                                 disabled={data.files.blocked || !data.active.driving_lanes}
-                                onSelect={run(() => data.files.download(true))}
+                                onSelect={run(() => data.files.download('xodr'))}
                             >
                                 <Download />
                                 {t('Export OpenDRIVE')}
@@ -135,7 +145,24 @@ export function Palette({ data }: { data: WorkspaceData }) {
                         >
                             <Waypoints />
                             <span className="truncate">{project.name}</span>
-                            <code className="ml-auto">r{project.revision}</code>
+                            <code className="ml-auto">
+                                {data.projects.some(
+                                    (candidate) =>
+                                        candidate.project_id !== project.project_id &&
+                                        candidate.name === project.name,
+                                ) && project.project_id.slice(0, 8) + ' · '}
+                                r{project.revision}
+                            </code>
+                        </CommandItem>
+                    ))}
+                    {data.folders.map((item) => (
+                        <CommandItem
+                            key={item.key}
+                            value={`local ${item.key} ${item.title} ${item.description}`}
+                            onSelect={run(() => data.openFolder(item))}
+                        >
+                            <FolderOpen />
+                            {t('Local projects')} · {item.title}
                         </CommandItem>
                     ))}
                     {samples.map((s) => (
@@ -190,14 +217,18 @@ export function Palette({ data }: { data: WorkspaceData }) {
                     {modes.map((mode) => (
                         <CommandItem
                             key={mode}
-                            onSelect={run(() => data.navigate(() => useUI.getState().switchMode(mode)))}
+                            onSelect={run(() =>
+                                data.navigate(() => useUI.getState().switchMode(mode)),
+                            )}
                         >
                             <PanelsTopLeft />
                             {t('Switch to')} <span className="capitalize">{t(mode)}</span>
                         </CommandItem>
                     ))}
                     {(['outline', 'drawer', 'inspector'] as const).map((p) =>
-                        data.empty || data.welcome || (p === 'drawer' && workspace !== 'simulate') ? null : (
+                        data.empty ||
+                        data.welcome ||
+                        (p === 'drawer' && workspace !== 'simulate') ? null : (
                             <CommandItem key={p} onSelect={run(() => toggle(p))}>
                                 {t(p)}
                             </CommandItem>

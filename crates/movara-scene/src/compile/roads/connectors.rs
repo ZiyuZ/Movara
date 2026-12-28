@@ -69,7 +69,9 @@ pub(super) fn control(road: &mut AuthoredRoad, control: Control, start: bool) {
     let count = lanes
         .iter()
         .filter(|l| matches!(l.lane_type.as_str(), "driving" | "biking"))
-        .count();
+        .map(|l| l.id.abs())
+        .max()
+        .unwrap_or_default();
     let (name, code, stripe, line_name) = match control {
         Control::Light => (
             "Traffic light",
@@ -80,8 +82,8 @@ pub(super) fn control(road: &mut AuthoredRoad, control: Control, start: bool) {
         Control::Stop => ("Stop", "206", PavementKind::StopLine, "Stop line"),
         Control::Yield => ("Yield", "205", PavementKind::YieldLine, "Yield line"),
     };
-    let count = count as i32;
     let width = section::carriageway(lanes, s);
+    let country = section::sign_catalogue(road, s);
     road.spec.signals.push(SignalSpec {
         details: Default::default(),
         dependencies: vec![],
@@ -92,13 +94,13 @@ pub(super) fn control(road: &mut AuthoredRoad, control: Control, start: bool) {
         id: format!("{}{}:stop", road.spec.id, suffix),
         name: name.into(),
         s,
-        t: side * (width + 0.75),
+        t: side * (width + section::post_inset(lanes, s, 0.75)),
         z_offset: 0.,
         h_offset: 0.,
         orientation: orientation.into(),
         dynamic: matches!(control, Control::Light),
         signal_type: code.into(),
-        country: "DE".into(),
+        country: country.into(),
         subtype: String::new(),
         value: None,
         unit: None,

@@ -1,6 +1,9 @@
 /target/
 /.cache/
 /.local/
+# User-owned projects, generated assets and distribution packages live outside history.
+/projects/*
+!/projects/README.md
 __pycache__/
 .ruff_cache/
 .rumdl_cache/
