@@ -2,11 +2,15 @@ import { report } from '@/store/notices'
 import { useRef, useState } from 'react'
 import { useWeather } from './WeatherPresets'
 import { useTranslation } from 'react-i18next'
+import { Info } from 'lucide-react'
+import { Button } from '@/components/ui/button'
 import { LiveEvents } from '@/events/LiveEvents'
 import { useWritable } from '@/shell/Interventions'
 import type { WorkspaceData } from '@/shell/useWorkspace'
 import { WeatherFields, WalkingFields } from '@/traffic/Fields'
 import type { EnvironmentState, Frame } from '@/generated'
+import { useUI } from '@/store/uiStore'
+import { recorder } from '@/store/recorder'
 import '@/traffic/traffic.css'
 
 export function ScenarioPanel({
@@ -20,12 +24,36 @@ export function ScenarioPanel({
 }) {
     const { t } = useTranslation()
     const writable = useWritable()
+    const { reviewing, role, faulted } = useUI()
     const query = useWeather(frame.project_id)
     const weather = query.data
     if (!weather) return <p className="p-3">{query.isError ? t('Request failed') : t('Loading')}</p>
 
+    const lockBanner = !writable && (
+        <div className="readonly-banner" role="status">
+            <Info className="size-3.5 shrink-0 text-primary" />
+            <span className="flex-1">
+                {t(
+                    reviewing
+                        ? 'Replay read-only notice'
+                        : role === 'observer'
+                          ? 'Observer read-only notice'
+                          : faulted
+                            ? 'Faulted read-only notice'
+                            : 'Observer read-only notice',
+                )}
+            </span>
+            {reviewing && (
+                <Button size="xs" variant="outline" onClick={recorder.live}>
+                    {t('Return to live')}
+                </Button>
+            )}
+        </div>
+    )
+
     return (
         <div className="traffic-fields">
+            {lockBanner}
             {panel === 'Pedestrians' ? (
                 <fieldset disabled={!writable} inert={!writable}>
                     <LiveWalking key={frame.run_id} data={data} frame={frame} />

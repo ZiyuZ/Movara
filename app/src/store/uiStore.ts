@@ -10,7 +10,7 @@ export const roles = [
     'critical_driver',
 ] as const satisfies readonly ClientRole[]
 export type Workspace = (typeof modes)[number]
-export type Panel = 'outline' | 'inspector' | 'drawer' | 'palette'
+export type Panel = 'outline' | 'inspector' | 'drawer' | 'palette' | 'settings'
 const query = new URLSearchParams(demo ? '' : location.search)
 
 type Layout = Partial<Record<Exclude<Panel, 'palette'>, boolean>>
@@ -26,6 +26,7 @@ interface UI {
     inspector: boolean
     drawer: boolean
     palette: boolean
+    settings: boolean
     trafficDraft: boolean
     projectId?: string
     sessionId?: string
@@ -81,6 +82,7 @@ export const useUI = create<UI>((set, get) => ({
     inspector: window.innerWidth > 760,
     drawer: false,
     palette: false,
+    settings: false,
     trafficDraft: false,
     switchMode: (mode) =>
         set((s) =>
@@ -105,7 +107,7 @@ export const useUI = create<UI>((set, get) => ({
     toggle: (key) => {
         const { mode, layouts } = get()
         const value = !get()[key]
-        if (key === 'palette') return set({ palette: value })
+        if (key === 'palette' || key === 'settings') return set({ [key]: value })
         // Remember explicit toggles only. Automatic reveals and guided tours
         // must not overwrite the user's layout in other modes.
         set({

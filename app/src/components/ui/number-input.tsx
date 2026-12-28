@@ -26,6 +26,9 @@ export function NumberInput({
     const { t } = useTranslation()
     const [draft, show] = useState<string>()
     const [checked, check] = useState(false)
+    const [blurNotice, setBlurNotice] = useState(false)
+    const [scrubbing, setScrubbing] = useState(false)
+    const noticeTimer = useRef<number | undefined>(undefined)
     const editing = useRef<AbortController | null>(null)
     const drag = useRef<{
         id: number
@@ -38,17 +41,24 @@ export function NumberInput({
         Math.min(max, Math.max(min, Number((Math.round(v / step) * step).toFixed(6))))
     const n = draft === undefined ? value : draft.trim() ? Number(draft) : NaN
     const valid = Number.isFinite(n) && n >= min && n <= max
-    const invalid = checked && !valid
+    const invalid = (checked && !valid) || blurNotice
     const guidance = () =>
         max === Number.MAX_SAFE_INTEGER
             ? t('Number minimum', { min })
             : t('Number range', { min: +min.toFixed(6), max: +max.toFixed(6) })
 
-    useEffect(() => () => editing.current?.abort(), [])
+    useEffect(
+        () => () => {
+            editing.current?.abort()
+            clearTimeout(noticeTimer.current)
+        },
+        [],
+    )
     function finish(next?: number) {
         editing.current?.abort()
         editing.current = null
         drag.current = null
+        setScrubbing(false)
         show(undefined)
         check(false)
         if (next !== undefined && snap(next) !== value) set(snap(next))
@@ -81,16 +91,22 @@ export function NumberInput({
             aria-valuemax={max}
             aria-valuenow={valid ? n : value}
             aria-invalid={invalid || undefined}
+            data-scrubbing={scrubbing || undefined}
             title={invalid ? undefined : t('Drag to adjust')}
             disabled={disabled}
             inputMode="decimal"
             value={
                 draft ?? Number(value.toFixed(Math.max(3, String(step).split('.')[1]?.length ?? 0)))
             }
-            onFocus={(ev) => begin(ev.currentTarget)}
+            onFocus={(ev) => {
+                clearTimeout(noticeTimer.current)
+                setBlurNotice(false)
+                begin(ev.currentTarget)
+            }}
             onChange={(ev) => {
                 show(ev.target.value)
                 check(false)
+                setBlurNotice(false)
             }}
             onPointerDown={(ev) => {
                 if (ev.button !== 0 || !ev.isPrimary || document.activeElement === ev.currentTarget)
@@ -113,6 +129,7 @@ export function NumberInput({
                 if (!d || d.id !== ev.pointerId) return
                 const dx = ev.clientX - d.x
                 if (!d.moved && Math.abs(dx) < 4) return
+                if (!d.moved) setScrubbing(true)
                 d.moved = true
                 d.next = snap(
                     d.start +
@@ -150,8 +167,12 @@ export function NumberInput({
             }}
             onBlur={() => {
                 if (!editing.current) return
-                if (!valid && draft !== undefined)
+                if (!valid && draft !== undefined) {
                     notify('warning', t('Number unchanged', { label }) + ' ' + guidance())
+                    setBlurNotice(true)
+                    clearTimeout(noticeTimer.current)
+                    noticeTimer.current = window.setTimeout(() => setBlurNotice(false), 2600)
+                }
                 finish(valid && draft !== undefined ? n : undefined)
             }}
         />

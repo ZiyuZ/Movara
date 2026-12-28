@@ -1,4 +1,5 @@
 import type { Draft } from '@/events/EventEditor'
+import { usePlacement } from '@/events/placement'
 import { useWalk } from './useWalk'
 import { useEffect, useLayoutEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -138,21 +139,35 @@ export function useTraffic(id = '', editing: boolean, revision?: number) {
         },
     })
     useEffect(() => {
-        if (!enabled || dirty || mutation.isPending) return
-        function history(e: KeyboardEvent) {
-            if (
-                !(e.ctrlKey || e.metaKey) ||
-                e.key.toLowerCase() !== 'z' ||
-                (e.target instanceof Element &&
-                    e.target.closest('input,textarea,[contenteditable],[role=dialog]'))
-            )
+        if (!enabled || mutation.isPending) return
+        function onKey(e: KeyboardEvent) {
+            if (e.defaultPrevented || e.isComposing || useUI.getState().palette) return
+            const blocked =
+                'input,textarea,select,[contenteditable],[role=combobox][aria-expanded=true],[role=dialog],[role=alertdialog],[role=menu],[role=listbox]'
+            const inControl =
+                (e.target instanceof Element && e.target.closest(blocked)) ||
+                document.activeElement?.closest(blocked)
+            if (e.key === 'Escape' && !inControl) {
+                if (usePlacement.getState().picking) return
+                if (dirty) {
+                    e.preventDefault()
+                    inspect(draft && index != null ? index : undefined)
+                    return
+                }
+                if (junction != null || index != null || walk.edit || event) {
+                    e.preventDefault()
+                    inspect()
+                }
+                return
+            }
+            if (dirty || !(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'z' || inControl)
                 return
             e.preventDefault()
             if (e.shiftKey ? state?.can_redo : state?.can_undo) save(e.shiftKey)
         }
-        window.addEventListener('keydown', history)
-        return () => window.removeEventListener('keydown', history)
-    }, [enabled, save, state, dirty, mutation.isPending])
+        window.addEventListener('keydown', onKey)
+        return () => window.removeEventListener('keydown', onKey)
+    }, [enabled, save, state, dirty, draft, index, junction, walk.edit, event, mutation.isPending])
     return {
         state,
         walk,

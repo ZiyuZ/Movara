@@ -11,16 +11,16 @@ import {
     Play,
     SkipForward,
     SkipBack,
-    LocateFixed,
     Copy,
     RotateCcw,
+    X,
 } from 'lucide-react'
 import { Switch } from '@/components/ui/switch'
 import { Button } from '@/components/ui/button'
 import type { JunctionTiming, JunctionSignalSnapshot, SignalColor } from '@/generated'
 import { signalCycle, roadState } from '@/api/http'
 import type { WorkspaceData } from '@/shell/useWorkspace'
-import { navigate, selectJunction } from '@/store/camera'
+import { selectJunction } from '@/store/camera'
 import { diagnostic } from '@/i18n'
 import { Choice, TimingFields } from './Fields'
 import { approachLamp, movementColor, sameLane, useSignalPreview } from './signalPreview'
@@ -90,19 +90,6 @@ export function SignalInspector({ data, id, timing }: Props) {
     const copy = copiedTiming()
     return (
         <>
-            <div className="flex items-center justify-between">
-                <strong>
-                    {t('Junction')} {id}
-                </strong>
-                <Button
-                    size="icon-xs"
-                    variant="ghost"
-                    title={t('Focus')}
-                    onClick={() => navigate('focus')}
-                >
-                    <LocateFixed />
-                </Button>
-            </div>
             <Button
                 size="xs"
                 className="w-full"
@@ -491,6 +478,15 @@ export default function SignalStudio({ data, id, timing }: Props) {
                         s
                     </label>
                 )}
+                <Button
+                    size="icon-xs"
+                    variant="ghost"
+                    aria-label={t('Close')}
+                    title={t('Close') + ' · Esc'}
+                    onClick={() => data.traffic.inspect()}
+                >
+                    <X />
+                </Button>
             </header>
             <div className="flex flex-wrap gap-1 items-center mb-1">
                 <span className="mr-1 text-muted-foreground">{t('Phase order')}</span>

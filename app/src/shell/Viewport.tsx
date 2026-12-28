@@ -381,7 +381,13 @@ function Preparation() {
             >
                 <div className="flex items-center justify-between">
                     {t(label)}
-                    <LoaderCircle className="size-3 animate-spin text-muted-foreground" />
+                    <LoaderCircle
+                        className={
+                            active
+                                ? 'size-3 animate-spin text-muted-foreground'
+                                : 'size-3 text-muted-foreground'
+                        }
+                    />
                 </div>
                 <div className="mt-2 flex justify-between font-mono text-[11px] text-muted-foreground">
                     <span>{downloading ? downloadSize(received, total) : ''}</span>

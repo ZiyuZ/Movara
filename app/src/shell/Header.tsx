@@ -40,6 +40,7 @@ import {
     Route,
     Check,
     MonitorPlay,
+    TriangleAlert,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -79,6 +80,38 @@ function Clock() {
                 .join(':')}
             <span>.{String(ms % 1000).padStart(3, '0')}</span>
         </time>
+    )
+}
+
+function RevisionAlert({ data }: { data: WorkspaceData }) {
+    const { t } = useTranslation()
+    const frame = useFrameInfo()
+    const defaultClock = usePreferences((s) => s.clock)
+    const { role, status } = useUI()
+    if (
+        status !== 'connected' ||
+        !frame ||
+        !data.active ||
+        frame.project_id !== data.active.project_id ||
+        frame.revision === data.active.revision
+    )
+        return null
+    return (
+        <div className="revision-alert" role="status">
+            <TriangleAlert />
+            <span>{t('Road updated', { revision: data.active.revision })}</span>
+            {role !== 'observer' && (
+                <Button
+                    size="xs"
+                    variant="outline"
+                    disabled={!data.active.driving_lanes || data.create.isPending}
+                    onClick={() => data.create.mutate(defaultClock)}
+                >
+                    <RotateCcw />
+                    {t('Restart with latest road')}
+                </Button>
+            )}
+        </div>
     )
 }
 
@@ -469,6 +502,7 @@ export function Header({ data }: { data: WorkspaceData }) {
                     {demo && (
                         <Button
                             size="sm"
+                            variant="outline"
                             className="tour-restart"
                             title={t('Replay tour')}
                             aria-label={t('Replay tour')}
@@ -620,7 +654,8 @@ export function Header({ data }: { data: WorkspaceData }) {
                         )}
                     </div>
                     <Transport data={data} />
-                    <div className="flex justify-end items-center gap-1">
+                    <div className="flex justify-end items-center gap-1.5 min-w-0">
+                        <RevisionAlert data={data} />
                         {ui.role !== 'controller' && <small>{t(roleName[ui.role])}</small>}
                         {!demo && (
                             <Hint label={t('Copy driving link')}>

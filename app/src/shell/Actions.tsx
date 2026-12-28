@@ -11,8 +11,24 @@ import {
     CommandItem,
 } from '@/components/ui/command'
 import { Tooltip, TooltipTrigger, TooltipContent } from '@/components/ui/tooltip'
-import { CirclePlus, Download, FilePlus2, FolderOpen, Link2, Map, PanelsTopLeft, Waypoints } from 'lucide-react'
+import {
+    CirclePlus,
+    Download,
+    FilePlus2,
+    FolderOpen,
+    Layers,
+    Link2,
+    Map,
+    Maximize,
+    Moon,
+    PanelsTopLeft,
+    Play,
+    Settings as Gear,
+    Waypoints,
+} from 'lucide-react'
 import { modes, useUI } from '@/store/uiStore'
+import { navigate, setProjection } from '@/store/camera'
+import { chooseTheme, useTheme } from '@/store/theme'
 import { samples, type WorkspaceData } from './useWorkspace'
 
 export function Hint({ label, children }: { label: string; children: ReactElement }) {
@@ -169,6 +185,54 @@ export function Palette({ data }: { data: WorkspaceData }) {
                             </CommandItem>
                         ),
                     )}
+                    {!data.empty && !data.welcome && (
+                        <>
+                            <CommandItem onSelect={run(() => setProjection('auto'))}>
+                                <Layers />
+                                {t('Auto view')}
+                            </CommandItem>
+                            <CommandItem onSelect={run(() => setProjection('2d'))}>
+                                <Map />
+                                {t('Map view')}
+                            </CommandItem>
+                            <CommandItem onSelect={run(() => setProjection('3d'))}>
+                                <Layers />
+                                {t('Street view')}
+                            </CommandItem>
+                            <CommandItem onSelect={run(() => navigate('fit'))}>
+                                <Maximize />
+                                {t('Fit network')}
+                            </CommandItem>
+                        </>
+                    )}
+                    {(workspace === 'simulate' || workspace === 'drive') &&
+                        useUI.getState().status === 'connected' &&
+                        useUI.getState().clock === 'realtime' &&
+                        useUI.getState().role !== 'observer' &&
+                        !useUI.getState().faulted &&
+                        !useUI.getState().reviewing && (
+                            <CommandItem
+                                onSelect={run(() =>
+                                    void data.client.setPaused(!useUI.getState().paused).catch(report),
+                                )}
+                            >
+                                <Play />
+                                {t('Play or pause simulation')}
+                            </CommandItem>
+                        )}
+                    <CommandItem
+                        onSelect={run(() =>
+                            chooseTheme(useTheme.getState().theme === 'dark' ? 'light' : 'dark'),
+                        )}
+                    >
+                        <Moon />
+                        {t('Toggle theme')}
+                    </CommandItem>
+                    <CommandItem onSelect={run(() => useUI.setState({ settings: true }))}>
+                        <Gear />
+                        {t('Open settings')}
+                        <kbd className="ml-auto">Ctrl ,</kbd>
+                    </CommandItem>
                 </CommandGroup>
             </CommandList>
         </CommandDialog>

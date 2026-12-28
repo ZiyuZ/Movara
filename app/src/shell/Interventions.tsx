@@ -63,7 +63,14 @@ export function Takeover({ data, vehicle }: { data: WorkspaceData; vehicle: Enti
             size="xs"
             variant={driving ? 'secondary' : 'default'}
             disabled={disabled}
-            onClick={() => {
+            onMouseDown={(ev) => {
+                // Keep driving keys (Space emergency brake) from activating this button.
+                if (!simulate) ev.preventDefault()
+            }}
+            onClick={(ev) => {
+                // Release focus when entering or leaving manual drive so Space never
+                // accidentally triggers Hand Back in an emergency.
+                ev.currentTarget.blur()
                 if (simulate) {
                     useUI.getState().switchMode('drive')
                     if (driving) return

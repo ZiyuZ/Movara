@@ -33,12 +33,14 @@ import {
     Footprints,
     Folder,
     MapPin,
+    Play,
     Radio,
     Scan,
+    TrafficCone,
     Waypoints,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { OutlineFilter, PanelTitle, Section } from './PanelTools'
+import { ClosePanel, OutlineFilter, PanelTitle, Section } from './PanelTools'
 import { useBackend } from '@/store/preferences'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { useUI } from '@/store/uiStore'
@@ -156,10 +158,15 @@ export function Outline({ data }: { data: WorkspaceData }) {
     const [filter, setFilter] = useState('')
     const q = filter.toLowerCase().trim()
     const projects = data.projects.filter((p) => p.name.toLowerCase().includes(q))
-    const sessions = data.sessions.filter(
-        (s) => s.session_id.includes(q) || t(s.mode).toLowerCase().includes(q) ||
-            data.launches.get(s.session_id)?.toLowerCase().includes(q),
-    )
+    const sessions = data.sessions.filter((s) => {
+        const projectName = data.projects.find((p) => p.project_id === s.project_id)?.name ?? ''
+        return (
+            s.session_id.includes(q) ||
+            t(s.mode).toLowerCase().includes(q) ||
+            projectName.toLowerCase().includes(q) ||
+            data.launches.get(s.session_id)?.toLowerCase().includes(q)
+        )
+    })
     const editor = ui.mode === 'road' || ui.mode === 'traffic'
     const n = data.network.data
     const junctions = Object.keys(data.network.data?.junction_centers ?? {}).filter((id) =>
@@ -199,41 +206,60 @@ export function Outline({ data }: { data: WorkspaceData }) {
                 )}
                 {!editor && (
                     <Section label={t('Sessions')} count={sessions.length} showEmpty>
-                        {sessions.map((s) => (
-                            <Button
-                                key={s.session_id}
-                                variant="ghost"
-                                size="xs"
-                                className="tree"
-                                aria-pressed={
-                                    ui.sessionId === s.session_id && ui.selected === 'session'
-                                }
-                                onClick={() =>
-                                    ui.sessionId === s.session_id
-                                        ? useUI.setState({
-                                              selected: 'session',
-                                              entityId: undefined,
-                                              junctionId: undefined,
-                                          })
-                                        : data.connect(s.session_id)
-                                }
-                            >
-                                <Radio
-                                    className={s.session_id === ui.sessionId ? 'text-primary' : ''}
-                                />
-                                {data.launches.has(s.session_id) ? (
-                                    <span className="session-source" title={data.launches.get(s.session_id)}>
-                                        <span className="truncate">{data.launches.get(s.session_id)}</span>
-                                        <small>{t(s.mode)}<code>{s.session_id.slice(0, 8)}</code></small>
-                                    </span>
-                                ) : (
-                                    <>
-                                        <span className="capitalize">{t(s.mode)}</span>
-                                        <code>{s.session_id.slice(0, 8)}</code>
-                                    </>
-                                )}
-                            </Button>
-                        ))}
+                        {sessions.map((s) => {
+                            const projName = data.projects.find(
+                                (p) => p.project_id === s.project_id,
+                            )?.name
+                            const foreign = !!ui.projectId && s.project_id !== ui.projectId
+                            const launch = data.launches.get(s.session_id)
+                            const headline = launch
+                                ? foreign && projName
+                                    ? `${projName} · ${launch}`
+                                    : launch
+                                : foreign && projName
+                                  ? projName
+                                  : undefined
+                            return (
+                                <Button
+                                    key={s.session_id}
+                                    variant="ghost"
+                                    size="xs"
+                                    className="tree"
+                                    aria-pressed={
+                                        ui.sessionId === s.session_id && ui.selected === 'session'
+                                    }
+                                    onClick={() =>
+                                        ui.sessionId === s.session_id
+                                            ? useUI.setState({
+                                                  selected: 'session',
+                                                  entityId: undefined,
+                                                  junctionId: undefined,
+                                              })
+                                            : data.connect(s.session_id)
+                                    }
+                                >
+                                    <Radio
+                                        className={
+                                            s.session_id === ui.sessionId ? 'text-primary' : ''
+                                        }
+                                    />
+                                    {headline ? (
+                                        <span className="session-source" title={headline}>
+                                            <span className="truncate">{headline}</span>
+                                            <small>
+                                                {t(s.mode)}
+                                                <code>{s.session_id.slice(0, 8)}</code>
+                                            </small>
+                                        </span>
+                                    ) : (
+                                        <>
+                                            <span className="capitalize">{t(s.mode)}</span>
+                                            <code>{s.session_id.slice(0, 8)}</code>
+                                        </>
+                                    )}
+                                </Button>
+                            )
+                        })}
                     </Section>
                 )}
                 {data.active && (
@@ -389,14 +415,28 @@ const ScenarioPanel = lazy(() =>
 export function Inspector({ data }: { data: WorkspaceData }) {
     const { t } = useTranslation()
     const [tab, setTab] = useState('Inspector')
-    useEffect(
-        () =>
-            useCamera.subscribe((current, previous) => {
-                if (current.request !== previous.request && current.target === 'focus')
-                    setTab('Inspector')
-            }),
-        [],
-    )
+    useEffect(() => {
+        const unsubCamera = useCamera.subscribe((current, previous) => {
+            if (current.request !== previous.request && current.target === 'focus')
+                setTab('Inspector')
+        })
+        const unsubUI = useUI.subscribe((current, previous) => {
+            if (current.mode !== 'simulate') return
+            const pickedEntity =
+                current.selected === 'entity' &&
+                (previous.selected !== 'entity' || current.entityId !== previous.entityId)
+            const pickedJunction =
+                current.selected === 'junction' &&
+                (previous.selected !== 'junction' || current.junctionId !== previous.junctionId)
+            const pickedSession =
+                current.selected === 'session' && previous.selected !== 'session'
+            if (pickedEntity || pickedJunction || pickedSession) setTab('Inspector')
+        })
+        return () => {
+            unsubCamera()
+            unsubUI()
+        }
+    }, [])
     const ui = useUI()
     const { mode, junctionId } = ui
     const editor = mode === 'road' || mode === 'traffic'
@@ -425,23 +465,28 @@ export function Inspector({ data }: { data: WorkspaceData }) {
     return (
         <aside>
             {mode === 'simulate' && f ? (
-                <Tabs className="lab-tabs" value={tab} onValueChange={setTab}>
-                    <TabsList variant="line">
-                        {([
-                            ['Inspector', SlidersHorizontal],
-                            ['Weather', CloudSun],
-                            ['Pedestrians', Footprints],
-                            ['Events', ListChecks],
-                        ] as const).map(([key, TabIcon]) => (
-                            <Hint key={key} label={t(key)}>
-                                <TabsTrigger value={key} aria-label={t(key)}>
-                                    <TabIcon />
-                                    <span>{t(key)}</span>
-                                </TabsTrigger>
-                            </Hint>
-                        ))}
-                    </TabsList>
-                </Tabs>
+                <div className="lab-header">
+                    <Tabs className="lab-tabs flex-1 min-w-0" value={tab} onValueChange={setTab}>
+                        <TabsList variant="line">
+                            {(
+                                [
+                                    ['Inspector', 'Inspect', SlidersHorizontal],
+                                    ['Weather', 'Weather', CloudSun],
+                                    ['Pedestrians', 'Walk', Footprints],
+                                    ['Events', 'Events', ListChecks],
+                                ] as const
+                            ).map(([key, shortLabel, TabIcon]) => (
+                                <Hint key={key} label={t(key)}>
+                                    <TabsTrigger value={key} aria-label={t(key)}>
+                                        <TabIcon />
+                                        <span>{t(shortLabel)}</span>
+                                    </TabsTrigger>
+                                </Hint>
+                            ))}
+                        </TabsList>
+                    </Tabs>
+                    <ClosePanel panel="inspector" />
+                </div>
             ) : (
                 <PanelTitle panel="inspector" title={drive ? t('Driving') : t('Inspector')} />
             )}
@@ -601,7 +646,7 @@ export function Inspector({ data }: { data: WorkspaceData }) {
                                     />
                                 </section>
                             ) : (
-                                <p>{t('Participant left the session')}</p>
+                                <p className="px-3.5 py-2">{t('Participant left the session')}</p>
                             )
                         ) : selected === 'junction' && j ? (
                             <section>
@@ -689,6 +734,31 @@ export function Inspector({ data }: { data: WorkspaceData }) {
                                             label={t('Crosswalks')}
                                             value={n?.crosswalks.length ?? '—'}
                                         />
+                                        {mode === 'simulate' &&
+                                            ui.status === 'idle' &&
+                                            p.driving_lanes > 0 &&
+                                            ui.role !== 'observer' && (
+                                                <div className="mt-4 flex flex-col gap-1.5 border-t pt-3">
+                                                    <Button
+                                                        size="xs"
+                                                        disabled={data.create.isPending}
+                                                        onClick={() =>
+                                                            data.create.mutate('realtime')
+                                                        }
+                                                    >
+                                                        <Play />
+                                                        {t('Start simulation')}
+                                                    </Button>
+                                                    <Button
+                                                        size="xs"
+                                                        variant="outline"
+                                                        onClick={() => ui.switchMode('traffic')}
+                                                    >
+                                                        <TrafficCone />
+                                                        {t('Edit traffic plan')}
+                                                    </Button>
+                                                </div>
+                                            )}
                                     </>
                                 )}
                             </section>

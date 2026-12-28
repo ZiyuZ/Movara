@@ -7,7 +7,7 @@ import { useActorFolder, selectActorFolder } from '@/store/actorAssets'
 import { notify } from '@/store/notices'
 import { demo } from '@/wasm/transport'
 import { useGamepad } from '@/store/gamepad'
-import { useEffect, useState, useRef } from 'react'
+import { useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Settings2, Settings as Gear, Info, Monitor, Moon, Sun, SlidersHorizontal, type LucideIcon } from 'lucide-react'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
@@ -134,7 +134,8 @@ function ActorFiles() {
 
 export function Settings() {
     const { t } = useTranslation()
-    const [open, setOpen] = useState(false)
+    const open = useUI((s) => s.settings)
+    const setOpen = (settings: boolean) => useUI.setState({ settings })
     const preference = useTheme((s) => s.preference)
     const pad = useGamepad((s) => s.pad)
     const p = usePreferences()
@@ -145,7 +146,7 @@ export function Settings() {
         function shortcut(e: KeyboardEvent) {
             if ((e.ctrlKey || e.metaKey) && e.code === 'Comma') {
                 e.preventDefault()
-                if (!e.repeat) setOpen((v) => !v)
+                if (!e.repeat) useUI.getState().toggle('settings')
             }
         }
         window.addEventListener('keydown', shortcut)

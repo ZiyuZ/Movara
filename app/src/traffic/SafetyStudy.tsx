@@ -323,6 +323,11 @@ export function SafetyStudy({ id, state, pending }: Props) {
                             )}
                         </div>
                         <div className="max-h-[44vh] overflow-auto">
+                            {rows.length === 0 ? (
+                                <div className="border-b px-4 py-7 text-center text-xs text-muted-foreground">
+                                    {t('Safety study empty')}
+                                </div>
+                            ) : (
                             <table className="trial-table">
                                 <thead>
                                     <tr>
@@ -447,6 +452,7 @@ export function SafetyStudy({ id, state, pending }: Props) {
                                     })}
                                 </tbody>
                             </table>
+                            )}
                         </div>
                         <div className="space-y-1 px-4 py-3 text-xs text-muted-foreground">
                             <div>{t('Study protocol')}</div>

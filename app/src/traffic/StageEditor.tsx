@@ -95,12 +95,14 @@ export function StageEditor(props: Props) {
                 </Button>
             </DialogTrigger>
             {open && (
-                <DialogContent className="sm:max-w-[790px] max-h-[90vh] overflow-y-auto gap-3">
-                    <DialogHeader>
-                        <DialogTitle>
+                <DialogContent className="sm:max-w-[790px] max-h-[90vh] gap-0 overflow-hidden rounded-md p-0">
+                    <DialogHeader className="border-b px-4 py-3 pr-10">
+                        <DialogTitle className="text-sm">
                             {t('Stage matrix')} · {t('Junction')} {props.id}
                         </DialogTitle>
-                        <DialogDescription>{t('Matrix help')}</DialogDescription>
+                        <DialogDescription className="text-xs">
+                            {t('Matrix help')}
+                        </DialogDescription>
                     </DialogHeader>
                     <Matrix
                         key={JSON.stringify([props.project, props.id, props.timing])}
@@ -302,113 +304,115 @@ function Matrix({
         })
     const cycle = stages.reduce((sum, s) => sum + s.green_s + timing.yellow_s + timing.all_red_s, 0)
     return (
-        <div className="stage-matrix">
-            <div className="flex items-center gap-1">
-                <strong>
-                    {t('Stage')} {active + 1}
-                </strong>
-                <Button
-                    size="icon-xs"
-                    variant="outline"
-                    title={t('Move earlier')}
-                    disabled={!active}
-                    onClick={() => move(active - 1)}
-                >
-                    <ChevronLeft />
-                </Button>
-                <Button
-                    size="icon-xs"
-                    variant="outline"
-                    title={t('Move later')}
-                    disabled={active === stages.length - 1}
-                    onClick={() => move(active + 1)}
-                >
-                    <ChevronRight />
-                </Button>
-                <Button
-                    size="xs"
-                    variant="outline"
-                    disabled={stages.length >= 8}
-                    onClick={() => insert(blank(Math.max(timing.min_green_s, 10)))}
-                >
-                    <Plus />
-                    {t('Add stage')}
-                </Button>
-                <Button
-                    size="xs"
-                    variant="ghost"
-                    disabled={stages.length >= 8}
-                    onClick={() => insert(structuredClone(stage))}
-                >
-                    <Copy />
-                    {t('Copy stage')}
-                </Button>
-                <Button
-                    size="xs"
-                    variant="ghost"
-                    disabled={stages.length <= 2}
-                    onClick={() => {
-                        select(Math.max(0, active - 1))
-                        set(stages.toSpliced(active, 1))
-                    }}
-                >
-                    <Trash2 />
-                    {t('Delete stage')}
-                </Button>
-                <code className="ml-auto">{cycle.toFixed(1)} s</code>
+        <div className="stage-matrix flex min-h-0 flex-col">
+            <div className="max-h-[70vh] overflow-y-auto px-4 py-3">
+                <div className="flex items-center gap-1">
+                    <strong>
+                        {t('Stage')} {active + 1}
+                    </strong>
+                    <Button
+                        size="icon-xs"
+                        variant="outline"
+                        title={t('Move earlier')}
+                        disabled={!active}
+                        onClick={() => move(active - 1)}
+                    >
+                        <ChevronLeft />
+                    </Button>
+                    <Button
+                        size="icon-xs"
+                        variant="outline"
+                        title={t('Move later')}
+                        disabled={active === stages.length - 1}
+                        onClick={() => move(active + 1)}
+                    >
+                        <ChevronRight />
+                    </Button>
+                    <Button
+                        size="xs"
+                        variant="outline"
+                        disabled={stages.length >= 8}
+                        onClick={() => insert(blank(Math.max(timing.min_green_s, 10)))}
+                    >
+                        <Plus />
+                        {t('Add stage')}
+                    </Button>
+                    <Button
+                        size="xs"
+                        variant="ghost"
+                        disabled={stages.length >= 8}
+                        onClick={() => insert(structuredClone(stage))}
+                    >
+                        <Copy />
+                        {t('Copy stage')}
+                    </Button>
+                    <Button
+                        size="xs"
+                        variant="ghost"
+                        disabled={stages.length <= 2}
+                        onClick={() => {
+                            select(Math.max(0, active - 1))
+                            set(stages.toSpliced(active, 1))
+                        }}
+                    >
+                        <Trash2 />
+                        {t('Delete stage')}
+                    </Button>
+                    <code className="ml-auto">{cycle.toFixed(1)} s</code>
+                </div>
+                <div className="overflow-x-auto mt-2">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>{t('Phase order')}</th>
+                                {stages.map((_, i) => (
+                                    <td key={i} data-selected={active === i}>
+                                        <Button
+                                            size="xs"
+                                            variant="ghost"
+                                            aria-pressed={active === i}
+                                            onClick={() => select(i)}
+                                        >
+                                            {t('Stage')} {i + 1}
+                                        </Button>
+                                    </td>
+                                ))}
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <th>{t('Green seconds')}</th>
+                                {stages.map((s, i) => (
+                                    <td key={i} data-selected={i === active}>
+                                        <NumberInput
+                                            label={t('Green seconds') + ' ' + (i + 1)}
+                                            min={timing.min_green_s}
+                                            max={90}
+                                            step={0.1}
+                                            value={s.green_s}
+                                            set={(green_s) => {
+                                                set(stages.with(i, { ...s, green_s }))
+                                                select(i)
+                                            }}
+                                        />
+                                    </td>
+                                ))}
+                            </tr>
+                            {rows('through', directions)}
+                            {rows('left', directions)}
+                            {rows('walk', ['Walk NS', 'Walk EW'])}
+                        </tbody>
+                    </table>
+                </div>
             </div>
-            <div className="overflow-x-auto my-2">
-                <table>
-                    <thead>
-                        <tr>
-                            <th>{t('Phase order')}</th>
-                            {stages.map((_, i) => (
-                                <td key={i} data-selected={active === i}>
-                                    <Button
-                                        size="xs"
-                                        variant="ghost"
-                                        aria-pressed={active === i}
-                                        onClick={() => select(i)}
-                                    >
-                                        {t('Stage')} {i + 1}
-                                    </Button>
-                                </td>
-                            ))}
-                        </tr>
-                    </thead>
-                    <tbody>
-                        <tr>
-                            <th>{t('Green seconds')}</th>
-                            {stages.map((s, i) => (
-                                <td key={i} data-selected={i === active}>
-                                    <NumberInput
-                                        label={t('Green seconds') + ' ' + (i + 1)}
-                                        min={timing.min_green_s}
-                                        max={90}
-                                        step={0.1}
-                                        value={s.green_s}
-                                        set={(green_s) => {
-                                            set(stages.with(i, { ...s, green_s }))
-                                            select(i)
-                                        }}
-                                    />
-                                </td>
-                            ))}
-                        </tr>
-                        {rows('through', directions)}
-                        {rows('left', directions)}
-                        {rows('walk', ['Walk NS', 'Walk EW'])}
-                    </tbody>
-                </table>
-            </div>
-            <div className="flex gap-2 items-center">
+            <div className="flex gap-2 items-center border-t px-4 py-2.5">
                 <p
                     role="status"
                     className={'mr-auto ' + (error ? 'text-destructive' : 'text-muted-foreground')}
                 >
                     {error || t(validated === stages ? 'Cycle checked' : 'Checking cycle')}
                 </p>
-                <Button size="xs" variant="ghost" onClick={close}>
+                <Button size="xs" variant="outline" onClick={close}>
                     {t('Cancel')}
                 </Button>
                 <Button

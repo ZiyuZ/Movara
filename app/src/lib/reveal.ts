@@ -2,6 +2,18 @@ import type { LayoutEdit } from '@/generated'
 
 export const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)')
 
+export function skipReveal() {
+    if (!current) return
+    const transition = current
+    current = undefined
+    delete document.documentElement.dataset.reveal
+    try {
+        transition.skipTransition()
+    } catch {
+        // Already finished or skipped.
+    }
+}
+
 // Snapshot the workspace once, leaving camera motion and simulation frames live.
 // The old layer falls away in drawing order. No readback from the 3D canvas.
 export async function reveal(update: () => void, edits?: LayoutEdit[]) {
@@ -38,3 +50,9 @@ export async function reveal(update: () => void, edits?: LayoutEdit[]) {
     await transition.updateCallbackDone
 }
 let current: ViewTransition | undefined
+
+if (typeof window !== 'undefined') {
+    window.addEventListener('pointerdown', () => {
+        if (current && document.documentElement.dataset.reveal === 'fade') skipReveal()
+    }, { capture: true, passive: true })
+}

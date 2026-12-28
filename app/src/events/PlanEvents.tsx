@@ -2,45 +2,59 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Plus, Workflow, ChevronDown, ChevronUp } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { Section } from '@/shell/PanelTools'
+import { Hint } from '@/shell/Actions'
 import type { WorkspaceData } from '@/shell/useWorkspace'
 import type { ScenarioEvent } from '@/generated'
 import { sameTrafficVersion } from '@/api/http'
 import { EventEditor } from './EventEditor'
 import { condition, due, effect, newEvent, rename, unique } from './model'
 
-type Props = { data: WorkspaceData }
-export function PlanEvents({ data }: Props) {
+type Props = { data: WorkspaceData; filter?: string }
+export function PlanEvents({ data, filter = '' }: Props) {
     const { t } = useTranslation()
     const { plan, event, openEvent, pending } = data.traffic
     if (!plan) return null
+    const list = filter
+        ? plan.events.filter(
+              (v) =>
+                  v.id.toLowerCase().includes(filter) ||
+                  t(effect(v.action)).toLowerCase().includes(filter),
+          )
+        : plan.events
     return (
-        <>
-            <h4>
-                {t('Experiment events')} · {plan.events.length}
-                <span />
-                <Button
-                    size="icon-xs"
-                    variant="ghost"
-                    aria-label={t('New event')}
-                    disabled={pending}
-                    onClick={() =>
-                        openEvent(
-                            newEvent(
-                                unique(
-                                    t('Event'),
-                                    plan.events.map((v) => v.id),
+        <Section
+            label={t('Experiment events')}
+            count={list.length}
+            actions={
+                <Hint label={t('New event')}>
+                    <Button
+                        size="icon-xs"
+                        variant="ghost"
+                        aria-label={t('New event')}
+                        disabled={pending}
+                        onClick={() =>
+                            openEvent(
+                                newEvent(
+                                    unique(
+                                        t('Event'),
+                                        plan.events.map((v) => v.id),
+                                    ),
+                                    { AtTime: { time_s: 10 } },
                                 ),
-                                { AtTime: { time_s: 10 } },
-                            ),
-                            true,
-                        )
-                    }
-                >
-                    <Plus />
-                </Button>
-            </h4>
-            {!plan.events.length && <div className="field-note px-3">{t('Plan events note')}</div>}
-            {plan.events.map((v) => (
+                                true,
+                            )
+                        }
+                    >
+                        <Plus />
+                    </Button>
+                </Hint>
+            }
+        >
+            {!list.length && (
+                <div className="empty">{t(filter ? 'No matches' : 'Plan events note')}</div>
+            )}
+            {list.map((v) => (
                 <Button
                     className="tree"
                     key={v.id}
@@ -56,7 +70,7 @@ export function PlanEvents({ data }: Props) {
                     </span>
                 </Button>
             ))}
-        </>
+        </Section>
     )
 }
 export function PlanEventEditor({ data }: Props) {

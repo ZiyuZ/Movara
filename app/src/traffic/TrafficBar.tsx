@@ -1,5 +1,5 @@
 import { useUI } from '@/store/uiStore'
-import { ChevronRight, Layers, Play, Undo2, Redo2 } from 'lucide-react'
+import { ChevronRight, Layers, Play, Undo2, Redo2, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Hint } from '@/shell/Actions'
 import type { WorkspaceData } from '@/shell/useWorkspace'
@@ -8,7 +8,8 @@ import { Separator } from '@/components/ui/separator'
 
 export function TrafficBar({ data }: { data: WorkspaceData }) {
     const { t } = useTranslation()
-    const { state, plan, save, pending, dirty } = data.traffic
+    const inspectorOpen = useUI((s) => s.inspector)
+    const { state, plan, save, pending, dirty, inspect } = data.traffic
     return (
         <div className="bar subbar trafficbar">
             <div className="flex min-w-0 items-center gap-1">
@@ -45,13 +46,26 @@ export function TrafficBar({ data }: { data: WorkspaceData }) {
                 )}
             </div>
             {dirty ? (
-                <Button
-                    size="xs"
-                    variant="outline"
-                    onClick={() => useUI.setState({ inspector: true })}
-                >
-                    {t('Review pending draft')}
-                </Button>
+                <div className="flex items-center gap-1.5">
+                    {inspectorOpen ? (
+                        <span className="text-xs text-muted-foreground">
+                            {t('Draft active in inspector')}
+                        </span>
+                    ) : (
+                        <Button
+                            size="xs"
+                            variant="outline"
+                            onClick={() => useUI.setState({ inspector: true })}
+                        >
+                            {t('Review pending draft')}
+                        </Button>
+                    )}
+                    <Button size="xs" variant="outline" onClick={() => inspect()}>
+                        <X />
+                        {t('Discard draft')}
+                        <kbd>Esc</kbd>
+                    </Button>
+                </div>
             ) : (
                 <Button
                     size="xs"

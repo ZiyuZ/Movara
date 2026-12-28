@@ -1,4 +1,4 @@
-import { PanelTitle } from '@/shell/PanelTools'
+import { OutlineFilter, PanelTitle, Section } from '@/shell/PanelTools'
 import { InitialVehicles } from './InitialVehicles'
 import { SafetyStudy } from './SafetyStudy'
 import { CurbStops } from './CurbStops'
@@ -7,14 +7,32 @@ import { SignalInspector } from './SignalStudio'
 import { PlanEvents, PlanEventEditor } from '@/events/PlanEvents'
 import { WalkFields } from './WalkFields'
 import { PlanOptions } from './PlanOptions'
-import { useRef } from 'react'
-import { Copy, Plus, Trash2, Footprints, Route, TrafficCone, Layers, MapPin } from 'lucide-react'
+import { useRef, useState } from 'react'
+import {
+    ArrowLeft,
+    Copy,
+    Footprints,
+    Layers,
+    LocateFixed,
+    MapPin,
+    Plus,
+    Route,
+    TrafficCone,
+    Trash2,
+} from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { flowKey } from './useTraffic'
 import type { LaneKey, PlannedFlow } from '@/generated'
 import { Hint } from '@/shell/Actions'
 import type { WorkspaceData } from '@/shell/useWorkspace'
 import { Button } from '@/components/ui/button'
+import {
+    Dialog,
+    DialogContent,
+    DialogDescription,
+    DialogFooter,
+    DialogTitle,
+} from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { selectJunction, navigate } from '@/store/camera'
 import { diagnostic } from '@/i18n'
@@ -58,16 +76,30 @@ function Action({
 export function TrafficOutline({ data }: Props) {
     const { t } = useTranslation()
     const deletedAt = useRef(-Infinity)
+    const [filter, setFilter] = useState('')
+    const [confirmDelete, setConfirmDelete] = useState(false)
     const { state, plan, inspect, save, index, stage, junction, flow, pending } = data.traffic
     if (!state || !plan)
         return (
             <aside>
-                <PanelTitle panel="outline" title={t('Traffic planning')} />
+                <PanelTitle panel="outline" title={t('Outline')} />
             </aside>
         )
     const { plans, active } = state.plans
     const { walk } = data.traffic
     const walkers = plan.population.walkers
+    const q = filter.toLowerCase().trim()
+    const match = (s: string) => !q || s.toLowerCase().includes(q)
+    const filteredPlans = plans
+        .map((p, i) => ({ plan: p, i }))
+        .filter(({ plan: p }) => match(p.name))
+    const filteredFlows = plan.flows
+        .map((f, i) => ({ flow: f, i }))
+        .filter(({ flow: f }) => match(`${lane(f.entry)} ${lane(f.exit)} ${f.name}`))
+    const filteredWalkers = walkers.filter((w) => match(w.name))
+    const filteredTimings = Object.keys(state.timings).filter((id) =>
+        match(`${t('Junction')} ${id}`),
+    )
     const addWalk = () => {
         let n = 1
         const prefix = t('Pedestrian route') + ' '
@@ -100,155 +132,214 @@ export function TrafficOutline({ data }: Props) {
     }
     return (
         <aside>
-            <PanelTitle panel="outline" title={data.active?.name ?? t('Traffic planning')} />
-            <div className="overflow-auto flex-1 plans inert:opacity-55" inert={data.traffic.dirty}>
-                <h4>
-                    {t('Plans')}
-                    <span />
-                    <Action
-                        label={t('New plan')}
-                        icon={Plus}
-                        disabled={pending}
-                        onClick={() => add(false)}
-                    />
-                    <Action
-                        label={t('Duplicate plan')}
-                        icon={Copy}
-                        disabled={pending}
-                        onClick={() => add(true)}
-                    />
-                    <Action
-                        label={t('Delete plan')}
-                        icon={Trash2}
-                        disabled={plans.length < 2 || pending}
-                        onClick={() => {
-                            inspect()
-                            save((s) => ({
-                                plans: s.plans.filter((_, i) => i !== active),
-                                active: Math.max(0, active - 1),
-                            }))
-                        }}
-                    />
-                </h4>
-                {plans.map((p, i) => (
+            <PanelTitle panel="outline" title={t('Outline')} />
+            <OutlineFilter label={t('Filter traffic outline')} value={filter} onChange={setFilter} />
+            {data.traffic.dirty && (
+                <div className="draft-banner" role="status">
+                    <span className="truncate">{t('Draft active in inspector')}</span>
                     <Button
-                        variant="ghost"
-                        key={i}
-                        className="tree"
                         size="xs"
-                        aria-pressed={
-                            active === i &&
-                            !flow &&
-                            !walk.edit &&
-                            !data.traffic.event &&
-                            junction == null
-                        }
-                        onClick={() => {
-                            inspect()
-                            if (active !== i) save((s) => ({ ...s, active: i }))
-                        }}
+                        variant="ghost"
+                        onClick={() => inspect()}
                     >
-                        <Layers />
-                        <span className="truncate">{p.name}</span>
-                        {i === active && <span className="ml-auto text-primary">●</span>}
+                        {t('Discard draft')}
                     </Button>
-                ))}
-                <h4>
-                    {t('OD flows')} · {plan.flows.length}
-                    <span />
-                    <Action
-                        label={t('Add flow')}
-                        disabled={!state.entries.length || !state.exits.length}
-                        icon={Plus}
-                        onClick={createFlow}
-                    />
-                </h4>
-                {plan.flows.map((f, i) => (
-                    <div key={flowKey(f)} className="flex items-center">
+                </div>
+            )}
+            <div className="overflow-auto flex-1 plans inert:opacity-55" inert={data.traffic.dirty}>
+                <Section
+                    label={t('Plans')}
+                    count={filteredPlans.length}
+                    actions={
+                        <>
+                            <Action
+                                label={t('New plan')}
+                                icon={Plus}
+                                disabled={pending}
+                                onClick={() => add(false)}
+                            />
+                            <Action
+                                label={t('Duplicate plan')}
+                                icon={Copy}
+                                disabled={pending}
+                                onClick={() => add(true)}
+                            />
+                            <Action
+                                label={t('Delete plan')}
+                                icon={Trash2}
+                                disabled={plans.length < 2 || pending}
+                                onClick={() => setConfirmDelete(true)}
+                            />
+                        </>
+                    }
+                >
+                    {filteredPlans.map(({ plan: p, i }) => (
                         <Button
                             variant="ghost"
-                            className="tree min-w-0 flex-1"
+                            key={i}
+                            className="tree"
                             size="xs"
-                            data-tour="flow"
-                            aria-pressed={index === i}
-                            onClick={() => inspect(i)}
-                        >
-                            <Route />
-                            <span className="truncate">
-                                {lane(f.entry)} → {lane(f.exit)}
-                            </span>
-                            <span className="ml-auto font-mono">{f.rate}</span>
-                        </Button>
-                        <Action
-                            label={t('Delete flow')}
-                            icon={Trash2}
-                            disabled={pending}
+                            aria-pressed={
+                                active === i &&
+                                !flow &&
+                                !walk.edit &&
+                                !data.traffic.event &&
+                                junction == null
+                            }
                             onClick={() => {
-                                // A fast response can slide another row under the second click.
-                                const now = performance.now()
-                                if (pending || now - deletedAt.current < 450) return
-                                deletedAt.current = now
-                                const target = flowKey(f)
                                 inspect()
-                                data.traffic.update((p) => ({
-                                    ...p,
-                                    flows: p.flows.filter((v) => flowKey(v) !== target),
+                                if (active !== i) save((s) => ({ ...s, active: i }))
+                            }}
+                        >
+                            <Layers />
+                            <span className="truncate">{p.name}</span>
+                            {i === active && <span className="ml-auto text-primary">●</span>}
+                        </Button>
+                    ))}
+                </Section>
+                <Section
+                    label={t('OD flows')}
+                    count={filteredFlows.length}
+                    actions={
+                        <Action
+                            label={t('Add flow')}
+                            disabled={!state.entries.length || !state.exits.length}
+                            icon={Plus}
+                            onClick={createFlow}
+                        />
+                    }
+                >
+                    {filteredFlows.map(({ flow: f, i }) => (
+                        <div key={flowKey(f)} className="flex items-center">
+                            <Button
+                                variant="ghost"
+                                className="tree min-w-0 flex-1"
+                                size="xs"
+                                data-tour="flow"
+                                aria-pressed={index === i}
+                                onClick={() => inspect(i)}
+                            >
+                                <Route />
+                                <span className="truncate">
+                                    {lane(f.entry)} → {lane(f.exit)}
+                                </span>
+                                <span className="ml-auto font-mono">{f.rate}</span>
+                            </Button>
+                            <Action
+                                label={t('Delete flow')}
+                                icon={Trash2}
+                                disabled={pending}
+                                onClick={() => {
+                                    // A fast response can slide another row under the second click.
+                                    const now = performance.now()
+                                    if (pending || now - deletedAt.current < 450) return
+                                    deletedAt.current = now
+                                    const target = flowKey(f)
+                                    inspect()
+                                    data.traffic.update((p) => ({
+                                        ...p,
+                                        flows: p.flows.filter((v) => flowKey(v) !== target),
+                                    }))
+                                }}
+                            />
+                        </div>
+                    ))}
+                    {!filteredFlows.length && (
+                        <div className="empty">{t(q ? 'No matches' : 'No OD flows')}</div>
+                    )}
+                </Section>
+                <Section
+                    label={t('Pedestrian routes')}
+                    count={filteredWalkers.length}
+                    actions={
+                        <Action
+                            label={t('Add pedestrian route')}
+                            icon={Plus}
+                            disabled={pending || !data.network.data?.sidewalks.length}
+                            onClick={addWalk}
+                        />
+                    }
+                >
+                    {filteredWalkers.map((w) => (
+                        <Button
+                            key={w.name}
+                            variant="ghost"
+                            size="xs"
+                            className="tree"
+                            aria-pressed={walk.edit?.original?.name === w.name}
+                            onClick={() => {
+                                inspect()
+                                walk.begin(state.version, w.name, w)
+                            }}
+                        >
+                            <Footprints />
+                            <span className="truncate">{w.name}</span>
+                            {w.schedule && (
+                                <span className="ml-auto font-mono">{w.schedule.rate}/h</span>
+                            )}
+                        </Button>
+                    ))}
+                    {!filteredWalkers.length && (
+                        <div className="empty">
+                            {t(q ? 'No matches' : 'No pedestrian routes')}
+                        </div>
+                    )}
+                </Section>
+                <PlanEvents data={data} filter={q} />
+                <Section label={t('Signalized junctions')} count={filteredTimings.length}>
+                    {filteredTimings.map((id) => (
+                        <Button
+                            variant="ghost"
+                            className="tree"
+                            size="xs"
+                            key={id}
+                            aria-pressed={junction === Number(id)}
+                            onClick={() => selectJunction(Number(id))}
+                            onDoubleClick={() => navigate('focus')}
+                        >
+                            <TrafficCone />
+                            {t('Junction')} {id}
+                        </Button>
+                    ))}
+                    {!filteredTimings.length && (
+                        <div className="empty">
+                            {t(q ? 'No matches' : 'No signalized junctions')}
+                        </div>
+                    )}
+                </Section>
+            </div>
+            <Dialog open={confirmDelete} onOpenChange={setConfirmDelete}>
+                <DialogContent className="sm:max-w-sm gap-3 p-4">
+                    <DialogTitle>{t('Delete plan?')}</DialogTitle>
+                    <DialogDescription>
+                        {t('Delete plan warning', { name: plan.name })}
+                    </DialogDescription>
+                    <DialogFooter>
+                        <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => setConfirmDelete(false)}
+                        >
+                            {t('Cancel')}
+                        </Button>
+                        <Button
+                            size="sm"
+                            variant="destructive"
+                            disabled={plans.length < 2 || pending}
+                            onClick={() => {
+                                setConfirmDelete(false)
+                                inspect()
+                                save((s) => ({
+                                    plans: s.plans.filter((_, i) => i !== active),
+                                    active: Math.max(0, active - 1),
                                 }))
                             }}
-                        />
-                    </div>
-                ))}
-                {!plan.flows.length && (
-                    <p className="px-3 py-1 text-muted-foreground">{t('No OD flows')}</p>
-                )}
-                <h4>
-                    {t('Pedestrian routes')} · {walkers.length}
-                    <span />
-                    <Action
-                        label={t('Add pedestrian route')}
-                        icon={Plus}
-                        disabled={pending || !data.network.data?.sidewalks.length}
-                        onClick={addWalk}
-                    />
-                </h4>
-                {walkers.map((w) => (
-                    <Button
-                        key={w.name}
-                        variant="ghost"
-                        size="xs"
-                        className="tree"
-                        aria-pressed={walk.edit?.original?.name === w.name}
-                        onClick={() => {
-                            inspect()
-                            walk.begin(state.version, w.name, w)
-                        }}
-                    >
-                        <Footprints />
-                        <span className="truncate">{w.name}</span>
-                        {w.schedule && (
-                            <span className="ml-auto font-mono">{w.schedule.rate}/h</span>
-                        )}
-                    </Button>
-                ))}
-                <PlanEvents data={data} />
-                <h4>
-                    {t('Signalized junctions')} · {Object.keys(state.timings).length}
-                </h4>
-                {Object.keys(state.timings).map((id) => (
-                    <Button
-                        variant="ghost"
-                        className="tree"
-                        size="xs"
-                        key={id}
-                        aria-pressed={junction === Number(id)}
-                        onClick={() => selectJunction(Number(id))}
-                        onDoubleClick={() => navigate('focus')}
-                    >
-                        <TrafficCone />
-                        {t('Junction')} {id}
-                    </Button>
-                ))}
-            </div>
+                        >
+                            {t('Delete plan')}
+                        </Button>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
         </aside>
     )
 }
@@ -357,6 +448,7 @@ export function TrafficInspector({ data }: Props) {
     const e = data.traffic
     const { plan, state, flow, junction } = e
     const timing = junction != null && state?.timings[junction]
+    const subview = !!(e.event || e.walk.edit || flow || junction != null)
     return (
         <aside>
             <PanelTitle
@@ -371,6 +463,33 @@ export function TrafficInspector({ data }: Props) {
                           ? t('Junction') + ' ' + junction
                           : t('Traffic plan')}
             />
+            {subview && plan && (
+                <div className="inspector-back">
+                    <Button
+                        size="xs"
+                        variant="ghost"
+                        className="min-w-0 justify-start px-1.5"
+                        onClick={() => data.navigate(() => e.inspect())}
+                    >
+                        <ArrowLeft />
+                        <span className="truncate">
+                            {t('Back to plan')} · {plan.name}
+                        </span>
+                    </Button>
+                    {junction != null && (
+                        <Hint label={t('Focus selection')}>
+                            <Button
+                                size="icon-xs"
+                                variant="ghost"
+                                aria-label={t('Focus selection')}
+                                onClick={() => navigate('focus')}
+                            >
+                                <LocateFixed />
+                            </Button>
+                        </Hint>
+                    )}
+                </div>
+            )}
             <div className="traffic-fields flex-1 overflow-auto">
                 {e.error && <p>{diagnostic(e.error)}</p>}
                 {state &&

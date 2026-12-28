@@ -107,7 +107,12 @@ function WiperControl() {
     }, [])
     return (
         <Hint label={t('Cycle wipers')}>
-            <Button variant="ghost" size="xs" onClick={cycleWipers}>
+            <Button
+                variant="ghost"
+                size="xs"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={cycleWipers}
+            >
                 {t('Wipers')} · {t(mode)}
             </Button>
         </Hint>
@@ -220,19 +225,26 @@ export function DriveHud({ data }: { data: WorkspaceData }) {
                     {t(actorLabel)}{' '}
                     <bdi>#{vehicle.id}</bdi>
                 </span>
-                {!manual && switches.map(([Icon, label, next]) => next && (
-                    <Hint key={label} label={t(label)}>
-                        <Button
-                            size="icon-xs"
-                            aria-label={t(label)}
-                            variant="ghost"
-                            onClick={() => {
-                                selectEntity(next.id)
-                                if (view !== 'hood') changeView('chase')
-                            }}
-                        >
-                            <Icon />
-                        </Button>
+                {switches.map(([Icon, label, next]) => next && (
+                    <Hint
+                        key={label}
+                        label={manual ? t('Hand back to switch participant') : t(label)}
+                    >
+                        <span>
+                            <Button
+                                size="icon-xs"
+                                aria-label={t(label)}
+                                variant="ghost"
+                                disabled={manual}
+                                onMouseDown={(e) => e.preventDefault()}
+                                onClick={() => {
+                                    selectEntity(next.id)
+                                    if (view !== 'hood') changeView('chase')
+                                }}
+                            >
+                                <Icon />
+                            </Button>
+                        </span>
                     </Hint>
                 ))}
             </div>
@@ -288,6 +300,7 @@ export function DriveHud({ data }: { data: WorkspaceData }) {
                 type="single"
                 size="sm"
                 value={view === 'ortho' ? 'perspective' : view}
+                onMouseDown={(e) => e.preventDefault()}
                 onValueChange={(v) => {
                     if (v === 'chase' || v === 'hood' || v === 'perspective') changeView(v)
                 }}
@@ -306,6 +319,7 @@ export function DriveHud({ data }: { data: WorkspaceData }) {
                             aria-label={t('Rear-view mirrors')}
                             aria-pressed={mirror}
                             className={mirror ? 'bg-accent text-primary' : ''}
+                            onMouseDown={(e) => e.preventDefault()}
                             onClick={() => usePreferences.setState({ rearMirror: !mirror })}
                         >
                             <RectangleHorizontal />

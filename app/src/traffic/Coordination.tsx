@@ -238,12 +238,15 @@ export function Coordination({ data, id }: { data: WorkspaceData; id: number }) 
                     {t('Signal coordination')}
                 </Button>
             </DialogTrigger>
-            <DialogContent className="sm:max-w-[850px] max-h-[90vh] overflow-y-auto gap-3">
-                <DialogHeader>
-                    <DialogTitle>{t('Signal coordination')}</DialogTitle>
-                    <DialogDescription>{t('Corridor help')}</DialogDescription>
+            <DialogContent className="sm:max-w-[850px] max-h-[90vh] gap-0 overflow-hidden rounded-md p-0">
+                <DialogHeader className="border-b px-4 py-3 pr-10">
+                    <DialogTitle className="text-sm">{t('Signal coordination')}</DialogTitle>
+                    <DialogDescription className="text-xs">
+                        {t('Corridor help')}
+                    </DialogDescription>
                 </DialogHeader>
-                <div className="coordination">
+                <div className="coordination flex min-h-0 flex-col">
+                    <div className="max-h-[70vh] overflow-auto px-4 py-3">
                     <div className="grid grid-cols-[1.5fr_1fr] gap-4 mb-3">
                         <Choice
                             label={t('Corridor')}
@@ -372,8 +375,9 @@ export function Coordination({ data, id }: { data: WorkspaceData; id: number }) 
                             )}
                         </p>
                     )}
-                    <div className="flex justify-end gap-1 mt-3">
-                        <Button size="xs" variant="ghost" onClick={() => show(false)}>
+                    </div>
+                    <div className="flex justify-end gap-2 border-t px-4 py-2.5">
+                        <Button size="xs" variant="outline" onClick={() => show(false)}>
                             {t('Cancel')}
                         </Button>
                         <Button size="xs" disabled={pending || !changed} onClick={apply}>

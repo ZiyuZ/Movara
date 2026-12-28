@@ -76,11 +76,11 @@ body:has(.demo-handoff) .demo-examples { display: flex; }
 }
 
 .titlebar .tour-restart[data-slot='button'] {
-    height: 29px;
+    height: 26px;
     flex: none;
-    padding: 0 11px;
-    font-weight: 600;
-    font-size: 12.5px;
+    padding: 0 9px;
+    font-weight: 550;
+    font-size: 12px;
 }
 .tour-invite { padding: 20px 22px; }
 .tour-eyebrow {
@@ -253,8 +253,13 @@ body:has(.demo-handoff) .demo-examples { display: flex; }
     .titlebar .tour-restart[data-slot='button'] { padding: 0 7px; }
 }
 @media (max-width: 1150px) {
+    .titlebar .brand a {
+        margin-left: 4px;
+        padding-left: 8px;
+        border-left: 1px solid var(--border);
+    }
     .titlebar .brand a span { display: none; }
-    .titlebar .brand a svg { display: block; width: 16px; height: 16px; }
+    .titlebar .brand a svg { display: block; width: 15px; height: 15px; }
 }
 @media (max-width: 959px) {
     .titlebar .tour-restart span { display: none; }

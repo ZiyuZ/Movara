@@ -176,3 +176,34 @@
         flex-direction: column;
     }
 }
+.inspector-back {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+    padding: 4px 6px;
+    background: var(--card);
+    border-bottom: 1px solid var(--border);
+}
+.inspector-back > button:first-child {
+    flex: 1;
+    color: var(--heading);
+}
+.draft-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    margin: 0 10px 6px;
+    padding: 4px 4px 4px 8px;
+    border-radius: 4px;
+    border: 1px solid color-mix(in srgb, var(--primary) 35%, var(--border));
+    background: var(--selection);
+    color: var(--selected-text);
+    font-size: 11px;
+}
+.draft-banner button {
+    height: 20px;
+    padding-inline: 6px;
+    font-size: 11px;
+}

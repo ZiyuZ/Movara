@@ -100,16 +100,16 @@ export function RoadOutline({ data }: Props) {
     const junctions = state?.junctions.filter((j) => match(j.id + ' ' + t('Junction'))) ?? []
     return (
         <aside>
-            <PanelTitle panel="outline" title={data.active?.name ?? t('Outline')}>
+            <PanelTitle panel="outline" title={t('Outline')}>
                 {state && <code>r{state.revision}</code>}
             </PanelTitle>
             <OutlineFilter label={t('Search roads and junctions')} value={text} onChange={search} />
-            {error && <p>{diagnostic(error)}</p>}
+            {error && <p className="px-3 py-2 text-destructive">{diagnostic(error)}</p>}
             {state && (
                 <div className="plans flex-1 overflow-auto">
                     <ReferencePanel key={data.active?.project_id} editor={data.road} />
                     {text && !roads.length && !junctions.length && (
-                        <p className="py-2">{t('No matches')}</p>
+                        <p className="px-3 py-2">{t('No matches')}</p>
                     )}
                     <Section label={t('Roads')} count={roads.length}>
                         {roads.map((r) => (
@@ -237,30 +237,41 @@ function Profile({
         ])
         apply(next)
     }
+    const heights = points.map(([, z]) => z)
+    const minZ = Math.min(...heights)
+    const maxZ = Math.max(...heights)
+    const zSummary =
+        Math.abs(maxZ - minZ) < 0.01
+            ? `${minZ.toFixed(1)} m`
+            : `${minZ.toFixed(1)}–${maxZ.toFixed(1)} m`
     return (
-        <>
-            <h4>
-                {t('Elevation profile')}
+        <details>
+            <summary>
+                <span>{t('Elevation profile')}</span>
+                <small className="ml-auto">{zSummary}</small>
+            </summary>
+            <div className="flex items-center justify-end gap-1 pb-1">
                 <Button
-                    size="icon-xs"
-                    variant="ghost"
+                    size="xs"
+                    variant="outline"
                     aria-pressed={editor.profileOpen}
                     aria-label={t('Expand profile')}
                     onClick={() => editor.showProfile(!editor.profileOpen)}
                 >
                     <Maximize2 />
+                    {t('Expand profile')}
                 </Button>
                 <Button
-                    variant="ghost"
+                    variant="outline"
                     size="icon-xs"
-                    className="ml-auto"
                     aria-label={t('Add elevation point')}
+                    title={t('Add elevation point')}
                     disabled={span < 2e-6}
                     onClick={insert}
                 >
                     <Plus />
                 </Button>
-            </h4>
+            </div>
             <ProfileChart editor={editor} key={editor.state?.revision} />
             <div className="profile-row text-muted-foreground">
                 <span>{t('Station')}</span>
@@ -300,7 +311,7 @@ function Profile({
                     </div>
                 )
             })}
-        </>
+        </details>
     )
 }
 function RoadProperties({ editor, road: r }: { editor: RoadEditor; road: RoadSummary }) {
@@ -362,15 +373,6 @@ function RoadProperties({ editor, road: r }: { editor: RoadEditor; road: RoadSum
                         }}
                     />
                 </label>
-                <Alignment editor={editor} road={r} />
-                {r.ramp_available && <Ramp editor={editor} />}
-                {!r.imported && !r.roundabout && (
-                    <>
-                        <Templates editor={editor} road={r} />
-                        <SpeedBoards editor={editor} road={r} />
-                        <Stencils editor={editor} road={r} />
-                    </>
-                )}
                 <h4>{t('Cross section')}</h4>
                 <fieldset data-tour="section" disabled={r.imported}>
                     {!r.roundabout && (
@@ -503,7 +505,8 @@ function RoadProperties({ editor, road: r }: { editor: RoadEditor; road: RoadSum
                 )}
                 {!r.imported && !r.roundabout && (
                     <>
-                        <div className="flex gap-1 my-1">
+                        <h4>{t('Geometry and topology')}</h4>
+                        <div className="flex flex-wrap gap-1 my-1">
                             <Button
                                 size="xs"
                                 variant="outline"
@@ -520,19 +523,32 @@ function RoadProperties({ editor, road: r }: { editor: RoadEditor; road: RoadSum
                             >
                                 {t('Extend end')}
                             </Button>
+                            <Button
+                                size="xs"
+                                variant="outline"
+                                disabled={editor.pending}
+                                onClick={() => editor.setTool('split')}
+                            >
+                                <Scissors />
+                                {t('Split road')}
+                            </Button>
                         </div>
+                    </>
+                )}
+                <Alignment editor={editor} road={r} />
+                {r.profile && <Profile guide={r.profile} road={r} editor={editor} />}
+                {r.ramp_available && <Ramp editor={editor} />}
+                {!r.imported && !r.roundabout && (
+                    <>
+                        <Templates editor={editor} road={r} />
                         <Walkways editor={editor} road={r} />
-
                         <LaneProfiles key={r.id} editor={editor} road={r} />
                         <details>
                             <summary>{t('Lane markings')}</summary>
                             <Markings key={editor.state?.revision} road={r} editor={editor} />
                         </details>
-                    </>
-                )}
-                {r.profile && <Profile guide={r.profile} road={r} editor={editor} />}
-                {!r.imported && !r.roundabout && (
-                    <>
+                        <SpeedBoards editor={editor} road={r} />
+                        <Stencils editor={editor} road={r} />
                         <details>
                             <summary>{t('Lane transition')}</summary>
                             <div className="flex gap-1">
@@ -570,21 +586,19 @@ function RoadProperties({ editor, road: r }: { editor: RoadEditor; road: RoadSum
                                 {t('Pick interval')}
                             </Button>
                         </details>
-                        <Button size="xs" variant="outline" onClick={() => editor.setTool('split')}>
-                            <Scissors />
-                            {t('Split road')}
-                        </Button>
                     </>
                 )}
-                <Button
-                    size="xs"
-                    className="text-destructive"
-                    variant="ghost"
-                    onClick={editor.remove}
-                >
-                    <Trash2 />
-                    {t('Delete road')}
-                </Button>
+                <div className="mt-4 border-t border-border pt-3">
+                    <Button
+                        size="xs"
+                        className="w-full text-destructive hover:bg-destructive/10 hover:text-destructive"
+                        variant="ghost"
+                        onClick={editor.remove}
+                    >
+                        <Trash2 />
+                        {t('Delete road')}
+                    </Button>
+                </div>
             </fieldset>
         </>
     )

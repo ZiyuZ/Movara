@@ -88,8 +88,8 @@ export function Workbench() {
                                 <Separator className="split" disabled={!inspector} />
                                 <Panel
                                     id="inspector"
-                                    defaultSize="268px"
-                                    minSize="210px"
+                                    defaultSize="286px"
+                                    minSize="220px"
                                     maxSize="35%"
                                     onResize={measure('right')}
                                 >

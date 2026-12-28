@@ -97,23 +97,28 @@ export function Section({
     label,
     count,
     children,
+    actions,
     expanded = true,
     showEmpty = false,
 }: {
     label: string
     count: number
     children: ReactNode
+    actions?: ReactNode
     expanded?: boolean
     showEmpty?: boolean
 }) {
     const { t } = useTranslation()
     return (
         <Collapsible defaultOpen={expanded}>
-            <CollapsibleTrigger className="section-label">
-                <ChevronDown />
-                {label}
-                <span>{count}</span>
-            </CollapsibleTrigger>
+            <div className="section-head">
+                <CollapsibleTrigger className="section-label">
+                    <ChevronDown />
+                    <span className="section-name truncate">{label}</span>
+                    <span className="section-count">{count}</span>
+                </CollapsibleTrigger>
+                {actions && <div className="section-actions">{actions}</div>}
+            </div>
             <CollapsibleContent>
                 {!count && showEmpty ? <div className="empty">{t('None')}</div> : children}
             </CollapsibleContent>

@@ -11,6 +11,7 @@ import {
     Trash2,
     Waypoints,
     Milestone,
+    X,
 } from 'lucide-react'
 import { DropdownMenuItem as Item, DropdownMenuSeparator } from '@/components/ui/dropdown-menu'
 import { Button } from '@/components/ui/button'
@@ -57,6 +58,26 @@ export function RoadBar({ data }: Props) {
     const { t } = useTranslation()
     const { state, submit, pending, tool, setTool, options: o, configure, road, remove } = data.road
     const blocked = !state?.editable || pending
+    const subtoolHint =
+        tool === 'board'
+            ? `${t('Board hint')} · ${t(o.boardSide > 0 ? 'Left reverse' : 'Right forward')} · ${o.face === 'speed_limit' ? o.kph + ' km/h' : t(o.face)}`
+            : tool === 'stencil'
+              ? `${t('Click road to place')} · ${o.paintKind === 'other_stencil' ? o.paintText : t(o.paintKind)}`
+              : tool === 'ramp'
+                ? t('Pick ramp station')
+                : tool === 'insert'
+                  ? t('Insert hint')
+                  : tool === 'crosswalk'
+                    ? t('Crossing hint')
+                    : tool === 'split'
+                      ? t('Pick a split point')
+                      : tool === 'taper'
+                        ? t('Pick start and end on the road')
+                        : tool === 'prepend'
+                          ? t('Extend start')
+                          : tool === 'extend'
+                            ? t('Extend end')
+                            : undefined
     return (
         <div className="bar subbar roadbar">
             <div className="flex items-center gap-1">
@@ -117,19 +138,35 @@ export function RoadBar({ data }: Props) {
                         </Button>
                     </Hint>
                 )}
-                {tool === 'board' && (
-                    <span className="text-primary">
-                        {t('Board hint')} · {t(o.boardSide > 0 ? 'Left reverse' : 'Right forward')}{' '}
-                        · {o.face === 'speed_limit' ? o.kph + ' km/h' : t(o.face)}
-                    </span>
+                {subtoolHint && (
+                    <div className="road-subtool" role="status">
+                        <span>{subtoolHint}</span>
+                        {tool === 'crosswalk' && (
+                            <div className="traffic-fields">
+                                <Numeric
+                                    label={t('Crosswalk width')}
+                                    value={o.crossWidth}
+                                    min={0.5}
+                                    max={12}
+                                    step={0.1}
+                                    unit="m"
+                                    set={(v) => configure({ ...o, crossWidth: v })}
+                                />
+                            </div>
+                        )}
+                        <Hint label={t('Esc or right-click to cancel')}>
+                            <Button
+                                size="xs"
+                                variant="outline"
+                                onClick={() => setTool('select')}
+                            >
+                                <X />
+                                {t('Cancel tool')}
+                                <kbd>Esc</kbd>
+                            </Button>
+                        </Hint>
+                    </div>
                 )}
-                {tool === 'stencil' && (
-                    <span className="text-primary">
-                        {t('Click road to place')} ·{' '}
-                        {o.paintKind === 'other_stencil' ? o.paintText : t(o.paintKind)}
-                    </span>
-                )}
-                {tool === 'ramp' && <span className="text-primary">{t('Pick ramp station')}</span>}
                 {tool === 'highway' && (
                     <div className="traffic-fields">
                         <Numeric
@@ -168,29 +205,6 @@ export function RoadBar({ data }: Props) {
                         />
                     </div>
                 )}
-                {tool === 'insert' && <span className="text-primary">{t('Insert hint')}</span>}
-                {tool === 'crosswalk' && (
-                    <>
-                        <span className="text-primary">{t('Crossing hint')}</span>
-                        <div className="traffic-fields">
-                            <Numeric
-                                label={t('Crosswalk width')}
-                                value={o.crossWidth}
-                                min={0.5}
-                                max={12}
-                                step={0.1}
-                                unit="m"
-                                set={(v) => configure({ ...o, crossWidth: v })}
-                            />
-                        </div>
-                    </>
-                )}
-                {tool === 'split' && (
-                    <span className="text-primary">{t('Pick a split point')}</span>
-                )}
-                {tool === 'taper' && (
-                    <span className="text-primary">{t('Pick start and end on the road')}</span>
-                )}
                 {(tool === 'draw' || tool === 'ring') && (
                     <>
                         <Separator orientation="vertical" />
@@ -218,7 +232,7 @@ export function RoadBar({ data }: Props) {
                                     )}
                                     <Button
                                         size="xs"
-                                        variant="ghost"
+                                        variant={o.curve ? 'secondary' : 'outline'}
                                         aria-pressed={o.curve}
                                         onClick={() => configure({ ...o, curve: !o.curve })}
                                     >

@@ -519,6 +519,11 @@ export function WeatherFields({ env, weather, sky }: WeatherProps) {
                     background: `linear-gradient(90deg, transparent ${(100 * env.fog_start_m) / env.fog_visibility_m}%, var(--muted-foreground))`,
                 }}
             />
+            <div className="mb-1 flex justify-between font-mono text-[10.5px] text-muted-foreground">
+                <span>0 m</span>
+                {env.fog_start_m > 0 && <span>{env.fog_start_m} m</span>}
+                <span>{env.fog_visibility_m} m</span>
+            </div>
             <p className="field-note">{t('Fog explanation')}</p>
             <h4>{t('Ground conditions')}</h4>
             <Range

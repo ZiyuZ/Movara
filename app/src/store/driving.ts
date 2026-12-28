@@ -142,6 +142,16 @@ export function keyboard(client: SessionClient) {
         )
     }
     function input(e: KeyboardEvent) {
+        // Prevent Space (Emergency Brake) from accidentally activating a focused
+        // Drive HUD button (e.g., Hand Back) even while paused, loading, or locked.
+        if (
+            e.code === 'Space' &&
+            useUI.getState().mode === 'drive' &&
+            document.activeElement?.closest('.drive-bar button')
+        ) {
+            e.preventDefault()
+            if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+        }
         if (driver === undefined || !bindings.includes(e.code)) return
         if (kind !== 'Pedestrian' && e.code.startsWith('Shift')) return
         if ((kind === 'Cyclist' || kind === 'Pedestrian') && (signals.has(e.code) || e.code === 'KeyR')) return
@@ -331,8 +341,8 @@ export function keyboard(client: SessionClient) {
             schedule()
         })
         document.addEventListener('visibilitychange', focus)
-        window.addEventListener('keydown', input)
-        window.addEventListener('keyup', input)
+        window.addEventListener('keydown', input, { capture: true })
+        window.addEventListener('keyup', input, { capture: true })
         window.addEventListener('blur', release)
         window.addEventListener('pagehide', release)
         window.addEventListener('focusin', focus)
@@ -343,8 +353,8 @@ export function keyboard(client: SessionClient) {
             detach()
             window.removeEventListener('focus', schedule)
             unsubscribe()
-            window.removeEventListener('keydown', input)
-            window.removeEventListener('keyup', input)
+            window.removeEventListener('keydown', input, { capture: true })
+            window.removeEventListener('keyup', input, { capture: true })
             window.removeEventListener('blur', release)
             window.removeEventListener('pagehide', release)
             window.removeEventListener('focusin', focus)
