@@ -16,6 +16,7 @@ import {
     Download,
     FilePlus2,
     FolderOpen,
+    Keyboard,
     Layers,
     Link2,
     Map,
@@ -23,10 +24,13 @@ import {
     Moon,
     PanelsTopLeft,
     Play,
+    Radar,
+    RotateCcw,
     Settings as Gear,
     Waypoints,
 } from 'lucide-react'
 import { modes, useUI } from '@/store/uiStore'
+import { usePreferences } from '@/store/preferences'
 import { navigate, setProjection } from '@/store/camera'
 import { chooseTheme, useTheme } from '@/store/theme'
 import { samples, type WorkspaceData } from './useWorkspace'
@@ -203,6 +207,16 @@ export function Palette({ data }: { data: WorkspaceData }) {
                                 <Maximize />
                                 {t('Fit network')}
                             </CommandItem>
+                            {workspace === 'drive' && (
+                                <CommandItem
+                                    onSelect={run(() =>
+                                        usePreferences.setState((p) => ({ drivePip: !p.drivePip })),
+                                    )}
+                                >
+                                    <Radar />
+                                    {t('Tactical map')}
+                                </CommandItem>
+                            )}
                         </>
                     )}
                     {(workspace === 'simulate' || workspace === 'drive') &&
@@ -227,6 +241,17 @@ export function Palette({ data }: { data: WorkspaceData }) {
                     >
                         <Moon />
                         {t('Toggle theme')}
+                    </CommandItem>
+                    {!data.empty && !data.welcome && (
+                        <CommandItem onSelect={run(() => useUI.getState().resetLayout())}>
+                            <RotateCcw />
+                            {t('Reset panel layout')}
+                        </CommandItem>
+                    )}
+                    <CommandItem onSelect={run(() => useUI.setState({ shortcuts: true }))}>
+                        <Keyboard />
+                        {t('Keyboard shortcuts')}
+                        <kbd className="ml-auto">?</kbd>
                     </CommandItem>
                     <CommandItem onSelect={run(() => useUI.setState({ settings: true }))}>
                         <Gear />

@@ -34,6 +34,16 @@ export function screenPath(points: Vec3[]) {
         return [((1 + x) * width) / 2, ((1 - y) * height) / 2]
     })
 }
+export function projectScreen(p: Vec3): [number, number] | null {
+    if (!current?.camera.ready) return null
+    const { canvas, center, lens } = current
+    const v = toThree(p).sub(center).project(lens)
+    if (v.z < -1 || v.z > 1) return null
+    return [((1 + v.x) * canvas.clientWidth) / 2, ((1 - v.y) * canvas.clientHeight) / 2]
+}
+export function canvasRect(): DOMRect | null {
+    return current?.canvas.getBoundingClientRect() ?? null
+}
 export function cameraReady() {
     return current?.camera.ready && !current.camera.moving
 }

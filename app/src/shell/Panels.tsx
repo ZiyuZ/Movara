@@ -832,6 +832,15 @@ export function Status({ data }: { data: WorkspaceData }) {
                     {!data.empty && data.network.data && <code>{street ? '3D' : '2D'}</code>}
                 </span>
             )}
+            <button
+                type="button"
+                className="status-shortcuts"
+                aria-label={t('Keyboard shortcuts')}
+                title={`${t('Keyboard shortcuts')} (?)`}
+                onClick={() => useUI.getState().toggle('shortcuts')}
+            >
+                ?
+            </button>
         </footer>
     )
 }

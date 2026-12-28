@@ -12,6 +12,7 @@ export const demoPresets = {
 
 interface Preferences {
     rearMirror: boolean
+    drivePip: boolean
     sound: boolean
     volume: number
     lighting: LightingQuality
@@ -34,6 +35,7 @@ export const usePreferences = create<Preferences>()(
     persist<Preferences, [], [], Partial<Preferences>>(
         () => ({
             rearMirror: true,
+            drivePip: false,
             sound: true,
             volume: 60,
             renderer: 'auto',

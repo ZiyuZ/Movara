@@ -5,7 +5,7 @@ import { usePreferences } from '@/store/preferences'
 import { nextCar, useUI } from '@/store/uiStore'
 import { useTranslation } from 'react-i18next'
 import {
-    Bike, Car, Footprints, RectangleHorizontal,
+    Bike, Car, Footprints, Radar, RectangleHorizontal,
     ArrowLeft,
     ArrowRight,
     TriangleAlert,
@@ -159,6 +159,7 @@ export function DriveHud({ data }: { data: WorkspaceData }) {
     const f = useFrameInfo()
     const view = useCamera((s) => s.view)
     const mirror = usePreferences((s) => s.rearMirror)
+    const drivePip = usePreferences((s) => s.drivePip)
     const { entityId, reviewing, sessionId, role, switchMode } = useUI()
     const vehicle = f && observedActor(f, entityId)
     if (!f || f.session_id !== sessionId)
@@ -311,6 +312,19 @@ export function DriveHud({ data }: { data: WorkspaceData }) {
             </ToggleGroup>
             <div className="drive-actions">
                 <DriveWeather key={f.run_id} data={data} frame={f} />
+                <Hint label={t('Tactical map')}>
+                    <Button
+                        variant="ghost"
+                        size="icon-xs"
+                        aria-label={t('Tactical map')}
+                        aria-pressed={drivePip}
+                        className={drivePip ? 'bg-accent text-primary' : ''}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => usePreferences.setState({ drivePip: !drivePip })}
+                    >
+                        <Radar />
+                    </Button>
+                </Hint>
                 {motor && !openBike && view === 'hood' && (
                     <Hint label={t('Rear-view mirrors')}>
                         <Button

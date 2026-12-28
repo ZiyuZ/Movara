@@ -7,13 +7,15 @@ import { preparingView, useLoading, usePreparation } from '@/store/loading'
 import { useTranslation } from 'react-i18next'
 import { diagnostic } from '@/i18n'
 import { Collision } from './Interventions'
+import { ViewportContextMenu } from './ContextMenu'
+import { DrivePip } from './DrivePip'
 import { EditorFeedback } from './Messages'
 import { DriveHud } from './DriveHud'
 import { FilePlus2, Grid2x2, LocateFixed } from 'lucide-react'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { usePreferences } from '@/store/preferences'
 import { readouts, navigate, changeView, useCamera, setProjection } from '@/store/camera'
-import { lazy, Suspense, useCallback, useState } from 'react'
+import { lazy, Suspense, useCallback, useRef, useState } from 'react'
 import { ArrowUpRight, FolderOpen, Maximize, LoaderCircle } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { useUI } from '@/store/uiStore'
@@ -109,6 +111,8 @@ function LoadingProgress() {
 export function Viewport({ data }: { data: WorkspaceData }) {
     const { t } = useTranslation()
     const { projectId, mode } = useUI()
+    const drivePip = usePreferences((s) => s.drivePip)
+    const viewportRef = useRef<HTMLDivElement>(null)
     const [tourRun, setTourRun] = useState<string>()
     const dismissTour = useCallback(() => setTourRun(undefined), [])
     const view = data.empty ? undefined : data.network.data
@@ -125,7 +129,7 @@ export function Viewport({ data }: { data: WorkspaceData }) {
         data.create.isPending ||
         (data.projects.length === 0 && data.health.isLoading)
     return (
-        <div className="viewport">
+        <div className="viewport" ref={viewportRef}>
             {projectId || view || data.network.isFetching ? (
                 <Suspense fallback={<div />}>
                     <NetworkCanvas
@@ -210,6 +214,8 @@ export function Viewport({ data }: { data: WorkspaceData }) {
                 </div>
             )}
             {view && (mode === 'simulate' || mode === 'drive') && <Collision data={data} />}
+            {view && !data.empty && mode === 'drive' && drivePip && <DrivePip view={view} />}
+            <ViewportContextMenu containerRef={viewportRef} data={data} view={view} />
         </div>
     )
 }

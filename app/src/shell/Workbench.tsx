@@ -9,6 +9,7 @@ import { Palette } from './Actions'
 import { Header } from './Header'
 import '@/simulation/lab.css'
 import { Inspector, Outline, Status } from './Panels'
+import { Shortcuts } from './Shortcuts'
 import { Viewport } from './Viewport'
 import { useWorkspace } from './useWorkspace'
 
@@ -24,12 +25,19 @@ export function Workbench() {
     const { t } = useTranslation()
     const data = useWorkspace()
     const docked = !data.empty && !data.welcome
-    const { mode, outline, inspector, drawer } = useUI()
+    const { mode, outline, inspector, drawer, panelSizes, layoutVersion, setPanelSize } = useUI()
     const stage = useRef<HTMLDivElement>(null)
     const measure =
-        (side: string) =>
-        ({ inPixels }: PanelSize) =>
+        (side: 'left' | 'right' | 'bottom') =>
+        ({ inPixels }: PanelSize) => {
+            if (inPixels <= 0) return
             stage.current?.style.setProperty('--' + side + '-size', inPixels + 'px')
+            const open = side === 'left' ? outline : side === 'right' ? inspector : drawer
+            if (open && window.innerWidth > 760) setPanelSize(side, inPixels)
+        }
+    const leftDefault = `${Math.min(panelSizes.left, Math.max(170, Math.floor(window.innerWidth * 0.34)))}px`
+    const rightDefault = `${Math.min(panelSizes.right, Math.max(220, Math.floor(window.innerWidth * 0.34)))}px`
+    const bottomDefault = `${Math.min(panelSizes.bottom, Math.max(136, Math.floor(window.innerHeight * 0.5)))}px`
     return (
         <main>
             <Header data={data} />
@@ -44,13 +52,13 @@ export function Workbench() {
                 {docked && (
                     <>
                         <div className="dock bottom-dock" inert={!drawer}>
-                            <Group orientation="vertical">
+                            <Group key={`bottom-${layoutVersion}`} orientation="vertical">
                                 <Panel id="space" />
                                 <Separator className="split" disabled={!drawer} />
                                 <Panel
                                     id="drawer"
                                     minSize="136px"
-                                    defaultSize="155px"
+                                    defaultSize={bottomDefault}
                                     maxSize="55%"
                                     onResize={measure('bottom')}
                                 >
@@ -63,10 +71,10 @@ export function Workbench() {
                             </Group>
                         </div>
                         <div className="dock">
-                            <Group orientation="horizontal">
+                            <Group key={`main-${layoutVersion}`} orientation="horizontal">
                                 <Panel
                                     id="outline"
-                                    defaultSize="218px"
+                                    defaultSize={leftDefault}
                                     minSize="170px"
                                     maxSize="35%"
                                     onResize={measure('left')}
@@ -88,7 +96,7 @@ export function Workbench() {
                                 <Separator className="split" disabled={!inspector} />
                                 <Panel
                                     id="inspector"
-                                    defaultSize="286px"
+                                    defaultSize={rightDefault}
                                     minSize="220px"
                                     maxSize="35%"
                                     onResize={measure('right')}
@@ -112,6 +120,7 @@ export function Workbench() {
             </div>
             <Status data={data} />
             <Palette data={data} />
+            <Shortcuts />
             <Dialog open={!!data.leaveDraft} onOpenChange={data.cancelLeave}>
                 <DialogContent className="sm:max-w-sm gap-3 p-4">
                     <DialogTitle>{t('Discard draft?')}</DialogTitle>
