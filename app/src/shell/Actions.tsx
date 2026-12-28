@@ -155,15 +155,29 @@ export function Palette({ data }: { data: WorkspaceData }) {
                         )}
                         {data.sessions
                             .filter((s) => s.session_id !== sessionId)
-                            .map((s) => (
-                                <CommandItem
-                                    key={s.session_id}
-                                    onSelect={run(() => data.connect(s.session_id))}
-                                >
-                                    <Link2 />
-                                    {t('Connect to')} {s.session_id}
-                                </CommandItem>
-                            ))}
+                            .map((s, idx) => {
+                                const name =
+                                    data.launches.get(s.session_id) ??
+                                    data.projects.find((p) => p.project_id === s.project_id)
+                                        ?.name ??
+                                    t('Session')
+                                return (
+                                    <CommandItem
+                                        key={s.session_id}
+                                        value={s.session_id}
+                                        keywords={[name, t(s.mode)]}
+                                        onSelect={run(() => data.connect(s.session_id))}
+                                    >
+                                        <Link2 />
+                                        <span className="truncate">
+                                            {t('Connect to')} {name}
+                                        </span>
+                                        <code className="ml-auto">
+                                            {t(s.mode)} · #{idx + 1}
+                                        </code>
+                                    </CommandItem>
+                                )
+                            })}
                         {!demo && sessionId && (
                             <CommandItem onSelect={run(() => data.copyLink().catch(report))}>
                                 <Link2 />

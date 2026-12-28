@@ -4,7 +4,7 @@ import { reveal } from '@/lib/reveal'
 import { setSound, useSoundActivation } from '@/audio/playback'
 import { demo } from '@/wasm/transport'
 import { restartTour } from '@/wasm/restart'
-import { report } from '@/store/notices'
+import { notify, report } from '@/store/notices'
 import { RoadBar, RoadFiles } from '@/road/RoadBar'
 import { TrafficBar } from '@/traffic/TrafficBar'
 import { recorder } from '@/store/recorder'
@@ -39,6 +39,7 @@ import {
     CarFront,
     Route,
     Check,
+    Copy,
     MonitorPlay,
     TriangleAlert,
 } from 'lucide-react'
@@ -223,6 +224,12 @@ function SessionMenu({ data }: { data: WorkspaceData }) {
     const { sessionId, clock, status } = useUI()
     const [open, setOpen] = useState(false)
     const [id, setId] = useState('')
+    const activeIndex = sessionId
+        ? data.sessions.findIndex((s) => s.session_id === sessionId)
+        : -1
+    const launchLabel = sessionId ? data.launches.get(sessionId) : undefined
+    const modeLabel =
+        clock === 'realtime' ? t('Realtime') : clock ? t('Lockstep') : t('Session')
     return (
         <>
             <Menu>
@@ -231,12 +238,12 @@ function SessionMenu({ data }: { data: WorkspaceData }) {
                         <Radio className={status === 'connected' ? 'text-primary' : ''} />
                         {sessionId ? (
                             <span className="session-name">
-                                {clock === 'realtime'
-                                    ? t('Realtime')
-                                    : clock
-                                      ? t('Lockstep')
-                                      : t('Session')}
-                                <code>{sessionId.slice(0, 8)}</code>
+                                <span className="max-w-40 truncate">
+                                    {launchLabel ?? modeLabel}
+                                </span>
+                                {!launchLabel && data.sessions.length > 1 && activeIndex >= 0 && (
+                                    <code>#{activeIndex + 1}</code>
+                                )}
                             </span>
                         ) : (
                             t('Sessions')
@@ -271,7 +278,7 @@ function SessionMenu({ data }: { data: WorkspaceData }) {
                             <Label>{t(demo ? 'Sessions' : 'Shared sessions')}</Label>
                         </>
                     )}
-                    {data.sessions.map((s) => (
+                    {data.sessions.map((s, idx) => (
                         <Item
                             key={s.session_id}
                             onSelect={() => {
@@ -280,7 +287,7 @@ function SessionMenu({ data }: { data: WorkspaceData }) {
                             }}
                         >
                             {s.session_id === sessionId ? <Check /> : <Radio />}
-                            <span className="truncate">
+                            <span className="min-w-0 truncate">
                                 {data.projects.find((p) => p.project_id === s.project_id)?.name ??
                                     t('Session')}
                                 {data.launches.has(s.session_id) && (
@@ -289,15 +296,28 @@ function SessionMenu({ data }: { data: WorkspaceData }) {
                                     </span>
                                 )}
                             </span>
-                            <code className="text-muted-foreground">r{s.revision}</code>
-                            <span className="ml-auto font-mono text-xs">
-                                {s.session_id.slice(0, 8)}
-                            </span>
+                            <code className="ml-auto text-muted-foreground">
+                                {t(s.mode)} · r{s.revision}
+                                {data.sessions.length > 1 ? ` · #${idx + 1}` : ''}
+                            </code>
                         </Item>
                     ))}
                     {sessionId && (
                         <>
                             <Divider />
+                            {!demo && (
+                                <Item
+                                    onSelect={() =>
+                                        navigator.clipboard
+                                            ?.writeText(sessionId)
+                                            .then(() => notify('success', t('ID copied')))
+                                            .catch(report)
+                                    }
+                                >
+                                    <Copy />
+                                    {t('Copy {{name}} ID', { name: t('Session') })}
+                                </Item>
+                            )}
                             <Item onSelect={useUI.getState().disconnect}>
                                 <Unplug />
                                 {t('Disconnect')}

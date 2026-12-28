@@ -206,7 +206,7 @@ export function Outline({ data }: { data: WorkspaceData }) {
                 )}
                 {!editor && (
                     <Section label={t('Sessions')} count={sessions.length} showEmpty>
-                        {sessions.map((s) => {
+                        {sessions.map((s, idx) => {
                             const projName = data.projects.find(
                                 (p) => p.project_id === s.project_id,
                             )?.name
@@ -219,6 +219,8 @@ export function Outline({ data }: { data: WorkspaceData }) {
                                 : foreign && projName
                                   ? projName
                                   : undefined
+                            const badge =
+                                sessions.length > 1 ? `#${idx + 1}` : `r${s.revision}`
                             return (
                                 <Button
                                     key={s.session_id}
@@ -248,13 +250,13 @@ export function Outline({ data }: { data: WorkspaceData }) {
                                             <span className="truncate">{headline}</span>
                                             <small>
                                                 {t(s.mode)}
-                                                <code>{s.session_id.slice(0, 8)}</code>
+                                                <code>{badge}</code>
                                             </small>
                                         </span>
                                     ) : (
                                         <>
                                             <span className="capitalize">{t(s.mode)}</span>
-                                            <code>{s.session_id.slice(0, 8)}</code>
+                                            <code>{badge}</code>
                                         </>
                                     )}
                                 </Button>
@@ -672,8 +674,6 @@ export function Inspector({ data }: { data: WorkspaceData }) {
                                     <Radio />
                                     {t(demo ? 'Session' : 'Shared session')}
                                 </h3>
-                                <Identifier label={t('Session')} value={f.session_id} />
-                                <Identifier label={t('Run')} value={f.run_id} />
                                 {data.launches.has(f.session_id) && (
                                     <Property label={t('Launch plan')} value={data.launches.get(f.session_id)} />
                                 )}
@@ -708,6 +708,11 @@ export function Inspector({ data }: { data: WorkspaceData }) {
                                     label={t('Active contacts')}
                                     value={f.snapshot.active_contacts.length}
                                 />
+                                <details className="inspector-meta">
+                                    <summary>{t('Diagnostics')}</summary>
+                                    <Identifier label={t('Session')} value={f.session_id} />
+                                    <Identifier label={t('Run')} value={f.run_id} />
+                                </details>
                             </section>
                         ) : p ? (
                             <section>
@@ -715,8 +720,7 @@ export function Inspector({ data }: { data: WorkspaceData }) {
                                     <Waypoints />
                                     {p.name}
                                 </h3>
-                                <Identifier label={t('Project')} value={p.project_id} />
-                                <Property label={t('Revision')} value={p.revision} />
+                                <Property label={t('Revision')} value={'r' + p.revision} />
                                 {!editor && (
                                     <>
                                         <h4>{t('Network')}</h4>
@@ -759,6 +763,10 @@ export function Inspector({ data }: { data: WorkspaceData }) {
                                                     </Button>
                                                 </div>
                                             )}
+                                        <details className="inspector-meta">
+                                            <summary>{t('Diagnostics')}</summary>
+                                            <Identifier label={t('Project')} value={p.project_id} />
+                                        </details>
                                     </>
                                 )}
                             </section>
