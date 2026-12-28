@@ -1720,8 +1720,8 @@ html[data-reveal='fade']::view-transition-old(workspace) {
     box-shadow: 0 0 0 3px #22262b, 0 0 0 4px #697079, 0 4px 10px #0005,
         inset 0 1px 5px #0006;
 }
-.viewport:has(.demo-intro) .mirror-frame.center { top: 58px; }
-.viewport:has(.collision) .mirror-frame.center { top: 88px; }
+.viewport:has(.tour-guide) .mirror-frame.center { top: 74px; }
+.viewport:has(.collision) .mirror-frame.center { top: 102px; }
 
 .viewport:has(.mirrors[data-ready]) :is(.asset-status, .weather-status) {
     margin-top: calc(23px + min(82.5px, (100% - var(--left) - var(--right)) * .105, 12.5vh));
@@ -1928,7 +1928,7 @@ input[data-scrubbing='true'] {
     transition: right var(--slide), top var(--slide);
 }
 .viewport:has(.demo-intro) .drive-pip {
-    top: 58px;
+    display: none;
 }
 .drive-pip-head {
     display: flex;

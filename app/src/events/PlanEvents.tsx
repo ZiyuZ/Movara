@@ -54,12 +54,13 @@ export function PlanEvents({ data, filter = '' }: Props) {
             {!list.length && (
                 <div className="empty">{t(filter ? 'No matches' : 'Plan events note')}</div>
             )}
-            {list.map((v) => (
+            {list.map((v, i) => (
                 <Button
                     className="tree"
                     key={v.id}
                     variant="ghost"
                     size="xs"
+                    data-tour={i === 0 ? 'event' : undefined}
                     aria-pressed={event?.original?.id === v.id}
                     onClick={() => openEvent(v)}
                 >

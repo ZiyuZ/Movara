@@ -11,6 +11,8 @@ type Tool =
     | 'drive'
     | 'hood'
     | 'weather'
+    | 'event'
+    | 'study'
 
 // A visual cue only. Never move keyboard focus, synthesize clicks or block input.
 export async function spotlight(tool: Tool, signal: AbortSignal) {
@@ -28,7 +30,8 @@ export async function spotlight(tool: Tool, signal: AbortSignal) {
         if (target && !document.documentElement.hasAttribute('data-reveal')) break
     } while (performance.now() < deadline)
     if (!target) return
-    if (tool === 'section') target.scrollIntoView({ block: 'center', behavior: 'instant' })
+    if (tool === 'section' || tool === 'event' || tool === 'study')
+        target.scrollIntoView({ block: 'center', behavior: 'instant' })
     const rect = target.getBoundingClientRect()
     const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
     if (!target.contains(hit)) return

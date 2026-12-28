@@ -2,11 +2,21 @@ import { prefetchStreet } from './prefetch'
 import { reduceMotion } from '@/lib/reveal'
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { CircleCheck, RotateCcw, X } from 'lucide-react'
+import {
+    Bike,
+    CircleCheck,
+    CircleGauge,
+    FlaskConical,
+    Footprints,
+    Map,
+    RotateCcw,
+    Route,
+    X,
+} from 'lucide-react'
 import { Welcome, TourGuide, introMs } from './TourGuide'
 import { restartTour, useTourRequest, type TourWorkspace } from './restart'
 import { Button } from '@/components/ui/button'
-import { useCamera } from '@/store/camera'
+import { changeView, selectEntity, useCamera } from '@/store/camera'
 import { downloadSize } from '@/lib/bytes'
 import { useDownloads } from '@/store/downloads'
 import { useQueryClient } from '@tanstack/react-query'
@@ -16,13 +26,23 @@ import { useUI } from '@/store/uiStore'
 import { settled } from '@/store/viewport'
 import { playTour, type Shot } from './tour'
 import { report } from '@/store/notices'
+import { submit } from '@/shell/Interventions'
 import { useFrameInfo, type WorkspaceData } from '@/shell/useWorkspace'
 import { drivingBasics } from '@/shell/DrivingKeys'
 import { observedActor } from '@/viewport/pose'
 
-export function DemoHandoff({ run, dismiss }: { run: string; dismiss: () => void }) {
+export function DemoHandoff({
+    data,
+    run,
+    dismiss,
+}: {
+    data: WorkspaceData
+    run: string
+    dismiss: () => void
+}) {
     const { t } = useTranslation()
     const frame = useFrameInfo()
+    const [hovering, setHovering] = useState(false)
     const { entityId: id, mode, reviewing, paused, runId } = useUI()
     const car = frame && observedActor(frame, id)
     const available =
@@ -36,12 +56,40 @@ export function DemoHandoff({ run, dismiss }: { run: string; dismiss: () => void
         car.control_mode === 'CoreRuleCruise'
     useEffect(() => {
         if (!available) return dismiss()
-        const timer = window.setTimeout(dismiss, 15000)
+        if (hovering) return
+        const timer = window.setTimeout(dismiss, 24000)
         return () => clearTimeout(timer)
-    }, [available, dismiss])
-    if (!available) return null
+    }, [available, hovering, dismiss])
+    if (!available || !frame || !car) return null
+
+    const cyclist = frame.snapshot.entities.find(
+        (e) => e.kind === 'Cyclist' && e.motion_status === 'Active',
+    )
+    const pedestrian = frame.snapshot.entities.find(
+        (e) => e.kind === 'Pedestrian' && e.motion_status === 'Active',
+    )
+
+    function takeOver(entityId: number, switchChase = false) {
+        selectEntity(entityId)
+        if (switchChase) changeView('chase')
+        submit(data, {
+            SetEgoControlMode: { entity_id: entityId, mode: 'ExternalControl' },
+        })
+        dismiss()
+    }
+
+    function openScene(file: string, nextMode: 'drive' | 'traffic' | 'road') {
+        dismiss()
+        useUI.getState().switchMode(nextMode)
+        data.sample(file)
+    }
+
     return (
-        <section className="demo-card demo-handoff">
+        <section
+            className="demo-card demo-handoff"
+            onMouseEnter={() => setHovering(true)}
+            onMouseLeave={() => setHovering(false)}
+        >
             <Button
                 size="icon-xs"
                 variant="ghost"
@@ -52,17 +100,82 @@ export function DemoHandoff({ run, dismiss }: { run: string; dismiss: () => void
                 <X />
             </Button>
             <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                <div className="flex items-center gap-2 font-semibold">
+                <div className="flex items-center gap-1.5 font-semibold">
                     <CircleCheck className="size-4 text-primary" />
                     {t('Tour complete')}
                 </div>
-                <p className="text-muted-foreground">{t('Takeover guide')}</p>
-                <Button size="sm" onClick={restartTour} className="ml-auto">
+                <Button size="xs" variant="outline" onClick={restartTour} className="ml-auto">
                     <RotateCcw />
                     {t('Replay tour')}
                 </Button>
             </div>
-            <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 text-xs">
+            <div className="demo-handoff-actions">
+                <Button
+                    size="xs"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={(e) => {
+                        e.currentTarget.blur()
+                        takeOver(car.id)
+                    }}
+                >
+                    <CircleGauge />
+                    {t('Take over now')}
+                </Button>
+                <Button
+                    size="xs"
+                    variant="outline"
+                    disabled={!cyclist}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={(e) => {
+                        e.currentTarget.blur()
+                        if (cyclist) takeOver(cyclist.id, true)
+                    }}
+                >
+                    <Bike />
+                    {t('Try cycling')}
+                </Button>
+                <Button
+                    size="xs"
+                    variant="outline"
+                    disabled={!pedestrian}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={(e) => {
+                        e.currentTarget.blur()
+                        if (pedestrian) takeOver(pedestrian.id, true)
+                    }}
+                >
+                    <Footprints />
+                    {t('Try walking')}
+                </Button>
+            </div>
+            <div className="demo-handoff-scenes">
+                <span className="text-[11px] text-muted-foreground">{t('More scenes')}</span>
+                <Button
+                    size="xs"
+                    variant="ghost"
+                    onClick={() => openScene('XinjiekouSquare', 'drive')}
+                >
+                    <Map />
+                    Xinjiekou Square
+                </Button>
+                <Button
+                    size="xs"
+                    variant="ghost"
+                    onClick={() => openScene('ConflictLab', 'traffic')}
+                >
+                    <FlaskConical />
+                    Conflict Lab
+                </Button>
+                <Button
+                    size="xs"
+                    variant="ghost"
+                    onClick={() => openScene('RoadLab', 'road')}
+                >
+                    <Route />
+                    Road Lab
+                </Button>
+            </div>
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-t border-border pt-2 text-xs">
                 {drivingBasics.map(([label, key]) => (
                     <span key={label}>
                         <kbd>{key === 'Space' ? t(key) : key}</kbd>
@@ -128,7 +241,8 @@ export function DemoIntro({
     const current = useEffectEvent(() => data)
     const [shot, show] = useState<Shot>()
     const [begin, setBegin] = useState<() => void>()
-    const { pass, driveOnly } = useTourRequest()
+    const { pass, jumpToken, startChapter } = useTourRequest()
+    const prevPass = useRef(0)
     const cancel = useRef<(jump?: boolean) => void>(undefined)
     const touring = !!shot
     useEffect(() => {
@@ -141,7 +255,10 @@ export function DemoIntro({
     }))
     const mode = useUI((s) => s.mode)
     useEffect(() => {
-        if (!pass && reduceMotion.matches) return
+        const restart = pass > prevPass.current
+        prevPass.current = pass
+        const jumped = jumpToken > 0 && !restart
+        if (!pass && !jumpToken && reduceMotion.matches) return
         const controller = new AbortController()
         const { signal } = controller
         function welcome() {
@@ -182,11 +299,17 @@ export function DemoIntro({
                 passive: true,
                 signal,
             })
-        if (driveOnly && home.session !== useUI.getState().sessionId) {
-            useUI.getState().join(home.session, home.harbor)
-            useUI.getState().switchMode('simulate')
-        }
-        void playTour(cache, current, show, signal, home, pass > 0, driveOnly, welcome)
+        void playTour(
+            cache,
+            current,
+            show,
+            signal,
+            home,
+            restart,
+            startChapter,
+            jumped,
+            welcome,
+        )
             .then((run) => {
                 if (run && !signal.aborted) onFinish(run)
             })
@@ -195,7 +318,7 @@ export function DemoIntro({
             })
             .finally(stop)
         return () => stop()
-    }, [cache, driveOnly, home, pass, onFinish])
+    }, [cache, home, jumpToken, onFinish, pass, startChapter])
     if (begin) return <Welcome start={begin} stop={() => cancel.current?.()} />
     if (!shot) return null
     return (

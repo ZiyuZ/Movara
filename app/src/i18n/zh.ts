@@ -1334,4 +1334,10 @@ export const zh = {
     'North up': '正北向上',
     'Close tactical map': '关闭战术小图',
     'Click to cycle map range': '点击切换显示范围',
+    'Inspect a conflict event': '冲突实验室 · 典型事件与对照',
+    'Jump to chapter': '跳至「{{name}}」',
+    'Take over now': '接管车辆',
+    'Try cycling': '体验骑行',
+    'Try walking': '体验行人',
+    'More scenes': '更多场景',
 } satisfies Record<keyof typeof en, string>

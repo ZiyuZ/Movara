@@ -1343,4 +1343,10 @@ export const en = {
     'North up': 'North up',
     'Close tactical map': 'Close tactical map',
     'Click to cycle map range': 'Click to cycle map range',
+    'Inspect a conflict event': 'Conflict Lab · Event & safety study',
+    'Jump to chapter': 'Jump to {{name}}',
+    'Take over now': 'Take over car',
+    'Try cycling': 'Ride a bike',
+    'Try walking': 'Walk',
+    'More scenes': 'More scenes',
 }

@@ -1,4 +1,4 @@
-import { rewind, type TourWorkspace } from './restart'
+import { rewind, type TourChapter, type TourWorkspace } from './restart'
 import { saveData } from './prefetch'
 import { spotlight } from './spotlight'
 import { setAfterCrash, setDoorScene } from '@/store/afterCrash'
@@ -45,6 +45,7 @@ export const chapters = [
     {
         name: 'Safety analysis',
         shots: [
+            'Inspect a conflict event',
             'Pedestrian crossing',
             'Half-speed replay',
             'Hard braking',
@@ -64,6 +65,12 @@ export type Shot = {
 const ui = useUI.getState
 const dt = 0.05
 
+function ensurePanels() {
+    // Keep wide-screen panels visible during guided spotlights without touching persisted movara.layout.
+    if (window.innerWidth > 760)
+        useUI.setState({ outline: true, inspector: true, drawer: false })
+}
+
 // Every step uses the normal editor and worker. Stopping the tour leaves a usable
 // project at its current revision, including the road and traffic undo histories.
 export async function playTour(
@@ -73,13 +80,14 @@ export async function playTour(
     signal: AbortSignal,
     home: TourWorkspace,
     restart: boolean,
-    driveOnly: boolean,
+    startChapter: TourChapter,
+    jumped: boolean,
     welcome: () => Promise<void>,
 ) {
-    if (restart && !driveOnly) await rewind(cache, home, signal)
+    if (restart && startChapter === 0) await rewind(cache, home, signal)
     signal.throwIfAborted()
     const { harbor, session: original } = home
-    if (!harbor || !original || ui().mode !== 'simulate') return
+    if (!harbor || !original) return
     async function wait(ms: number) {
         await new Promise<void>((resolve) => setTimeout(resolve, ms))
         signal.throwIfAborted()
@@ -122,6 +130,18 @@ export async function playTour(
         void cache.invalidateQueries({ queryKey: ['sessions'] })
     }
 
+    // Ensure Harbor Avenue is active and connected before starting or jumping chapters.
+    if (ui().projectId !== harbor || ui().sessionId !== original) {
+        ui().switchMode('simulate')
+        ui().join(original, harbor)
+        ensurePanels()
+        setProjection('2d')
+    } else if (ui().mode !== 'simulate' && startChapter < 2) {
+        ui().switchMode('simulate')
+        ensurePanels()
+        setProjection('2d')
+    }
+
     await until(
         () =>
             connected() &&
@@ -132,17 +152,25 @@ export async function playTour(
     )
     const city = current().network.data!
     const sunshine = frameBuffer.latest()!.snapshot.environment
-    if (!driveOnly) {
-        if (!restart) await welcome()
+
+    if (startChapter === 0) {
+        if (!restart && !jumped) await welcome()
         signal.throwIfAborted()
+        ensurePanels()
         await watch('Live traffic', 1300)
         show({ title: 'Draw the main road' })
         await spotlight('road', signal)
-        await workshop()
+        await workshop(false)
+        signal.throwIfAborted()
+        await dissolve(() => ui().join(original, harbor))
+        await until(() => connected() && rendered(city))
+    } else if (startChapter === 1) {
+        await workshop(true)
         signal.throwIfAborted()
         await dissolve(() => ui().join(original, harbor))
         await until(() => connected() && rendered(city))
     }
+
     const experiments: string[] = []
     async function experiment(project_id: string, plan_index: number) {
         const frame = await api.createSession({ project_id, plan_index, mode: 'realtime', dt })
@@ -151,7 +179,7 @@ export async function playTour(
         return frame
     }
     try {
-        await drive(harbor)
+        await drive(harbor, startChapter === 3)
         if (ui().sessionId !== original) await dissolve(() => ui().join(original, harbor))
         await afterViewChange()
         return frameBuffer.latest()?.run_id
@@ -166,7 +194,7 @@ export async function playTour(
         if (experiments.length) void cache.invalidateQueries({ queryKey: ['sessions'] })
     }
 
-    async function workshop() {
+    async function workshop(skipRoadBuild: boolean) {
         let info = await api.loadProject({ blank: { name: i18n.t('Intersection workshop') } })
         const id = info.project_id
         const scratch: NonNullable<TourWorkspace['workshop']> = {
@@ -185,14 +213,7 @@ export async function playTour(
             current().active?.project_id === id &&
             current().road.state?.revision === info.revision &&
             rendered(current().network.data)
-        await cache.cancelQueries({ queryKey: ['projects'] })
-        await dissolve(() => {
-            publish()
-            ui().switchMode('road')
-            ui().project(id)
-        })
-        await until(visible)
-        async function edit(edits: LayoutEdit[], title?: Shot['title']) {
+        async function edit(edits: LayoutEdit[], title?: Shot['title'], silent = false) {
             signal.throwIfAborted()
             const update = await api.editRoads(id, {
                 revision: info.revision,
@@ -205,6 +226,10 @@ export async function playTour(
             await cache.cancelQueries({ queryKey: ['projects'] })
             cache.setQueryData(['network', id, info.revision], view)
             cache.setQueryData(['road', id, info.revision], update.state)
+            if (silent) {
+                publish()
+                return update.state
+            }
             await reveal(() => {
                 publish()
                 if (!signal.aborted && title) show({ title })
@@ -234,37 +259,99 @@ export async function playTour(
                 title,
             )
         }
-        await spotlight('draw', signal)
-        current().road.setTool('draw')
-        const first = await draw(100, 0, 'Draw the main road')
-        await wait(950)
-        const cross = await draw(0, 72, 'Connect a side street')
-        const junction = cross.junctions[0]
-        current().road.setTool('select')
-        current().road.junctionAt(junction.index)
-        // Keep the map registered until the new road has unfolded.
-        await wait(550)
-        navigate('focus')
-        await wait(1150)
-        const main = first.roads[0].id
-        show({ title: 'Add lanes and cycle tracks' })
-        current().road.pick(first.roads[0])
-        await spotlight('section', signal)
-        const widened = await edit([
-            { kind: 'road_lanes', id: main, forward: 2, reverse: 2 },
-            {
-                kind: 'road_cycleways',
-                id: main,
-                left: 2,
-                right: 2,
-                median_guardrail: true,
-                bike_guardrail: true,
-            },
-            { kind: 'junction_control', id: junction.id, control: 'signals' },
-        ])
-        current().road.pick(widened.roads[0])
-        navigate('focus', junction.center, 74)
-        await wait(1550)
+
+        let junction
+        if (skipRoadBuild) {
+            show({ title: 'Route a left turn' })
+            const first = await edit(
+                [
+                    {
+                        kind: 'draw_road',
+                        start: [-100, 0],
+                        end: [100, 0],
+                        counts: [1, 1],
+                        crossing: true,
+                        target: null,
+                        through: null,
+                    },
+                ],
+                undefined,
+                true,
+            )
+            const cross = await edit(
+                [
+                    {
+                        kind: 'draw_road',
+                        start: [0, -72],
+                        end: [0, 72],
+                        counts: [1, 1],
+                        crossing: true,
+                        target: null,
+                        through: null,
+                    },
+                ],
+                undefined,
+                true,
+            )
+            junction = cross.junctions[0]
+            await edit(
+                [
+                    { kind: 'road_lanes', id: first.roads[0].id, forward: 2, reverse: 2 },
+                    {
+                        kind: 'road_cycleways',
+                        id: first.roads[0].id,
+                        left: 2,
+                        right: 2,
+                        median_guardrail: true,
+                        bike_guardrail: true,
+                    },
+                    { kind: 'junction_control', id: junction.id, control: 'signals' },
+                ],
+                undefined,
+                true,
+            )
+            ui().project(id)
+        } else {
+            await cache.cancelQueries({ queryKey: ['projects'] })
+            await dissolve(() => {
+                publish()
+                ui().switchMode('road')
+                ensurePanels()
+                ui().project(id)
+            })
+            await until(visible)
+            await spotlight('draw', signal)
+            current().road.setTool('draw')
+            const first = await draw(100, 0, 'Draw the main road')
+            await wait(950)
+            const cross = await draw(0, 72, 'Connect a side street')
+            junction = cross.junctions[0]
+            current().road.setTool('select')
+            current().road.junctionAt(junction.index)
+            // Keep the map registered until the new road has unfolded.
+            await wait(550)
+            navigate('focus')
+            await wait(1150)
+            const main = first.roads[0].id
+            show({ title: 'Add lanes and cycle tracks' })
+            current().road.pick(first.roads[0])
+            await spotlight('section', signal)
+            const widened = await edit([
+                { kind: 'road_lanes', id: main, forward: 2, reverse: 2 },
+                {
+                    kind: 'road_cycleways',
+                    id: main,
+                    left: 2,
+                    right: 2,
+                    median_guardrail: true,
+                    bike_guardrail: true,
+                },
+                { kind: 'junction_control', id: junction.id, control: 'signals' },
+            ])
+            current().road.pick(widened.roads[0])
+            navigate('focus', junction.center, 74)
+            await wait(1550)
+        }
 
         const options = await api.getTrafficPlans(id)
         const entry = options.entries.find((l) => l.start.x < -90 && l.key.lane_id === -1)
@@ -316,8 +403,11 @@ export async function playTour(
         cache.setQueryData(['traffic', id, info.revision], traffic)
         signal.throwIfAborted()
         show({ title: 'Route a left turn' })
-        await spotlight('traffic', signal)
-        await dissolve(() => ui().switchMode('traffic'))
+        if (!skipRoadBuild) await spotlight('traffic', signal)
+        await dissolve(() => {
+            ui().switchMode('traffic')
+            ensurePanels()
+        })
         await until(() => current().traffic.plan?.name === plan.name)
         await spotlight('flow', signal)
         current().traffic.inspect(0)
@@ -339,45 +429,115 @@ export async function playTour(
         await dissolve(() => {
             join(frame, current().network.data!)
             ui().switchMode('simulate')
+            ensurePanels()
             setProjection('2d')
         })
         await until(connected)
         navigate('focus', junction.center, 66)
         await until(() => (frameBuffer.latest()?.sim_time ?? 0) >= 4.8)
     }
-    async function drive(harbor: string) {
+
+    async function inspectConflictLab() {
+        show({ title: 'Inspect a conflict event' })
+        const list = await api.projects()
+        signal.throwIfAborted()
+        let info =
+            (home.conflict && list.find((p) => p.project_id === home.conflict)) ||
+            list.find((p) => p.name === 'Conflict Lab')
+        if (!info) {
+            info = await api.loadProject({ path: 'assets/maps/ConflictLab.movara.json' })
+            signal.throwIfAborted()
+            await cache.cancelQueries({ queryKey: ['projects'] })
+            cache.setQueryData<ProjectInfo[]>(['projects'], (prev) => [
+                ...(prev ?? list).filter((p) => p.project_id !== info!.project_id),
+                info!,
+            ])
+        }
+        home.conflict = info.project_id
+        const [view, initialPlans] = await Promise.all([
+            api.getNetworkView(info.project_id),
+            api.getTrafficPlans(info.project_id),
+        ])
+        signal.throwIfAborted()
+        let plans = initialPlans
+        const eventIndex = plans.plans.plans.findIndex((p) => p.events.length > 0)
+        if (eventIndex >= 0 && plans.plans.active !== eventIndex) {
+            plans = await api.putTrafficPlans(info.project_id, {
+                version: plans.version,
+                plans: { ...plans.plans, active: eventIndex },
+            })
+            signal.throwIfAborted()
+        }
+        cache.setQueryData(['network', info.project_id, info.revision], view)
+        cache.setQueryData(['traffic', info.project_id, info.revision], plans)
+        await dissolve(() => {
+            ui().project(info!.project_id)
+            ui().switchMode('traffic')
+            ensurePanels()
+        })
+        await until(
+            () =>
+                current().active?.project_id === info!.project_id &&
+                !!current().traffic.plan &&
+                rendered(current().network.data),
+        )
+        const activePlan = current().traffic.plan
+        const sampleEvent = activePlan?.events[0]
+        if (sampleEvent) {
+            await spotlight('event', signal)
+            current().traffic.openEvent(sampleEvent)
+            await wait(1700)
+            current().traffic.inspect()
+            await wait(250)
+        }
+        await spotlight('study', signal)
+        await wait(650)
+    }
+
+    async function drive(harbor: string, safetyOnly: boolean) {
         const { plans, version, weather } = await api.getTrafficPlans(harbor)
         signal.throwIfAborted()
         if (!saveData()) usePreparation.setState({ preload: true })
-        // Pick out the same vehicle on the map before the continuous street descent.
-        const ego = frameBuffer.latest()?.ego_entity_id
-        if (ego != null) useUI.setState({ entityId: ego, selected: 'entity' })
-        await watch('Follow a car', driveOnly ? 250 : 850)
-        if (!driveOnly) await spotlight('drive', signal)
-        ui().switchMode('drive')
-        await until(street)
-        await watch('Daytime cruise', 3300)
-        await spotlight('hood', signal)
-        for (const [title, view, preset] of [
-            ['Drive in rain', 'hood', 'Rain'],
-            ['Night drive', 'chase', 'Night'],
-            ['Drive in fog', 'hood', 'Fog'],
-        ] as const) {
-            // Finish the camera move before changing visibility and wet optics.
-            changeView(view)
-            await afterViewChange()
-            show({ title })
-            if (preset === 'Rain') await spotlight('weather', signal)
-            await current().client.submit({ SetEnvironment: { environment: weather[preset] } })
-            await afterViewChange()
-            await wait(3000)
+
+        if (!safetyOnly) {
+            // Pick out the same vehicle on the map before the continuous street descent.
+            const ego = frameBuffer.latest()?.ego_entity_id
+            if (ego != null) useUI.setState({ entityId: ego, selected: 'entity' })
+            await watch('Follow a car', startChapter === 2 ? 250 : 850)
+            if (startChapter < 2) await spotlight('drive', signal)
+            ui().switchMode('drive')
+            await until(street)
+            await watch('Daytime cruise', 3300)
+            await spotlight('hood', signal)
+            for (const [title, view, preset] of [
+                ['Drive in rain', 'hood', 'Rain'],
+                ['Night drive', 'chase', 'Night'],
+                ['Drive in fog', 'hood', 'Fog'],
+            ] as const) {
+                // Finish the camera move before changing visibility and wet optics.
+                changeView(view)
+                await afterViewChange()
+                show({ title })
+                if (preset === 'Rain') await spotlight('weather', signal)
+                await current().client.submit({ SetEnvironment: { environment: weather[preset] } })
+                await afterViewChange()
+                await wait(3000)
+            }
+            await current().client.submit({ SetEnvironment: { environment: sunshine } })
+            signal.throwIfAborted()
         }
 
-        // A separate, seeded run keeps the cruise intact. Evaluate the very same
-        // plan and time window with the safety study engine, then replay actual frames.
+        // Introduce Conflict Lab's event orchestration & safety study with focused spotlights.
+        await inspectConflictLab()
+        signal.throwIfAborted()
+
+        // Return to Harbor Avenue street view for live safety replays.
         const index = plans.plans.findIndex((p) => p.events.some((e) => e.id === 'walk-cross'))
         if (index < 0) {
-            await current().client.submit({ SetEnvironment: { environment: sunshine } })
+            await dissolve(() => {
+                ui().join(original, harbor)
+                ui().switchMode('drive')
+            })
             return
         }
         const steps = 130
@@ -394,11 +554,12 @@ export async function playTour(
             signal,
         )
         signal.throwIfAborted()
-        await current().client.submit({ SetEnvironment: { environment: sunshine } })
-        signal.throwIfAborted()
         const trial = await experiment(harbor, index)
         show({ title: 'Pedestrian crossing' })
-        await dissolve(() => join(trial, city))
+        await dissolve(() => {
+            join(trial, city)
+            ui().switchMode('drive')
+        })
         await until(() => connected() && frameBuffer.latest()!.tick >= steps && street())
         const peak = (result.critical_tick ?? 40) * dt
         // From above the crossing, the gap between the bumper and pedestrian is visible.

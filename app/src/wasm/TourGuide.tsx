@@ -3,7 +3,6 @@ import { useTranslation } from 'react-i18next'
 import {
     CarFront,
     ChartNoAxesCombined,
-    FastForward,
     Play,
     Route,
     TrafficCone,
@@ -12,7 +11,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { screenPath } from '@/store/viewport'
 import { chapters, type Shot } from './tour'
-import { useTourRequest } from './restart'
+import { jumpToChapter, type TourChapter } from './restart'
 import { reduceMotion } from '@/lib/reveal'
 
 export const introMs = 5000
@@ -153,10 +152,8 @@ function Trace({ points, route }: { points: NonNullable<Shot['trace']>; route: b
 export function TourGuide({ shot, stop }: { shot: Shot; stop: (jump?: boolean) => void }) {
     const { t } = useTranslation()
     const chapter = chapters.findIndex((c) => c.shots.some((s) => s === shot.title))
-    const { name, shots } = chapters[chapter]
+    const { shots } = chapters[chapter]
     const step = shots.findIndex((s) => s === shot.title)
-    const Icon = icons[chapter]
-    const driveOnly = useTourRequest((s) => s.driveOnly)
     const { result, closingSpeed } = shot
     return (
         <>
@@ -168,39 +165,52 @@ export function TourGuide({ shot, stop }: { shot: Shot; stop: (jump?: boolean) =
                 data-epilogue={shot.title === 'After the collision' || undefined}
             >
                 <div className="tour-bar">
-                    <div className="tour-chapter" title={t(name)}>
-                        <Icon />
-                        <span>{t(name)}</span>
-                        <b>0{chapter + 1}</b>
-                    </div>
-                    <div className="tour-caption" aria-live="polite">
-                        <span key={shot.title}>{t(shot.title)}</span>
-                    </div>
-                    {!driveOnly && chapter < 2 && (
+                    <div className="tour-chapters" role="navigation" aria-label={t('Online demo')}>
+                        {chapters.map((c, i) => {
+                            const Icon = icons[i]
+                            const active = i === chapter
+                            const done = i < chapter
+                            return (
+                                <button
+                                    key={c.name}
+                                    type="button"
+                                    className="tour-step"
+                                    data-chapter={i}
+                                    data-state={active ? 'active' : done ? 'done' : 'upcoming'}
+                                    aria-current={active ? 'step' : undefined}
+                                    aria-label={t('Jump to chapter', { name: t(c.name) })}
+                                    title={t('Jump to chapter', { name: t(c.name) })}
+                                    onClick={() => {
+                                        if (active) return
+                                        stop(true)
+                                        jumpToChapter(i as TourChapter)
+                                    }}
+                                >
+                                    <Icon />
+                                    <b>0{i + 1}</b>
+                                    <span>{t(c.name)}</span>
+                                </button>
+                            )
+                        })}
                         <Button
-                            size="xs"
+                            size="icon-xs"
                             variant="ghost"
-                            data-skip-drive=""
-                            aria-label={t('Skip to drive')}
-                            title={t('Skip to drive')}
-                            onClick={() => {
-                                stop(true)
-                                useTourRequest.setState({ driveOnly: true })
-                            }}
+                            className="ml-auto shrink-0"
+                            title={t('End tour')}
+                            aria-label={t('End tour')}
+                            onClick={() => stop()}
                         >
-                            <FastForward />
-                            <span>{t('Skip to drive')}</span>
+                            <X />
                         </Button>
-                    )}
-                    <Button
-                        size="icon-xs"
-                        variant="ghost"
-                        title={t('End tour')}
-                        aria-label={t('End tour')}
-                        onClick={() => stop()}
-                    >
-                        <X />
-                    </Button>
+                    </div>
+                    <div className="tour-status">
+                        <div className="tour-caption" aria-live="polite">
+                            <span key={shot.title}>{t(shot.title)}</span>
+                        </div>
+                        <span className="tour-step-count">
+                            {step + 1}/{shots.length}
+                        </span>
+                    </div>
                     <div className="tour-progress" aria-hidden="true">
                         {chapters.map((c, i) => (
                             <span key={c.name}>

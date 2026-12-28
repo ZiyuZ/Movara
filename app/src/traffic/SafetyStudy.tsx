@@ -269,6 +269,7 @@ export function SafetyStudy({ id, state, pending, data }: Props) {
                 size="xs"
                 variant="outline"
                 className="w-full"
+                data-tour="study"
                 disabled={pending}
                 onClick={() => show(true)}
             >

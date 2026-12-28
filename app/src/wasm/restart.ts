@@ -6,9 +6,18 @@ import { recorder } from '@/store/recorder'
 import { useUI } from '@/store/uiStore'
 import { navigate, setProjection } from '@/store/camera'
 
-export const useTourRequest = create(() => ({ pass: 0, driveOnly: false }))
+export type TourChapter = 0 | 1 | 2 | 3
+
+export const useTourRequest = create(() => ({
+    pass: 0,
+    jumpToken: 0,
+    startChapter: 0 as TourChapter,
+}))
 export function restartTour() {
-    useTourRequest.setState(({ pass }) => ({ pass: pass + 1, driveOnly: false }))
+    useTourRequest.setState(({ pass }) => ({ pass: pass + 1, startChapter: 0 }))
+}
+export function jumpToChapter(startChapter: TourChapter) {
+    useTourRequest.setState(({ jumpToken }) => ({ jumpToken: jumpToken + 1, startChapter }))
 }
 
 export interface TourWorkspace {
@@ -16,6 +25,7 @@ export interface TourWorkspace {
     revision: number
     session: string
     workshop?: { id: string; revision: number; traffic: number; session?: string }
+    conflict?: string
 }
 
 // Rewind the demo session in place. Never reload the page, discard imported

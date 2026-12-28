@@ -209,7 +209,7 @@ export function Viewport({ data }: { data: WorkspaceData }) {
                     <ViewTools editor={mode === 'road' ? data.road : undefined} />
                     {mode === 'drive' && <DriveHud data={data} />}
                     {demo && tourRun && (
-                        <DemoHandoff run={tourRun} dismiss={dismissTour} />
+                        <DemoHandoff data={data} run={tourRun} dismiss={dismissTour} />
                     )}
                 </div>
             )}
