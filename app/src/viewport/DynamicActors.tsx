@@ -1107,6 +1107,7 @@ export function DynamicActors({
             detailedVehicle ? detailScope : 'off',
             mode === 'drive',
             usePreferences.getState().lighting,
+            { position: destination, forward, velocity: target?.linear_velocity, time: sample.time },
         )
 
         const time = sample.time
@@ -1131,10 +1132,12 @@ export function DynamicActors({
             // A vehicle about to enter the view on a bend can share a template
             // with the whole fleet. Do this before rejecting off-screen actors.
             if (
-                active && !preparing && !flying && nearby.canPreload(distance2) &&
-                e.kind.endsWith('Vehicle') && !poweredStyle(e) &&
-                (distance2 < 85 ** 2 || views.inFront(root.position, 24))
-            ) models?.warmCar(e, distance2)
+                active && !preparing && !flying && models && e !== egoCar && e.id !== focus &&
+                e.kind.endsWith('Vehicle') && !poweredStyle(e)
+            ) {
+                const score = nearby.preloadScore(distance2, root.position, e.linear_velocity)
+                if (Number.isFinite(score)) models.warmCar(e, score)
+            }
             // Keep nearby shadow casters and headlight sources, and warm
             // the destination during a camera flight. Off-screen actors
             // remain in simulation, with no per-frame pose or mesh work.
@@ -1177,7 +1180,7 @@ export function DynamicActors({
                     (preparing
                         ? relative.subVectors(root.position, destination).dot(forward) > 0.5 * Math.sqrt(modelDistanceSq)
                         : views.inFront(root.position, 0.65 * e.footprint.Rectangle.length))
-                ) nearby.consider(e.id, modelDistanceSq)
+                ) nearby.consider(e.id, modelDistanceSq, root.position, e.linear_velocity)
                 if (distance2 < 48 ** 2) spray.emit(
                     root,
                     e.id,

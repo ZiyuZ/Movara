@@ -1,5 +1,7 @@
 import { packaged, readModel } from '@/api/modelFiles'
 import { tileReader } from './sceneTiles'
+import { VehicleTemplates, type TemplateLease } from './vehicleTemplates'
+import { estimateBytesUsed } from 'three/addons/utils/BufferGeometryUtils.js'
 import { parseModel } from './modelImages'
 import { demo } from '@/wasm/transport'
 import { actorPaths, passat, useFleet, vehiclePath, type ActorFolder } from '@/store/actorAssets'
@@ -610,9 +612,52 @@ function instance(template: Template, entity: EntitySnapshot, detail: PersonDeta
 type Instance = ReturnType<typeof instance>
 const spin = new Quaternion()
 
-// GLB bytes survive a viewport remount, while skeletons, textures and GPU
-// resources belong to one library. Package URLs include the project UUID.
+function disposeTemplate(model: Template) {
+    release(model.scene)
+    model.shadow?.dispose()
+    model.materials.dispose()
+}
+
+// Count shared buffers and textures once per template, allowing for CPU and
+// GPU copies and mipmaps. The idle budget excludes live viewport resources.
+function vehicleBytes(model: Template) {
+    const geometry = new Set<Mesh['geometry']>()
+    const textures = new Set<Texture>()
+    model.scene.traverse((node) => {
+        if (!(node instanceof Mesh)) return
+        geometry.add(node.geometry)
+        const materials = Array.isArray(node.material) ? node.material : [node.material]
+        for (const mat of materials) {
+            for (const texture of Object.values(mat)) if (texture instanceof Texture) textures.add(texture)
+        }
+    })
+    let bytes = model.shadow?.bytes ?? 0
+    for (const g of geometry) bytes += 2 * estimateBytesUsed(g)
+    for (const map of textures) {
+        const image = map.image as { width: number; height: number } | undefined
+        if (image) bytes += 10 * image.width * image.height
+    }
+    return bytes
+}
+
 const cachedVehicle = tileReader(readModel, load, 32 * 1024 * 1024)
+const decoded = new VehicleTemplates<Template>(128 * 1024 * 1024, 24, vehicleBytes, disposeTemplate)
+
+async function decodeVehicle(path: string, key: string | File, signal: AbortSignal) {
+    const { scene } = await (typeof key === 'string'
+        ? cachedVehicle(key, signal)
+        : load(path, signal, key))
+    let model: Template | undefined
+    try {
+        await yieldFrame()
+        signal.throwIfAborted()
+        model = await prepare(scene, 'vehicles', [], path, signal)
+        if (!model) throw Error('Invalid vehicle template')
+        return model
+    } finally {
+        if (!model) release(scene)
+    }
+}
 
 export class ModelLibrary {
     private mounted = new Map<string, string>()
@@ -623,12 +668,14 @@ export class ModelLibrary {
         decoderUsers++
         this.group.add(this.parking.group)
     }
-    private read(path: string, vehicle = false) {
+    private shared = new Map<string, TemplateLease<Template>>()
+    private vehicleKey(path: string) {
+        return this.folder?.files.get(path) ?? this.mounted.get(path) ?? (packaged(path) ? path : undefined)
+    }
+    private read(path: string) {
         const file = this.folder?.files.get(path)
         if (this.folder && !file && !packaged(path)) throw Error('Missing local model')
         const mounted = this.mounted.get(path)
-        if (vehicle && !file && (mounted || packaged(path)))
-            return cachedVehicle(mounted ?? path, this.abort.signal)
         return load(mounted ?? path, this.abort.signal, file)
     }
     group = new Group()
@@ -656,11 +703,16 @@ export class ModelLibrary {
     private abort = new AbortController()
     private requested = new Set<string>()
     private loading = new Set<string>()
+    private detailRequests = 0
+    private speculative?: string
     private animationFiles: string[] = []
     private clips?: Promise<AnimationClip[]>
     private started = false
     get primed() {
-        return this.started && !this.loading.size && this.buildBudget > 0
+        return this.started && this.foregroundReady && this.buildBudget > 0
+    }
+    private get foregroundReady() {
+        return this.loading.size === (this.speculative ? 1 : 0)
     }
     private queue = {
         people: Promise.resolve(),
@@ -673,6 +725,14 @@ export class ModelLibrary {
             kind === 'pedestrians' && !this.requestedAnimations ? 1 + this.animationFiles.length : 1
         if (kind === 'pedestrians') this.requestedAnimations = true
         this.requested.add(path)
+        const key = kind === 'vehicles' && this.vehicleKey(path)
+        const cached = key && decoded.borrow(key)
+        if (cached) {
+            this.shared.set(path, cached.lease)
+            this.templates.set(path, cached.model)
+            this.completed++
+            return
+        }
         if (!background) {
             if (this.progress) this.progress.add(count)
             else this.progress = startLoading('Loading 3D assets', count)
@@ -683,6 +743,8 @@ export class ModelLibrary {
             : kind === 'pedestrians'
               ? 'people'
               : 'transport'
+        if (line === 'detail') this.detailRequests++
+        if (background) this.speculative = path
         this.queue[line] = this.queue[line].then(async () => {
             try {
                 if (!this.abort.signal.aborted) await this.request(path, kind)
@@ -692,8 +754,10 @@ export class ModelLibrary {
             } finally {
                 if (!background) this.progress?.advance()
                 this.loading.delete(path)
+                if (line === 'detail') this.detailRequests--
+                if (background) this.speculative = undefined
                 this.completed++
-                if (!this.loading.size) {
+                if (this.foregroundReady) {
                     this.progress?.finish()
                     this.progress = undefined
                 }
@@ -743,11 +807,23 @@ export class ModelLibrary {
     }
     private async request(path: string, kind: Category) {
         const signal = this.abort.signal
+        if (kind === 'vehicles') {
+            const key = this.vehicleKey(path)
+            if (key) {
+                const lease = decoded.acquire(key, (abort) => decodeVehicle(path, key, abort))
+                this.shared.set(path, lease)
+                const model = await lease.ready
+                if (signal.aborted) return
+                model.shadow?.simplify(this.reductions)
+                this.templates.set(path, model)
+                return
+            }
+        }
         const embedded = kind === 'pedestrians' && packaged(path)
         const external =
             kind === 'pedestrians' && !embedded ? await (this.clips ??= this.motions()) : []
         if (signal.aborted) return
-        const { scene, animations } = await this.read(path, kind === 'vehicles')
+        const { scene, animations } = await this.read(path)
         const clips = embedded ? animations : external
         try {
             await yieldFrame()
@@ -802,7 +878,7 @@ export class ModelLibrary {
     }
 
     warmCar(e: EntitySnapshot, distance: number) {
-        if (!this.started || this.loading.size || (this.warm && distance >= this.warm.distance)) return
+        if (!this.started || this.detailRequests || (this.warm && distance >= this.warm.distance)) return
         const path = this.closeup(vehiclePath(e))
         if (path && !this.requested.has(path)) this.warm = { path, distance }
     }
@@ -990,7 +1066,9 @@ export class ModelLibrary {
         this.dormant.delete(id)
     }
     end(hiddenCar?: number) {
-        if (this.warm && this.primed && !this.requested.has(this.warm.path))
+        // At most one speculative detail decode. Pedestrians and ordinary
+        // meshes have separate queues and do not block an approaching car.
+        if (this.warm && !this.detailRequests && !this.requested.has(this.warm.path))
             this.enqueue(this.warm.path, 'vehicles', true)
         const now = performance.now()
         for (const [id, item] of this.instances) {
@@ -1023,16 +1101,26 @@ export class ModelLibrary {
             decoder = undefined
         }
         this.progress?.finish()
-        for (const [id, item] of this.instances) this.remove(id, item)
+        // Give visible vehicles precedence when the complete catalogue
+        // cannot fit in the idle cache.
+        for (const [id, item] of this.instances) {
+            const path = item.root.name
+            const lease = this.shared.get(path)
+            if (lease && item.root.visible) {
+                this.shared.delete(path)
+                this.shared.set(path, lease)
+            }
+            this.remove(id, item)
+        }
         this.parking.dispose()
         this.reductions.dispose()
         this.detail.dispose()
-        for (const model of this.templates.values()) {
-            release(model.scene)
-            model.shadow?.dispose()
-            model.materials.dispose()
+        for (const [path, model] of this.templates) {
+            if (!this.shared.has(path)) disposeTemplate(model)
         }
         this.templates.clear()
+        for (const lease of this.shared.values()) lease.release()
+        this.shared.clear()
         this.backpacks.dispose()
     }
 }

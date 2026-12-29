@@ -106,13 +106,20 @@ export function vehicleShadow(source: Object3D) {
     template.layers.set(shadowOnly)
     template.castShadow = true
     let disposed = false
+    let simplified = false
     return {
+        get bytes() {
+            let total = joints.byteLength + 2 * positions.byteLength
+            for (const g of variants.values()) total += 2 * g.index!.array.byteLength
+            return total
+        },
         simplify(reducer: Pick<MeshReduction, 'request'>) {
-            if (indices.length < 18_000) return
+            if (simplified || indices.length < 18_000) return
             reducer.request({ index: new Uint32Array(indices), positions: positions.slice() }, ([out]) => {
                 if (disposed || !out?.length || out.length >= indices.length) return
                 // All current and future instances share this draw range.
                 // Reuse the original GPU binding if it was already uploaded.
+                simplified = true
                 indices.set(out)
                 length = out.length
                 const index = geometry.index!

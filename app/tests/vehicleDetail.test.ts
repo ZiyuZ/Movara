@@ -51,6 +51,41 @@ test('preload extends beyond the visible upgrades without occupying a slot', () 
     expect(cars.canPreload(10)).toBeFalse()
 })
 
+const still = { x: 0, y: 0, z: 0 }
+const eye = { time: 0, position: still, forward: { ...still, x: 1 } }
+const east = (x: number) => ({ ...still, x })
+
+test('closing traffic enters both detail stages sooner than receding traffic', () => {
+    const cars = new NearbyCars()
+    cars.begin('run', 'drive', true, 'high', { ...eye, velocity: east(16) })
+    expect(cars.preloadScore(250 ** 2, east(250), east(-15))).toBeFinite()
+    expect(cars.preloadScore(250 ** 2, east(250), east(30))).toBe(Infinity)
+    expect(cars.preloadScore(250 ** 2, east(-250), east(60))).toBe(Infinity)
+    expect(cars.preloadScore(400 ** 2, east(400), east(-200))).toBe(Infinity)
+    cars.consider(1, 132 ** 2, east(132), east(-15))
+    cars.consider(2, 132 ** 2, east(132), east(17))
+    cars.finish()
+    expect(cars.has(1)).toBeTrue()
+    expect(cars.has(2)).toBeFalse()
+})
+
+test('camera motion respects the world to rendering axes, cuts and fixed dense budgets', () => {
+    const cars = new NearbyCars()
+    const north = { ...still, z: -1 }
+    const ahead = { ...still, z: -175 }
+    cars.begin('a', 'nearby', false, 'balanced', { ...eye, forward: north })
+    cars.begin('a', 'nearby', false, 'balanced', { time: 0.1, position: north, forward: north })
+    expect(cars.preloadScore(174 ** 2, ahead, still)).toBeFinite()
+    expect(cars.preloadScore(174 ** 2, ahead, { ...still, y: 10 })).toBe(Infinity)
+    cars.begin('a', 'nearby', false, 'balanced', { time: 0.2, position: east(400), forward: north })
+    expect(cars.preloadScore(175 ** 2, { ...ahead, x: 400 }, still)).toBe(Infinity)
+    for (let i = 0; i < 1500; i++) cars.consider(i, 60 ** 2, { ...north, z: -60 }, still)
+    cars.consider(1500, 35 ** 2, { ...north, z: -35 }, still)
+    cars.finish()
+    expect(cars.has(1500)).toBeTrue()
+    expect(Array.from({ length: 1501 }, (_, i) => i).filter(i => cars.has(i))).toHaveLength(5)
+})
+
 interface Node {
     name: string
     mesh?: number
