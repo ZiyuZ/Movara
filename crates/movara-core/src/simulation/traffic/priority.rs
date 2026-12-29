@@ -21,7 +21,7 @@ pub(super) fn crossing_range(speed: f64, decel: f64) -> f64 {
 // A right turn can cross the through cycle track almost immediately.
 // Both approach lanes are released together. Order the conflict before
 // either reference point crosses the seam, regardless of vehicle IDs.
-fn same_cycle_approach(net: &RoadNetwork, a: &DirectedLane, b: &DirectedLane) -> bool {
+pub(super) fn same_cycle_approach(net: &RoadNetwork, a: &DirectedLane, b: &DirectedLane) -> bool {
     a.bicycle_only != b.bicycle_only
         && a.is_junction_lane
         && b.is_junction_lane
@@ -313,6 +313,41 @@ impl World {
         (distance.max(0.0), blocker)
     }
 
+    /// Advance notice of priority traffic on a single continuation. Use
+    /// the same station and scope for turn admission and for vehicles
+    /// already entering the junction.
+    pub(super) fn approaching_priority(
+        &self,
+        vehicle_id: u64,
+        zone: &ConflictZone,
+        occupants: &LaneOccupants,
+    ) -> Option<u64> {
+        if zone.other_s_enter >= CROSS_LANE_RANGE_M {
+            return None;
+        }
+        let other_lane = &self.map.network.driving_lanes[zone.other_lane];
+        other_lane.predecessors.iter().find_map(|&pred| {
+            let upstream = &self.map.network.driving_lanes[pred];
+            if upstream.successors.as_slice() != [zone.other_lane] {
+                return None;
+            }
+            occupants[pred]
+                .iter()
+                .find(|&&(id, s, speed)| {
+                    id != vehicle_id
+                        && speed > 0.15
+                        && upstream.length - s + zone.other_s_enter <= CROSS_LANE_RANGE_M
+                        && !self.participant_yields(
+                            id,
+                            zone.other_lane,
+                            zone.other_s_enter,
+                            zone.other_s_exit,
+                        )
+                })
+                .map(|row| row.0)
+        })
+    }
+
     pub(super) fn lane_conflict_distance(
         &self,
         vehicle: &Vehicle,
@@ -325,15 +360,17 @@ impl World {
         let mut blocker = None;
         let mut lookahead = None;
         let lane = &self.map.network.driving_lanes[lane_index];
-        let native_taper = lane.taper_lane.is_some()
-            && !vehicle.is_cyclist()
-            && self.traffic_model() == TrafficModelPreset::MovaraNative;
+        let native =
+            !vehicle.is_cyclist() && self.traffic_model() == TrafficModelPreset::MovaraNative;
         for zone in self.map.conflict_graph.lane_conflicts(lane_index) {
             let other_lane = &self.map.network.driving_lanes[zone.other_lane];
             let merging = shared_exit(lane, other_lane, zone);
-            if native_taper
-                && ((merging && lane.taper_lane == other_lane.taper_lane)
-                    || taper::shared_start(lane, other_lane, zone))
+            if native
+                && ((merging
+                    && lane.taper_lane.is_some()
+                    && lane.taper_lane == other_lane.taper_lane)
+                    || taper::shared_start(lane, other_lane, zone)
+                    || diverge::common_entry(lane, other_lane, zone))
             {
                 // Converging approaches use taper_stop. Traffic leaving
                 // one common lane stays ordered by diverging_leader.
@@ -397,32 +434,11 @@ impl World {
             // A short priority arm may begin only a few metres before the
             // conflict. Look upstream across its seam when the approaching
             // traffic has a single continuation into this crossing.
-            let priority_approaching =
-                if !inside && priority.1 && !merging && zone.other_s_enter < CROSS_LANE_RANGE_M {
-                    other_lane.predecessors.iter().find_map(|&pred| {
-                        let upstream = &self.map.network.driving_lanes[pred];
-                        if upstream.successors.as_slice() != [zone.other_lane] {
-                            return None;
-                        }
-                        occupants[pred]
-                            .iter()
-                            .find(|&&(id, s, speed)| {
-                                id != vehicle.id
-                                    && speed > 0.15
-                                    && upstream.length - s + zone.other_s_enter
-                                        <= CROSS_LANE_RANGE_M
-                                    && !self.participant_yields(
-                                        id,
-                                        zone.other_lane,
-                                        zone.other_s_enter,
-                                        zone.other_s_exit,
-                                    )
-                            })
-                            .map(|row| row.0)
-                    })
-                } else {
-                    None
-                };
+            let priority_approaching = if !inside && priority.1 && !merging {
+                self.approaching_priority(vehicle.id, zone, occupants)
+            } else {
+                None
+            };
             let conflict = priority_approaching.or_else(|| {
                 occupants[zone.other_lane]
                     .iter()
@@ -582,8 +598,25 @@ mod tests {
         v.speed = 5.;
         let mut observed = [vec![], vec![], vec![], vec![(494, 75., 3.6)]];
         assert_eq!(w.conflict_stop_distance(&v, &observed, false).1, Some(494));
+        v.junction_grant = None;
+        let hold = |traffic: &LaneOccupants| {
+            let mut bus = v.clone();
+            let holds = w.junction_admission(
+                std::slice::from_mut(&mut bus),
+                traffic,
+                &w.signals.controller,
+                0.05,
+            );
+            holds.get(&v.id).map(|h| (h.station, h.blocker))
+        };
+        let approach = hold(&observed).unwrap();
+        assert_eq!(approach.1, Some(494));
         observed[3][0].2 = 0.;
         assert_eq!(w.conflict_stop_distance(&v, &observed, false).1, None);
+        assert!(hold(&observed).is_none());
+        observed[3].clear();
+        observed[2].push((494, 0.1, 3.6));
+        assert_eq!(hold(&observed), Some(approach));
     }
 
     #[test]

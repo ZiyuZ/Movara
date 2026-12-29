@@ -9,6 +9,19 @@ pub(super) struct Hold {
     pub blocker: Option<u64>,
 }
 
+/// Followers can read an occupied crossing before leading the queue. They
+/// only observe the result of arbitration and never acquire a reservation.
+struct Approach {
+    index: usize,
+    arm: usize,
+    turn: usize,
+    stop: f64,
+    red: bool,
+    yields: bool,
+    since: f64,
+    preview: bool,
+}
+
 fn committed_to_cross(
     distance: f64,
     overhang: f64,
@@ -301,7 +314,7 @@ impl World {
                     && c.junction_grant == Some(next)
                     && (!yields || distance <= c.speed.powi(2) / (2. * self.apparent_decel(c)))
                     && !red
-                    && self.junction_exit_from(c, lane.index, next, occupied) == Exit::Clear)
+                    && self.admission_exit(c, lane.index, next, occupied) == Exit::Clear)
             {
                 grants.insert(next, c.id);
                 continue;
@@ -309,35 +322,57 @@ impl World {
             c.junction_grant = None;
             if !front {
                 c.request_since = None;
-                continue;
             }
-
             let must_stop = self.signals.lane_signs[lane.index]
                 .stop(c.s_along_lane - offset, 0.5 * length, c.served_stop())
                 .is_some();
             if must_stop {
                 continue;
             }
-            let since = *c.request_since.get_or_insert(self.scenario.event_time);
+            let now = self.scenario.event_time;
+            let since = if front {
+                *c.request_since.get_or_insert(now)
+            } else {
+                now
+            };
             let eta = distance.max(0.) / c.speed.max(2.);
-            if eta > 3.0 && distance > 10. {
+            let preview = !front || (eta > 3.0 && distance > 10.);
+            if preview && (red || self.traffic_model() != TrafficModelPreset::MovaraNative) {
                 continue;
             }
-            pending.push((
-                (
-                    red && !past_signal_line(overhang, c.speed * dt, color),
-                    yields,
-                    since.to_bits(),
-                    c.id,
-                ),
-                i,
-                lane.index,
-                next,
+            pending.push(Approach {
+                index: i,
+                arm: lane.index,
+                turn: next,
                 stop,
-            ));
+                preview,
+                yields,
+                since,
+                red: red && !past_signal_line(overhang, c.speed * dt, color),
+            });
         }
-        pending.sort_by_key(|r| r.0);
-        for ((red, _, _, id), i, arm, next, stop) in pending {
+        // Resolve leading vehicles first. Read the resulting reservations
+        // for those still behind a leader or outside the grant interval.
+        pending.sort_by_key(|r| {
+            (
+                r.preview,
+                r.red,
+                r.yields,
+                r.since.to_bits(),
+                cars[r.index].id,
+            )
+        });
+        for Approach {
+            index: i,
+            arm,
+            turn: next,
+            stop,
+            red,
+            preview,
+            ..
+        } in pending
+        {
+            let id = cars[i].id;
             let conflict = self
                 .map
                 .conflict_graph
@@ -345,6 +380,11 @@ impl World {
                 .iter()
                 .find_map(|zone| {
                     let other = zone.other_lane;
+                    if self.traffic_model() == TrafficModelPreset::MovaraNative
+                        && diverge::common_entry(&lanes[next], &lanes[other], zone)
+                    {
+                        return None;
+                    }
                     // A signed merge uses the live gap at its yield point so a
                     // circulating stream is not held by an entering vehicle.
                     // For a crossing, priority orders competing requests, but it
@@ -391,6 +431,17 @@ impl World {
                     {
                         return None;
                     }
+                    // A turning driver has to leave the parallel cycle track
+                    // clear. Use the same waiting point while a rider crosses
+                    // the lane boundary, not a new stop at the last instant.
+                    let crossing_track = lanes[other].bicycle_only
+                        && self.traffic_model() == TrafficModelPreset::MovaraNative
+                        && zone.kind == ConflictKind::Crossing
+                        && priority::same_cycle_approach(
+                            self.network(),
+                            &lanes[next],
+                            &lanes[other],
+                        );
                     // An occupied conflict takes precedence over a pending grant.
                     occupied[other]
                         .iter()
@@ -402,6 +453,13 @@ impl World {
                         })
                         .map(|r| r.0)
                         .or_else(|| {
+                            if crossing_track {
+                                self.approaching_priority(id, zone, occupied)
+                            } else {
+                                None
+                            }
+                        })
+                        .or_else(|| {
                             grants
                                 .get(&other)
                                 .copied()
@@ -409,7 +467,7 @@ impl World {
                         })
                 })
                 .or_else(|| self.adjacent_turn_blocker(&cars[i], &lanes[next], occupied, &grants));
-            let exit = self.junction_exit_from(&cars[i], arm, next, occupied);
+            let exit = self.admission_exit(&cars[i], arm, next, occupied);
             let exit_open = exit == Exit::Clear;
             if conflict.is_some() || !exit_open {
                 holds.insert(
@@ -428,7 +486,8 @@ impl World {
                 // indefinitely and starve the oldest conflicting request.
                 // Protect its place in this pass only. Never give it permission
                 // to move until the occupied conflict and its exit are clear.
-                if !red
+                if !preview
+                    && !red
                     && exit_open
                     && cars[i].served_stop().is_some()
                     && (cars[i].s_along_lane - stop).abs() <= 0.6
@@ -436,7 +495,7 @@ impl World {
                 {
                     grants.insert(next, id);
                 }
-            } else if !red {
+            } else if !preview && !red {
                 grants.insert(next, id);
                 cars[i].junction_grant = Some(next);
             }

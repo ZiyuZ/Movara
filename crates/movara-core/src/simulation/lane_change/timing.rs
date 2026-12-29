@@ -111,7 +111,18 @@ impl World {
             &self.network().driving_lanes[target],
             car.dimensions(self.config).0,
         ));
-        let mut budget = (end - car.s_along_lane - TARGET_ROOM_M) / car.speed.max(0.1);
+        // The longitudinal planner also aims to finish before the next
+        // queue. Budget that time before signalling. Otherwise the driver
+        // can commit to a long first sweep and immediately have to brake
+        // to make the next change. The legal deadline is still absolute.
+        let aim = self.next_merge(car, target).map_or(end, |next| {
+            // A waiting point is a preference. At crawling speed, a
+            // shorter timer cannot shorten the minimum rolling sweep.
+            let rolling =
+                car.s_along_lane + car.speed * normal.signal + MIN_SWEEP_M + TARGET_ROOM_M;
+            end.min(next.wait.max(rolling))
+        });
+        let mut budget = (aim - car.s_along_lane - TARGET_ROOM_M) / car.speed.max(0.1);
         // Use the same constant-acceleration envelope as the paint check.
         // Solve d = v*t + a*t²/2 without subtracting nearly equal values.
         if !rules.unrestricted(lane.index)

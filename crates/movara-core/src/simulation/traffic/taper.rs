@@ -13,7 +13,7 @@ pub(super) fn shared_start(lane: &DirectedLane, other: &DirectedLane, zone: &Con
 
 // The graph encloses 4.4 m cars on 2.2 m corridors. Reserve the
 // additional nose and width of a bus before the nominal overlap.
-fn extension(lane: &DirectedLane, length: f64, width: f64, their_width: f64) -> f64 {
+pub(super) fn extension(lane: &DirectedLane, length: f64, width: f64, their_width: f64) -> f64 {
     let wider = (0.5 * (width + their_width) - 2.2).max(0.);
     super::priority::overhang(length) + 0.25 * lane.length * wider
 }
@@ -30,49 +30,6 @@ pub(super) fn stopping_station(
 }
 
 impl World {
-    // When two lane paths start as one, a stopped leader can block
-    // both paths. Keep its rear bumper in the following model until
-    // the strips have physically separated. This also applies while
-    // the following driver is still approaching the common seam.
-    pub(super) fn diverging_leader(
-        &self,
-        car: &Vehicle,
-        lane: &DirectedLane,
-        station: f64,
-        occupants: &LaneOccupants,
-    ) -> Option<Occupant> {
-        lane.taper_lane?;
-        let width = car.dimensions(self.config).1;
-        let mut first: Option<Occupant> = None;
-        for zone in self.map.conflict_graph.lane_conflicts(lane.index) {
-            if zone.my_s_enter > 0. {
-                break;
-            }
-            let other = &self.map.network.driving_lanes[zone.other_lane];
-            if !shared_start(lane, other, zone) {
-                continue;
-            }
-            for &(id, at, speed) in &occupants[zone.other_lane] {
-                if id == car.id {
-                    continue;
-                }
-                let (length, theirs, _) = self
-                    .vehicle_by_id(id)
-                    .map_or((self.config.vehicle_length, width, 0.), |v| {
-                        v.dimensions(self.config)
-                    });
-                if at > zone.other_s_exit + extension(other, length, width, theirs) {
-                    continue;
-                }
-                let s = other.parallel_station(lane, at);
-                if s > station && first.is_none_or(|(_, a, _)| s < a) {
-                    first = Some((id, s, speed))
-                }
-            }
-        }
-        first
-    }
-
     // A main road's width can change twice before the end of the driver's
     // stopping distance. Follow observed positions upstream only along
     // unambiguous approaches. Never infer a hidden driver's next turn.

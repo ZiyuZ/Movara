@@ -19,6 +19,26 @@ impl Exit {
     }
 }
 
+// A sensor query uses only the frame seen by that driver. Arbitration
+// has the actual occupancy snapshot and can reserve discharge space for
+// the back of a queue while it is still decelerating.
+#[derive(Clone, Copy, PartialEq)]
+enum Check {
+    Observed,
+    Reservation,
+}
+
+fn queue_rear(rear: f64, speed: f64, braking: Option<f64>) -> Option<f64> {
+    if speed < 1.5 {
+        return Some(rear);
+    }
+    // Free-moving traffic does not form a queue solely by being nearby.
+    // Estimate the rear position if the current braking rate continues.
+    braking
+        .filter(|b| *b > 0.)
+        .map(|b| rear + speed.powi(2) / (2. * b))
+}
+
 impl World {
     pub(super) fn junction_exit(
         &self,
@@ -26,15 +46,26 @@ impl World {
         entrance: usize,
         occupants: &LaneOccupants,
     ) -> Exit {
-        self.junction_exit_from(car, car.lane_index, entrance, occupants)
+        self.check_exit(car, car.lane_index, entrance, occupants, Check::Observed)
     }
 
-    pub(super) fn junction_exit_from(
+    pub(super) fn admission_exit(
         &self,
         car: &Vehicle,
         approach_lane: usize,
         entrance: usize,
         occupants: &LaneOccupants,
+    ) -> Exit {
+        self.check_exit(car, approach_lane, entrance, occupants, Check::Reservation)
+    }
+
+    fn check_exit(
+        &self,
+        car: &Vehicle,
+        approach_lane: usize,
+        entrance: usize,
+        occupants: &LaneOccupants,
+        check: Check,
     ) -> Exit {
         let net = &self.map.network;
         let lanes = &net.driving_lanes;
@@ -67,17 +98,33 @@ impl World {
         // the rear bumper of the queue, even across short section seams.
         let gap = self.traffic.traffic_model_params.min_gap_m;
         let needed = car.dimensions(self.config).0 + gap;
+        let forecast =
+            check == Check::Reservation && self.traffic_model() == TrafficModelPreset::MovaraNative;
         let blocked = |index: usize, offset: f64, required: f64| {
             occupants[index]
                 .iter()
-                .filter(|&&(id, _, v)| id != car.id && v < 1.5)
-                .map(|&(id, s, _)| {
-                    let length = self
-                        .vehicle_by_id(id)
-                        .map_or(self.config.vehicle_length, |v| v.dimensions(self.config).0);
-                    (id, offset + s - 0.5 * length)
+                .filter(|&&(id, _, v)| id != car.id && (forecast || v < 1.5))
+                .filter_map(|&(id, s, speed)| {
+                    let other = self.vehicle_by_id(id);
+                    let length =
+                        other.map_or(self.config.vehicle_length, |v| v.dimensions(self.config).0);
+                    let rear = offset + s - 0.5 * length;
+                    if rear >= required {
+                        return None;
+                    }
+                    let braking = other
+                        .filter(|v| forecast && v.brake_light && !v.is_cyclist())
+                        .map(|v| {
+                            let (sin, cos) = v.pose.yaw.sin_cos();
+                            let a = v.realized_acceleration;
+                            // A light tap of the brakes need not form a queue.
+                            // Use longitudinal slowing, not lateral acceleration
+                            // while turning or the driver's maximum deceleration.
+                            (-a.x * cos - a.y * sin).min(self.apparent_decel(v))
+                        });
+                    let end = queue_rear(rear, speed, braking)?;
+                    (end < required).then_some((id, end))
                 })
-                .filter(|&(_, rear)| rear < required)
                 .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)))
                 .map(|(id, _)| Exit::Blocked(id))
         };
@@ -168,5 +215,20 @@ impl World {
             }
         }
         reserved
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::queue_rear;
+
+    #[test]
+    fn a_slowing_tail_can_already_fill_the_exit() {
+        // The rear is 5 m past the exit. Two vehicles require 13 m.
+        assert_eq!(queue_rear(5., 4., Some(2.)), Some(9.));
+        assert!(queue_rear(5., 4., Some(0.25)).unwrap() > 13.);
+        assert!(queue_rear(5., 4., None).is_none());
+        assert!(queue_rear(5., 4., Some(-1.)).is_none());
+        assert_eq!(queue_rear(5., 1., None), Some(5.));
     }
 }

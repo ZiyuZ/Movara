@@ -407,7 +407,7 @@ impl World {
             let horizon = (2. * vehicle.speed + vehicle.speed.powi(2) / (2. * braking.max(0.1)))
                 .max(CURVE_LOOKAHEAD_M);
             // Normal following on the current lane is already accounted for.
-            if lane.taper_lane.is_some() {
+            if lane.taper_lane.is_some() || lane.is_junction_lane {
                 check_ahead(lane.index, -station, false);
             }
             for (section, _, distance) in self.driving_sections(&vehicle, horizon).skip(1) {

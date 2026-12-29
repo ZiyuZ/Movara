@@ -646,6 +646,31 @@ fn a_late_merge_leaves_time_to_finish_before_the_stop_line() {
 }
 
 #[test]
+fn the_first_shift_allows_for_the_next_launch_before_signalling() {
+    let world = merge_queue(4, 3.5, &[(VehicleModel::HigerA10, -1, 5., -4, None)]);
+    let mut bus = world.vehicles()[0].clone();
+    let target = bus.planned_change(world.network()).unwrap();
+    let next = world.next_merge(&bus, target).unwrap();
+    bus.speed = 12.;
+    // Put the bus where it has less than the preferred time but
+    // enough to shift without braking for the intermediate queue.
+    let min = Timing::reference(bus.driver_profile.style).horizon();
+    let wanted = world.preferred_change(&bus, target).horizon();
+    let available = 0.5 * (min + wanted);
+    bus.s_along_lane = next.wait - TARGET_ROOM_M - available * bus.speed;
+    assert!(bus.s_along_lane > 0.);
+    bus.pose = world
+        .network()
+        .sample_lane_pose(bus.lane_index, bus.s_along_lane)
+        .unwrap();
+    let time = world.change_timing(&bus, target).horizon();
+    assert!(
+        time >= min && time <= available + 1e-7,
+        "{min} <= {time} <= {available}"
+    );
+}
+
+#[test]
 fn mandatory_opening_spends_available_time_continuously() {
     for style in [
         DriverStyle::Standard,

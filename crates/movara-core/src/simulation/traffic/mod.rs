@@ -4,6 +4,7 @@ mod clearance;
 #[cfg(test)]
 mod countdown_tests;
 mod decision;
+mod diverge;
 pub(super) mod longitudinal;
 mod motion;
 mod planning;
