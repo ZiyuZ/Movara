@@ -1,10 +1,11 @@
 import { expect, test } from 'bun:test'
 import { packagePath, packagePreview } from '../src/api/package'
+import { detailPath, projectVehicles } from '../src/lib/streetFiles'
 import { backgroundTask, tileProgress, useBackground } from '../src/store/background'
 import { preparingView, usePreparation } from '../src/store/loading'
 import { sceneTiles, tilePool } from '../src/viewport/sceneTiles'
 
-function prefix(version = 1, flags = 0) {
+function prefix(version = 1, flags = 0, vehicle_details?: number) {
     const bytes = new TextEncoder().encode(
         JSON.stringify({
             format: 'movara-project',
@@ -16,6 +17,7 @@ function prefix(version = 1, flags = 0) {
             tiles: 95,
             images: 40,
             vehicles: 10,
+            vehicle_details,
             scene: true,
             aerial: true,
             opendrive: true,
@@ -28,6 +30,26 @@ function prefix(version = 1, flags = 0) {
     header.setUint16(26, 13, true)
     return new File([header.buffer, 'manifest.json', bytes], 'TransitHub.movara.zip')
 }
+
+test('close-up assets stay with their own project and never mask ordinary cars', async () => {
+    expect((await packagePreview(prefix(2, 0, 10))).vehicle_details).toBe(10)
+    for (const bad of [prefix(1, 0, 1), prefix(2, 0, 11), prefix(3, 0, 1)]) {
+        await expect(packagePreview(bad)).rejects.toThrow()
+    }
+    const base = 'assets/vehicles/D1.glb'
+    const high = 'assets/vehicles/detail/D1.glb'
+    const dir = 'packages/a/dynamic/vehicles/'
+    const mounted = projectVehicles('a', [
+        dir + 'detail/D1.glb', dir + 'D1.glb', dir + 'HigerA10.glb',
+        'packages/b/dynamic/vehicles/detail/HigerA10.glb', dir + 'detail/../Gl8.glb',
+    ])
+    expect(mounted.size).toBe(3)
+    expect(mounted.get(base)).toBe(dir + 'D1.glb')
+    expect(detailPath(base, mounted)).toBe(high)
+    expect(mounted.get(high)).toBe(dir + 'detail/D1.glb')
+    expect(detailPath('assets/vehicles/HigerA10.glb', mounted)).toBeUndefined()
+    expect(detailPath('assets/vehicles/Gl8.glb', mounted)).toBe('assets/vehicles/detail/Gl8.glb')
+})
 
 test('package picker reads only the bounded metadata prefix and sends targets only for traffic', async () => {
     const file = prefix()

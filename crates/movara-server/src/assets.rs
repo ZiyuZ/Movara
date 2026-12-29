@@ -1,4 +1,4 @@
-use crate::package::{AERIAL, Media, SCENE, VEHICLES};
+use crate::package::{AERIAL, Media, SCENE, VEHICLE_DETAIL, VEHICLES};
 use axum::{
     Extension, Json, Router,
     body::Body,
@@ -105,19 +105,15 @@ impl Library {
                 continue;
             }
             let root = fs::canonicalize(dir).map_err(ApiError::internal)?;
-            for entry in fs::read_dir(&root).map_err(ApiError::internal)? {
-                let entry = entry.map_err(ApiError::internal)?;
-                let Some(file) = entry.file_name().to_str().map(str::to_owned) else {
+            let files = crate::folders::vehicle_files(&root)?;
+            for (key, path) in &files {
+                if key.starts_with(VEHICLE_DETAIL) || result.contains_key(key) {
                     continue;
-                };
-                if crate::package::vehicle(&file)
-                    && entry.file_type().is_ok_and(|t| t.is_file())
-                    && !result.contains_key(&format!("{VEHICLES}{file}"))
-                {
-                    result.insert(
-                        format!("{VEHICLES}{file}"),
-                        crate::package::read_local(&root, &entry.path())?,
-                    );
+                }
+                result.insert(key.clone(), crate::package::read_local(&root, path)?);
+                let variant = format!("{VEHICLE_DETAIL}{}", &key[VEHICLES.len()..]);
+                if let Some(high) = files.get(&variant) {
+                    result.insert(variant, crate::package::read_local(&root, high)?);
                 }
             }
         }

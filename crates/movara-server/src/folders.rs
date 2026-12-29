@@ -2,7 +2,9 @@
 //! Listing it only touches filenames and optional small display metadata.
 use crate::{
     ApiError,
-    package::{AERIAL, Media, SCENE, VEHICLES, asset_key, read_local, references, vehicle},
+    package::{
+        AERIAL, Media, SCENE, VEHICLE_DETAIL, VEHICLES, asset_key, read_local, references, vehicle,
+    },
 };
 use axum::{Json, body::Bytes};
 use serde::{Deserialize, Serialize};
@@ -34,6 +36,28 @@ fn directory(path: &Path) -> bool {
 
 fn regular(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|m| m.is_file())
+}
+
+// Resolve a livery and its optional higher detail mesh as a single unit.
+// A project override must never pick up another library's detail model.
+pub(crate) fn vehicle_files(fleet: &Path) -> Result<BTreeMap<String, PathBuf>, ApiError> {
+    let mut files = BTreeMap::new();
+    if !directory(fleet) {
+        return Ok(files);
+    }
+    let detail = fleet.join("detail");
+    let has_detail = directory(&detail);
+    for entry in fs::read_dir(fleet).map_err(ApiError::internal)? {
+        let file = entry.map_err(ApiError::internal)?;
+        let name = file.file_name().to_string_lossy().into_owned();
+        if vehicle(&name) && regular(&file.path()) {
+            files.insert(format!("{VEHICLES}{name}"), file.path());
+            if has_detail && regular(&detail.join(&name)) {
+                files.insert(format!("{VEHICLE_DETAIL}{name}"), detail.join(name));
+            }
+        }
+    }
+    Ok(files)
 }
 
 // A loose document wins over an older distributable in the same directory.
@@ -134,16 +158,7 @@ impl Folder {
                 }
             }
         }
-        let fleet = root.join("vehicles");
-        if directory(&fleet) {
-            for file in fs::read_dir(&fleet).map_err(ApiError::internal)? {
-                let file = file.map_err(ApiError::internal)?;
-                let name = file.file_name().to_string_lossy().into_owned();
-                if vehicle(&name) && regular(&file.path()) {
-                    files.insert(format!("{VEHICLES}{name}"), file.path());
-                }
-            }
-        }
+        files.extend(vehicle_files(&root.join("vehicles"))?);
         Ok(Some(Self {
             #[cfg(all(unix, debug_assertions))]
             source: source.to_owned(),

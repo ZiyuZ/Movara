@@ -28,6 +28,8 @@ projects/RiverPark/
       aerial.webp
   vehicles/
     D1.glb
+    detail/
+      D1.glb
   scripts/
   docs/
   dist/
@@ -40,6 +42,10 @@ projects/RiverPark/
 ```
 
 ## 打包与备份
+
+可在 `vehicles/` 中覆盖内置车型。近景版放在 `vehicles/detail/`，文件名、车体尺寸、车轴和门铰链需与普通版一致。每对模型来自同一个目录。若只提供普通版，近景也保留它的涂装。无普通版的近景文件会被忽略。
+
+带近景车模的完整工程包使用 v2。导入窗口分别列出车型和近景版数量。无近景车模时仍写出 v1。工作台和命令行可以打开两个版本。
 
 以下命令从仓库根目录执行。前两条使用运行中的本地服务。打包可独立执行，默认生成 `projects/RiverPark/RiverPark.movara.zip`。纯路网项目可省略 `--require-scene`。
 

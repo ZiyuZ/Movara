@@ -49,6 +49,7 @@ export function PackageDialog({
         m.roads + ' ' + t('roads in package'),
         m.plans + ' ' + t('plans in package'),
         m.vehicles ? t('Vehicle models') + ' × ' + m.vehicles : '',
+        m.vehicle_details ? t('Close-up variants') + ' × ' + m.vehicle_details : '',
         m.scene ? t('Scene model') + (m.tiles ? ' + ' + m.tiles + ' ' + t('tiles') : '') : '',
         m.aerial ? t('Satellite basemap') : '',
         m.opendrive ? 'OpenDRIVE' : '',

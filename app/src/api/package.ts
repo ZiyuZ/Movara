@@ -10,6 +10,7 @@ export type PackageSummary = {
     aerial: boolean
     images: number
     vehicles: number
+    vehicle_details?: number
     opendrive: boolean
 }
 export type PackageChoice = {
@@ -26,7 +27,7 @@ export function packagePath(choice: PackageChoice) {
     return 'projects/import/package?' + query
 }
 
-// v1 puts a small, stored manifest at the front, so choosing what to
+// Both versions put a small, stored manifest at the front, so choosing what to
 // import needs neither an upload nor decoding any user-controlled ZIP data.
 // The host validates the whole archive independently, including CRCs.
 export async function packagePreview(file: Blob): Promise<PackageSummary> {
@@ -54,7 +55,12 @@ export async function packagePreview(file: Blob): Promise<PackageSummary> {
         const m = JSON.parse(read(30 + name + extra, size))
         if (
             m.format !== 'movara-project' ||
-            m.version !== 1 ||
+            !(m.version === 1
+                ? (m.vehicle_details ?? 0) === 0
+                : m.version === 2 &&
+                  Number.isSafeInteger(m.vehicle_details) &&
+                  m.vehicle_details > 0 &&
+                  m.vehicle_details <= m.vehicles) ||
             typeof m.name !== 'string' ||
             ![m.roads, m.plans, m.active, m.tiles, m.images, m.vehicles].every(
                 (n) => Number.isSafeInteger(n) && n >= 0,

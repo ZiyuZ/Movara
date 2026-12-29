@@ -33,6 +33,7 @@ const TRAFFIC: &str = "dynamic/traffic.json";
 pub(crate) const SCENE: &str = "static/scene.glb";
 pub(crate) const AERIAL: &str = "static/scene.ortho.json";
 pub(crate) const VEHICLES: &str = "dynamic/vehicles/";
+pub(crate) const VEHICLE_DETAIL: &str = "dynamic/vehicles/detail/";
 
 // Bytes::clone shares immutable storage, including across a traffic-only import.
 pub(crate) type Media = BTreeMap<String, Bytes>;
@@ -51,7 +52,13 @@ pub struct PackageManifest {
     aerial: bool,
     images: usize,
     vehicles: usize,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    vehicle_details: usize,
     opendrive: bool,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 fn describe(doc: &RoadProject, media: &Media, opendrive: bool) -> PackageManifest {
@@ -61,9 +68,13 @@ fn describe(doc: &RoadProject, media: &Media, opendrive: bool) -> PackageManifes
             .filter(|s| s.starts_with("static/scene/") && s.ends_with(ext))
             .count()
     };
+    let vehicle_details = media
+        .keys()
+        .filter(|k| k.starts_with(VEHICLE_DETAIL))
+        .count();
     PackageManifest {
         format: "movara-project".into(),
-        version: 1,
+        version: if vehicle_details > 0 { 2 } else { 1 },
         name: doc.layout().name.clone(),
         roads: doc.layout().roads.len(),
         plans: doc.traffic_plans().plans.len(),
@@ -72,7 +83,8 @@ fn describe(doc: &RoadProject, media: &Media, opendrive: bool) -> PackageManifes
         tiles: count(".glb"),
         aerial: media.contains_key(AERIAL),
         images: count(".webp"),
-        vehicles: media.keys().filter(|k| k.starts_with(VEHICLES)).count(),
+        vehicles: media.keys().filter(|k| k.starts_with(VEHICLES)).count() - vehicle_details,
+        vehicle_details,
         opendrive,
     }
 }
@@ -227,6 +239,7 @@ pub(crate) fn asset_key(path: &str) -> bool {
             .strip_prefix("static/scene/")
             .is_some_and(|s| valid_tile(s, false) || valid_tile(s, true))
         || path.strip_prefix(VEHICLES).is_some_and(vehicle)
+        || path.strip_prefix(VEHICLE_DETAIL).is_some_and(vehicle)
 }
 
 fn check_media(media: &Media) -> Result<()> {
@@ -239,6 +252,13 @@ fn check_media(media: &Media) -> Result<()> {
         }
     }
     for (path, data) in media {
+        if let Some(file) = path.strip_prefix(VEHICLE_DETAIL)
+            && !media.contains_key(&format!("{VEHICLES}{file}"))
+        {
+            return Err(ApiError::invalid(
+                "A close-up vehicle needs its standard model",
+            ));
+        }
         if !asset_key(path) || (path.starts_with("static/scene/") && !expected.remove(path)) {
             return Err(ApiError::invalid("Unexpected asset in package"));
         }
@@ -622,6 +642,11 @@ mod tests {
                 &media["dynamic/vehicles/D1.glb"],
             )
             .unwrap();
+            if key == "East" {
+                fs::create_dir(root.join("vehicles/detail")).unwrap();
+                fs::write(root.join("vehicles/detail/D1.glb"), scene("Close.glb")).unwrap();
+                fs::write(root.join("vehicles/detail/Gl8.glb"), b"unused").unwrap();
+            }
             let info = host.load(Source::Path(root)).await.unwrap();
             ids.push((key, info.project_id));
         }
@@ -629,7 +654,14 @@ mod tests {
             let (data, manifest) = host.export_package(id).await.unwrap();
             assert_eq!(manifest.tiles, 1);
             assert_eq!(manifest.images, 1);
+            assert_eq!(manifest.vehicles, 1);
+            assert_eq!(manifest.vehicle_details, usize::from(key == "East"));
+            assert_eq!(manifest.version, if key == "East" { 2 } else { 1 });
             let (_, exported) = decode(data.into()).unwrap();
+            assert_eq!(
+                exported.get("dynamic/vehicles/detail/D1.glb").cloned(),
+                (key == "East").then(|| scene("Close.glb"))
+            );
             assert_eq!(
                 exported["static/scene/test.glb"],
                 scene(&format!("{key}.glb"))
@@ -645,7 +677,8 @@ mod tests {
 
     #[tokio::test]
     async fn import_creates_independent_copies_and_mounts_only_the_selected_layers() {
-        let (project, media) = sample();
+        let (project, mut media) = sample();
+        media.insert(format!("{VEHICLE_DETAIL}D1.glb"), scene("Close.glb"));
         let data = Bytes::from(encode(project.clone(), media.clone()).unwrap().0);
         let host = Host::new(Mode::Lockstep, 0.05, None).unwrap();
         let full = import(&host, Import::default(), data.clone())
@@ -687,8 +720,9 @@ mod tests {
         .await
         .unwrap();
         let models = host.package_media(traffic.project_id).await.unwrap();
-        assert_eq!(models.len(), 1);
+        assert_eq!(models.len(), 2);
         assert!(models.contains_key("dynamic/vehicles/D1.glb"));
+        assert!(models.contains_key("dynamic/vehicles/detail/D1.glb"));
         for revision in [roads.revision + 1, roads.revision] {
             let result = import(
                 &host,
@@ -720,6 +754,11 @@ mod tests {
 
     #[test]
     fn reject_bad_references_extraneous_files_and_corrupt_entries() {
+        let mut orphan = Media::new();
+        orphan.insert(format!("{VEHICLE_DETAIL}D1.glb"), scene("Close.glb"));
+        assert!(check_media(&orphan).is_err());
+        assert!(!asset_key("dynamic/vehicles/detail/../D1.glb"));
+        assert!(!asset_key("dynamic/vehicles/detail/arbitrary.glb"));
         let (doc, mut media) = sample();
         let (mut data, _) = encode(doc, media.clone()).unwrap();
         assert!(decode(Bytes::copy_from_slice(&data[..data.len() - 19])).is_err());

@@ -50,6 +50,25 @@ export const workshopCars = new Map(
     workshopModels.map((name) => ['assets/vehicles/' + name + '.glb', workshopDetail + name + '.glb']),
 )
 
+// Preserve the relative path. A project may ship a different livery, and its
+// detail model has the same filename in a separate directory.
+export function projectVehicles(id: string, paths: string[]) {
+    const prefix = 'packages/' + id + '/dynamic/vehicles/'
+    const overrides = new Map<string, string>()
+    for (const path of paths) {
+        if (!path.startsWith(prefix)) continue
+        const file = path.slice(prefix.length)
+        if (/^(?:detail\/)?[a-zA-Z0-9]+\.glb$/.test(file))
+            overrides.set('assets/vehicles/' + file, path)
+    }
+    return overrides
+}
+
+export function detailPath(base: string, overrides: ReadonlyMap<string, string>) {
+    const detail = workshopCars.get(base) ?? detailedCars.get(base)
+    if (detail && (!overrides.has(base) || overrides.has(detail))) return detail
+}
+
 export const urbanModels: Record<
     Exclude<VehicleBody, 'Motorcycle' | 'ElectricMotorcycle'>,
     string

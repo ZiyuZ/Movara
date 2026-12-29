@@ -18,6 +18,7 @@ export const en = {
     'roads in package': 'roads in package',
     'plans in package': 'plans in package',
     'Vehicle models': 'Vehicle models',
+    'Close-up variants': 'Close-up variants',
     'Scene model': 'Scene model',
     'tiles': 'tiles',
     'Import project package': 'Import project package',

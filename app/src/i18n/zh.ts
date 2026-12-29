@@ -19,6 +19,7 @@ export const zh = {
     'roads in package': '条道路',
     'plans in package': '个交通方案',
     'Vehicle models': '车辆模型',
+    'Close-up variants': '近景车模',
     'Scene model': '场景模型',
     'tiles': '个分块',
     'Import project package': '导入工程包',

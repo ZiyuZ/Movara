@@ -4,7 +4,14 @@ import { demo } from '@/wasm/transport'
 import { actorPaths, passat, useFleet, vehiclePath, type ActorFolder } from '@/store/actorAssets'
 import { afterCrash, doorScene } from '@/store/afterCrash'
 import { exitCar } from './afterCrash'
-import { stockDetail, defaults, detailedCars, workshopCars, workshopDetail, carlaCars } from '@/lib/streetFiles'
+import {
+    stockDetail,
+    defaults,
+    detailPath,
+    projectVehicles,
+    workshopDetail,
+    carlaCars,
+} from '@/lib/streetFiles'
 import { ActorMaterials } from './actorMaterials'
 import { ParkedVehicles } from './parkedVehicles'
 import { walkerIndex } from './vehicleIdentity'
@@ -684,11 +691,8 @@ export class ModelLibrary {
             const manifest = await this.remoteManifest().catch(() => undefined)
             if (!bundledOnly)
                 paths = this.folder?.paths ?? (manifest ? actorPaths(manifest) : defaults)
-            for (const remote of manifest?.vehicles ?? []) {
-                if (remote.startsWith('packages/' + this.projectId + '/dynamic/vehicles/')) {
-                    this.mounted.set('assets/vehicles/' + remote.split('/').at(-1), remote)
-                }
-            }
+            if (this.projectId && manifest)
+                this.mounted = projectVehicles(this.projectId, manifest.vehicles)
         }
         if (this.abort.signal.aborted) return
         this.started = true
@@ -772,8 +776,8 @@ export class ModelLibrary {
     private closeup(base: string) {
         // A package can replace an individual vehicle and its livery. Never
         // silently substitute a factory asset for a project or user model.
-        if (this.mounted.has(base) || this.folder?.files.has(base)) return
-        return workshopCars.get(base) ?? detailedCars.get(base)
+        if (this.folder?.files.has(base)) return
+        return detailPath(base, this.mounted)
     }
 
     canUpgrade(e: EntitySnapshot) {
