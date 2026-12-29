@@ -30,6 +30,27 @@ test('nearby selection respects the driving scope, local budget and hysteresis',
     expect(cars.accepts(0)).toBeFalse()
 })
 
+test('preload extends beyond the visible upgrades without occupying a slot', () => {
+    const cars = new NearbyCars()
+    cars.begin('a', 'drive', true, 'high')
+    expect(cars.canPreload(190 ** 2)).toBeTrue()
+    expect(cars.canPreload(220 ** 2)).toBeFalse()
+    cars.consider(1, 190 ** 2)
+    cars.consider(2, 105 ** 2)
+    cars.finish()
+    expect(cars.has(1)).toBeFalse()
+    expect(cars.has(2)).toBeTrue()
+    cars.begin('a', 'drive', true, 'high')
+    cars.consider(2, 119 ** 2)
+    expect(cars.finish()).toBeTrue()
+    cars.begin('a', 'drive', false, 'ultra')
+    expect(cars.canPreload(10)).toBeFalse()
+    cars.begin('a', 'focus', true, 'ultra')
+    expect(cars.canPreload(10)).toBeFalse()
+    cars.begin('a', 'nearby', true, 'performance')
+    expect(cars.canPreload(10)).toBeFalse()
+})
+
 interface Node {
     name: string
     mesh?: number

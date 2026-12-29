@@ -1,5 +1,14 @@
 import type { DetailScope, LightingQuality } from '@/store/preferences'
 
+// Metres from the driving eye. The larger radius requests a shared model
+// without building a rig or increasing the number of rendered vehicles.
+const levels = {
+    performance: { limit: 2, reach: 42, preload: 0 },
+    balanced: { limit: 5, reach: 75, preload: 155 },
+    high: { limit: 8, reach: 112, preload: 210 },
+    ultra: { limit: 12, reach: 140, preload: 245 },
+}
+
 // Keep the selected vehicle outside this budget. Stable membership matters
 // more than exact distance ordering when two cars pass side by side.
 export class NearbyCars {
@@ -9,22 +18,20 @@ export class NearbyCars {
     private run?: string
     private limit = 0
     private reach = 0
+    private preload = 0
 
     begin(run: string, scope: DetailScope | 'off', driving: boolean, quality: LightingQuality) {
         this.ids.length = this.scores.length = 0
         const active = scope === 'nearby' || (scope === 'drive' && driving)
         if (this.run !== run || !active) this.selected.clear()
         this.run = run
-        this.limit = !active
-            ? 0
-            : quality === 'performance'
-              ? 2
-              : quality === 'balanced'
-                ? 5
-                : quality === 'high'
-                  ? 8
-                  : 12
-        this.reach = quality === 'performance' ? 32 : quality === 'balanced' ? 45 : 60
+        const level = levels[quality]
+        this.limit = active ? level.limit : 0
+        this.reach = level.reach
+        this.preload = active ? level.preload : 0
+    }
+    canPreload(d2: number) {
+        return this.preload > 0 && d2 <= this.preload ** 2
     }
     has(id: number) {
         return this.selected.has(id)

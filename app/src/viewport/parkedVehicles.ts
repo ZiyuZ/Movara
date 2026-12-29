@@ -147,7 +147,10 @@ export class ParkedVehicles {
                   : quality === 'high'
                     ? 11
                     : capacity
-        const reach = quality === 'performance' ? 19 : quality === 'balanced' ? 31 : 45
+        const reach = quality === 'performance' ? 19 : quality === 'balanced' ? 42 : 70
+        const [detailCount, detailReach] = {
+            performance: [0, 0], balanced: [2, 24], high: [4, 38], ultra: [6, 52],
+        }[quality]
         for (const layer of this.layers) layer.count = 0
         this.slots.length = 0
         for (const space of spaces) {
@@ -162,7 +165,7 @@ export class ParkedVehicles {
         for (let i = 0; i < Math.min(max, this.slots.length); i++) {
             const space = this.slots[i]
             const { model, color, headsign } = space.spec
-            const close = i < 2 && space.score < 12 ** 2 && quality !== 'performance'
+            const close = i < detailCount && space.score < detailReach ** 2
             const template = this.resolve(model, close)
             if (!template) continue
             let parts = this.models.get(template.scene)

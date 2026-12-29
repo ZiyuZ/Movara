@@ -1,4 +1,5 @@
 import { packaged, readModel } from '@/api/modelFiles'
+import { tileReader } from './sceneTiles'
 import { parseModel } from './modelImages'
 import { demo } from '@/wasm/transport'
 import { actorPaths, passat, useFleet, vehiclePath, type ActorFolder } from '@/store/actorAssets'
@@ -609,6 +610,10 @@ function instance(template: Template, entity: EntitySnapshot, detail: PersonDeta
 type Instance = ReturnType<typeof instance>
 const spin = new Quaternion()
 
+// GLB bytes survive a viewport remount, while skeletons, textures and GPU
+// resources belong to one library. Package URLs include the project UUID.
+const cachedVehicle = tileReader(readModel, load, 32 * 1024 * 1024)
+
 export class ModelLibrary {
     private mounted = new Map<string, string>()
     constructor(
@@ -618,10 +623,13 @@ export class ModelLibrary {
         decoderUsers++
         this.group.add(this.parking.group)
     }
-    private read(path: string) {
+    private read(path: string, vehicle = false) {
         const file = this.folder?.files.get(path)
         if (this.folder && !file && !packaged(path)) throw Error('Missing local model')
-        return load(this.mounted.get(path) ?? path, this.abort.signal, file)
+        const mounted = this.mounted.get(path)
+        if (vehicle && !file && (mounted || packaged(path)))
+            return cachedVehicle(mounted ?? path, this.abort.signal)
+        return load(mounted ?? path, this.abort.signal, file)
     }
     group = new Group()
     private templates = new Map<string, Template>()
@@ -643,6 +651,8 @@ export class ModelLibrary {
         pedestrians: [],
     }
     private instances = new Map<number, Instance>()
+    private dormant = new Map<number, number>()
+    private warm?: { path: string; distance: number }
     private abort = new AbortController()
     private requested = new Set<string>()
     private loading = new Set<string>()
@@ -658,13 +668,15 @@ export class ModelLibrary {
         detail: Promise.resolve(),
     }
     private progress?: ReturnType<typeof startLoading>
-    private enqueue(path: string, kind: Category) {
+    private enqueue(path: string, kind: Category, background = false) {
         const count =
             kind === 'pedestrians' && !this.requestedAnimations ? 1 + this.animationFiles.length : 1
         if (kind === 'pedestrians') this.requestedAnimations = true
         this.requested.add(path)
-        if (this.progress) this.progress.add(count)
-        else this.progress = startLoading('Loading 3D assets', count)
+        if (!background) {
+            if (this.progress) this.progress.add(count)
+            else this.progress = startLoading('Loading 3D assets', count)
+        }
         this.loading.add(path)
         const line = path.startsWith(stockDetail) || path.startsWith(workshopDetail)
             ? 'detail'
@@ -678,7 +690,7 @@ export class ModelLibrary {
                 if (!this.abort.signal.aborted)
                     console.warn('Optional GLB unavailable', path, error)
             } finally {
-                this.progress?.advance()
+                if (!background) this.progress?.advance()
                 this.loading.delete(path)
                 this.completed++
                 if (!this.loading.size) {
@@ -735,7 +747,7 @@ export class ModelLibrary {
         const external =
             kind === 'pedestrians' && !embedded ? await (this.clips ??= this.motions()) : []
         if (signal.aborted) return
-        const { scene, animations } = await this.read(path)
+        const { scene, animations } = await this.read(path, kind === 'vehicles')
         const clips = embedded ? animations : external
         try {
             await yieldFrame()
@@ -789,6 +801,12 @@ export class ModelLibrary {
         return this.available.vehicles.length > 0 && !!this.closeup(vehiclePath(e))
     }
 
+    warmCar(e: EntitySnapshot, distance: number) {
+        if (!this.started || this.loading.size || (this.warm && distance >= this.warm.distance)) return
+        const path = this.closeup(vehiclePath(e))
+        if (path && !this.requested.has(path)) this.warm = { path, distance }
+    }
+
     // A failed optional upgrade must not hide the standard vehicle.
     private preferred(base: string, detailed: boolean) {
         const high = detailed && this.closeup(base)
@@ -826,6 +844,7 @@ export class ModelLibrary {
             this.run = run
         }
         this.buildBudget = 3
+        this.warm = undefined
         this.pinned.clear()
         for (const item of this.instances.values()) item.root.visible = false
     }
@@ -875,16 +894,14 @@ export class ModelLibrary {
             const visible = distanceSq <= distance ** 2
             if (!visible && !packaged(base)) return false
             if (!this.requested.has(base)) this.enqueue(base, category)
-            const closeup = focus ? this.closeup(base) : undefined
-            if (closeup && distanceSq < 140 ** 2 && !this.requested.has(closeup))
+            // NearbyCars applies the quality budget. Reuse the previous rig on
+            // its first frame back while the next visible set is being ranked.
+            const closeup = focus || this.dormant.has(e.id) ? this.closeup(base) : undefined
+            if (focus && closeup && !this.requested.has(closeup))
                 this.enqueue(closeup, 'vehicles')
             if (!visible) return false
-            key =
-                closeup &&
-                distanceSq < (item?.root.name === closeup ? 95 : 80) ** 2 &&
-                this.templates.has(closeup)
-                    ? closeup
-                    : base
+            key = closeup && (focus || item?.root.name === closeup) && this.templates.has(closeup)
+                ? closeup : base
         }
         const people = this.available.pedestrians
         const close = pinned || bike || nearEgo || distanceSq < (item?.hasRider ? 65 : 50) ** 2
@@ -970,11 +987,29 @@ export class ModelLibrary {
         release(item.root, true)
         this.group.remove(item.root)
         this.instances.delete(id)
+        this.dormant.delete(id)
     }
     end(hiddenCar?: number) {
+        if (this.warm && this.primed && !this.requested.has(this.warm.path))
+            this.enqueue(this.warm.path, 'vehicles', true)
+        const now = performance.now()
         for (const [id, item] of this.instances) {
-            if (!item.root.visible) this.remove(id, item)
-            else if (id === hiddenCar) item.root.visible = false
+            if (item.root.visible) {
+                this.dormant.delete(id)
+                if (id === hiddenCar) item.root.visible = false
+                continue
+            }
+            // Keep only a small number of vehicle rigs through brief camera
+            // pans. Hidden rigs receive no pose work and issue no draw calls.
+            if (item.template.fixtures) {
+                const until = this.dormant.get(id)
+                if (until !== undefined && now < until) continue
+                if (until === undefined && this.dormant.size < 16) {
+                    this.dormant.set(id, now + 2000)
+                    continue
+                }
+            }
+            this.remove(id, item)
         }
         return hiddenCar === undefined ? undefined : this.instances.get(hiddenCar)?.root
     }

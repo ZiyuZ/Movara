@@ -1128,6 +1128,13 @@ export function DynamicActors({
             const a = previous[i]?.id === e.id ? previous[i] : e
             const pose = interpolate(a, e, sample, center, root.position)
             const distance2 = root.position.distanceToSquared(camera.position)
+            // A vehicle about to enter the view on a bend can share a template
+            // with the whole fleet. Do this before rejecting off-screen actors.
+            if (
+                active && !preparing && !flying && nearby.canPreload(distance2) &&
+                e.kind.endsWith('Vehicle') && !poweredStyle(e) &&
+                (distance2 < 85 ** 2 || views.inFront(root.position, 24))
+            ) models?.warmCar(e, distance2)
             // Keep nearby shadow casters and headlight sources, and warm
             // the destination during a camera flight. Off-screen actors
             // remain in simulation, with no per-frame pose or mesh work.
