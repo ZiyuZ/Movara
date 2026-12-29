@@ -7,6 +7,7 @@ impl RoadNetwork {
         &mut self,
         roads: &BTreeMap<&str, &RoadSpec>,
         headings: &BTreeMap<&str, f64>,
+        crossing_links: &BTreeMap<usize, &str>,
     ) -> Result<(), CoreError> {
         let source_ids: Vec<_> = headings.keys().copied().collect();
         let mut used = BTreeSet::new();
@@ -270,33 +271,43 @@ impl RoadNetwork {
             })
             .collect();
 
-        self.bind_crosswalks(&ids)
+        self.bind_crosswalks(&ids, crossing_links)
     }
 
-    fn bind_crosswalks(&mut self, ids: &BTreeMap<&str, u64>) -> Result<(), CoreError> {
+    fn bind_crosswalks(
+        &mut self,
+        ids: &BTreeMap<&str, u64>,
+        crossing_links: &BTreeMap<usize, &str>,
+    ) -> Result<(), CoreError> {
         let groups: BTreeMap<_, _> = self
             .signalized_junctions
             .iter()
             .map(|j| (j.junction_id, j))
             .collect();
-        for crosswalk in &mut self.view.crosswalks {
-            let junction = match &crosswalk.owner {
-                Some(CrossingOwner::Midblock | CrossingOwner::Refuge) => None,
-                Some(CrossingOwner::Approach(key)) => {
+        for (index, crosswalk) in self.view.crosswalks.iter_mut().enumerate() {
+            let same_level = |j: &SignalizedJunction| (j.center.z - crosswalk.center.z).abs() <= 2.;
+            let junction = match (&crosswalk.owner, crossing_links.get(&index)) {
+                (Some(CrossingOwner::Midblock | CrossingOwner::Refuge), _) => None,
+                (Some(CrossingOwner::Approach(key)), _) => {
                     let id = ids.get(key.junction.as_str()).ok_or_else(|| {
                         map_error(format!("Unknown crossing junction {}", key.junction))
                     })?;
                     groups.get(id).copied()
                 }
-                // External files can omit the controlling junction.
-                None => self
+                // A link to an unsignalized intersection is also meaningful.
+                // Do not borrow another nearby controller in that case.
+                (None, Some(link)) => ids
+                    .get(link)
+                    .and_then(|id| groups.get(id).copied())
+                    .filter(|j| same_level(j)),
+                // Legacy fallback for crossings with neither an owner nor a road-end link.
+                (None, None) => self
                     .signalized_junctions
                     .iter()
                     .filter_map(|junction| {
                         let distance = (junction.center.x - crosswalk.center.x)
                             .hypot(junction.center.y - crosswalk.center.y);
-                        (distance <= 35.0 && (junction.center.z - crosswalk.center.z).abs() <= 2.0)
-                            .then_some((junction, distance))
+                        (distance <= 35.0 && same_level(junction)).then_some((junction, distance))
                     })
                     .min_by(|a, b| a.1.total_cmp(&b.1))
                     .map(|(j, _)| j),

@@ -79,6 +79,14 @@ impl RoadProject {
         if ids.changed() {
             warnings.push("Generated numeric road and junction identifiers for exchange.".into());
         }
+        if layout
+            .roads
+            .iter()
+            .flat_map(|r| &r.objects)
+            .any(|o| o.crossing_owner.is_some())
+        {
+            warnings.push("Crossing roles and junction bindings use movara.crossing metadata. Other readers may only retain the crossing geometry.".into());
+        }
         ids.apply(&mut layout);
         let mut x = Xml(XmlWriter::new(Options {
             indent: Indent::Spaces(2),
@@ -181,7 +189,10 @@ impl RoadProject {
             }
             if expected.objects.len() != actual.objects.len()
                 || expected.objects.iter().zip(&actual.objects).any(|(a, b)| {
-                    a.id != b.id || a.details != b.details || a.outlines != b.outlines
+                    a.id != b.id
+                        || a.details != b.details
+                        || a.outlines != b.outlines
+                        || a.crossing_owner != b.crossing_owner
                 })
             {
                 return Err(invalid(format!(
@@ -289,6 +300,7 @@ fn check_network(a: &RoadNetwork, b: &RoadNetwork) -> Result<(), CoreError> {
         || a.sidewalk_links != b.sidewalk_links
         || a.view.road_surfaces != b.view.road_surfaces
         || a.view.road_markings != b.view.road_markings
+        || a.view.crosswalks != b.view.crosswalks
         || a.view.junction_corners != b.view.junction_corners
     {
         return Err(invalid(

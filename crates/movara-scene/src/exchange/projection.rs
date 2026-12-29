@@ -142,6 +142,13 @@ impl Ids {
         };
         for r in &mut layout.roads {
             rename(&mut r.id, &self.roads);
+            // The approach references the resolved junction. Its sourceRoad
+            // identifies the authored road before splitting and is not a link.
+            for o in &mut r.objects {
+                if let Some(CrossingOwner::Approach(key)) = &mut o.crossing_owner {
+                    rename(&mut key.junction, &self.junctions);
+                }
+            }
             if let Some(rail) = &mut r.railroad {
                 for sw in &mut rail.switches {
                     rename(&mut sw.main.road, &self.roads);

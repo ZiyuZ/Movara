@@ -93,6 +93,7 @@ impl RoadNetwork {
             signalized_junctions: Vec::new(),
         };
         let mut indices = BTreeMap::new();
+        let mut crossing_links = BTreeMap::new();
         let crossing_roads = cross_paths::crossing_roads(map);
         let invalidated: BTreeSet<_> = map
             .roads
@@ -362,6 +363,9 @@ impl RoadNetwork {
                 }
                 positive_parameter("crosswalk.length", object.length)?;
                 positive_parameter("crosswalk.width", object.width)?;
+                if let Some(junction) = crosswalk::adjacent_junction(road, object) {
+                    crossing_links.insert(network.view.crosswalks.len(), junction);
+                }
                 let (center, heading) =
                     road_marker(road, object.s, object.t, object.z_offset, object.hdg)?;
                 let (sin, cos) = heading.sin_cos();
@@ -743,7 +747,7 @@ impl RoadNetwork {
                 }
             }
         }
-        network.bind_signals(&roads, &junction_ids)?;
+        network.bind_signals(&roads, &junction_ids, &crossing_links)?;
 
         for lane in &mut network.driving_lanes {
             lane.predecessors.sort_unstable();

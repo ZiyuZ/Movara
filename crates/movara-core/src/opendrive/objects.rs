@@ -159,6 +159,47 @@ fn details(n: Node<'_, '_>) -> Result<ObjectDetails, CoreError> {
         skeleton,
     })
 }
+// A crossing on an approach belongs to a particular junction, even when
+// another junction is closer in plan view. Keep the relation typed so that
+// exchanging objects twice does not accumulate opaque userData records.
+fn crossing_owner(node: Node<'_, '_>) -> Result<Option<CrossingOwner>, CoreError> {
+    let mut records =
+        children(node, "userData").filter(|n| n.attribute("code") == Some("movara.crossing"));
+    let Some(record) = records.next() else {
+        return Ok(None);
+    };
+    if node.attribute("type") != Some("crosswalk") || records.next().is_some() {
+        return Err(xml_error(
+            record,
+            "Expected one movara.crossing per crosswalk",
+        ));
+    }
+    let mut parts = record.children().filter(Node::is_element);
+    let Some(part) = parts.next() else {
+        return Err(xml_error(record, "Missing crossing owner"));
+    };
+    if parts.next().is_some() {
+        return Err(xml_error(record, "Conflicting crossing owners"));
+    }
+    Ok(Some(match part.tag_name().name() {
+        "midblock" => CrossingOwner::Midblock,
+        "refuge" => CrossingOwner::Refuge,
+        "approach" => {
+            let side = scalar(part, "side")?;
+            if !matches!(side, -1 | 1) {
+                return Err(xml_error(part, "Crossing side must be -1 or 1"));
+            }
+            CrossingOwner::Approach(ApproachKey {
+                junction: identifier(part, "junction")?,
+                road: identifier(part, "sourceRoad")?,
+                visit: scalar(part, "visit")?,
+                side,
+            })
+        }
+        _ => return Err(xml_error(part, "Unknown crossing owner")),
+    }))
+}
+
 pub(super) fn parse(node: Node<'_, '_>) -> Result<RoadObjectSpec, CoreError> {
     let mut outlines = Vec::new();
     for outline in children(node, "outline")
@@ -228,6 +269,10 @@ pub(super) fn parse(node: Node<'_, '_>) -> Result<RoadObjectSpec, CoreError> {
         _ => None,
     };
     let mut details = details(node)?;
+    let crossing_owner = crossing_owner(node)?;
+    if crossing_owner.is_some() {
+        details.user_data.retain(|t| t.code != "movara.crossing");
+    }
     let mut pavement = pavement;
     if let Some(i) = details
         .user_data
@@ -268,7 +313,7 @@ pub(super) fn parse(node: Node<'_, '_>) -> Result<RoadObjectSpec, CoreError> {
         temporary: layers::flag(node, "temporary")?,
         invalidated: layers::flag(node, "invalidated")?,
         radius,
-        crossing_owner: None,
+        crossing_owner,
         outlines,
         details,
         pavement,

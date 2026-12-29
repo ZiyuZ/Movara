@@ -446,6 +446,87 @@ mod exchange_tests {
     use movara_core::{GuardrailKind, RoadNetwork, parse_xodr};
 
     #[test]
+    fn wide_junction_crosswalks_keep_their_controller_and_sidewalks_on_exchange() {
+        use movara_core::road_layout::CrossingOwner;
+        let mut p = RoadProject::blank("Crossroads".into());
+        p.layout.roads = vec![
+            crate::straight_road(1, [-130., 0.], [130., 0.], true).unwrap(),
+            crate::straight_road(2, [0., -130.], [0., 130.], true).unwrap(),
+        ];
+        p.controls.insert(
+            "auto:1+2".into(),
+            JunctionSettings {
+                control: Some(crate::JunctionControl::Signals),
+                geometry: Some(crate::model::JunctionGeometry {
+                    clearance: 30.,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        );
+        let xml = p.export_xodr().unwrap().xml;
+        assert_eq!(xml.matches("code=\"movara.crossing\"").count(), 4);
+        let mut layout = parse_xodr(&xml).unwrap().layout;
+        let read = |map: &movara_core::road_layout::RoadLayout| {
+            RoadNetwork::from_layout(map, 2.5).unwrap()
+        };
+        let net = read(&layout);
+        let junction = &net.signalized_junctions[0];
+        let crossings = &net.view.crosswalks;
+        assert_eq!(crossings.len(), 4);
+        for c in crossings {
+            assert!(
+                matches!(&c.owner, Some(CrossingOwner::Approach(a)) if a.junction == layout.junctions[0].id)
+            );
+            assert!((junction.center.x - c.center.x).hypot(junction.center.y - c.center.y) > 35.);
+            assert_eq!(c.signal_junction_id, Some(junction.junction_id));
+            assert!(c.landings.is_some());
+        }
+        let again = RoadProject::from_xodr("again", xml.clone())
+            .unwrap()
+            .export_xodr()
+            .unwrap();
+        assert_eq!(again.xml.matches("code=\"movara.crossing\"").count(), 4);
+        assert_eq!(
+            read(&parse_xodr(&again.xml).unwrap().layout)
+                .view
+                .crosswalks,
+            *crossings
+        );
+        let duplicate = xml.replacen("<approach ", "<midblock/><approach ", 1);
+        assert!(parse_xodr(&duplicate).is_err());
+
+        // Ordinary files may lack the extension. An adjacent road-end link
+        // still identifies the controller, but a different deck must not.
+        for o in layout.roads.iter_mut().flat_map(|r| &mut r.objects) {
+            o.crossing_owner = None;
+        }
+        let legacy = read(&layout);
+        assert!(
+            legacy
+                .view
+                .crosswalks
+                .iter()
+                .all(|c| c.signal_junction_id == Some(junction.junction_id))
+        );
+        let mut objects = layout
+            .roads
+            .iter_mut()
+            .flat_map(|r| &mut r.objects)
+            .filter(|o| o.object_type == "crosswalk");
+        objects.next().unwrap().z_offset = 6.;
+        objects.next().unwrap().crossing_owner = Some(CrossingOwner::Refuge);
+        objects.next().unwrap().crossing_owner = Some(CrossingOwner::Midblock);
+        let separate = read(&layout);
+        assert!(
+            separate.view.crosswalks[..3]
+                .iter()
+                .all(|c| c.signal_junction_id.is_none())
+        );
+        assert!(separate.view.crosswalks[3].signal_junction_id.is_some());
+    }
+
+    #[test]
     fn guardrails_remain_editable_and_leave_the_zebra_open_in_raw_opendrive() {
         let xml = r#"<OpenDRIVE><header revMajor="1" revMinor="8"/>
             <road id="avenue" length="80" junction="-1">

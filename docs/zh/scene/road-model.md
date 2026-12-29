@@ -67,6 +67,10 @@ v3 工程在 `ProjectLayout` 中保存作者参数。[公开编辑命令](README
 
 导出以当前修订的物理路网为准，可通过工作台或 `GET /api/projects/{id}/export/xodr` 生成静态 OpenDRIVE 1.9 路网。
 
+人行横道使用 `object type="crosswalk"`。有明确归属时，`userData code="movara.crossing"` 内只有一个子元素。路口横道的 `approach` 记录文件中的 `junction`、切分前的道路标识 `sourceRoad`、经过该路口的序号 `visit` 和所在一侧 `side`（前方接路口为 −1，后方接路口为 +1）。`midblock` 表示路段中部过街，`refuge` 表示从安全岛到路侧。后两者不会借用附近路口的信号。其他读取器可能只保留横道几何。
+
+对缺少归属信息的旧文件，Movara 优先沿矩形横道所在道路的端部连接查找同层控制器。若该路口无灯控，则保留无灯控状态。缺乏明确端部连接时才使用附近同层信控路口。广场步行路径、具体接送客安排和相位时长请用完整工程分发。
+
 ### 车道属性与坐标
 
 [车道属性](https://publications.pages.asam.net/standards/ASAM_OpenDRIVE/ASAM_OpenDRIVE_Specification/v1.9.0/specification/11_lanes/11_08_lane_properties.html)按车道段起点的相对里程保存。每处通行限制给出完整名单及允许或禁止规则。旧式逐项记录在同一里程合并，允许和禁止混用时报错。`deny` 配合 `none` 恢复开放。材质保留表面名称、摩擦系数和粗糙度。附加文字规则保留原值。

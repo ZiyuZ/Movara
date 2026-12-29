@@ -7,6 +7,30 @@ use super::*;
 use crate::Vec2;
 use crate::road_layout::RoadObjectSpec;
 
+/// For an unlabelled transverse zebra at a road end, its actual junction link
+/// is stronger evidence than proximity to a junction's centre. Never transfer
+/// this hint to another road by object name or across an ambiguous short link.
+pub(super) fn adjacent_junction<'a>(
+    road: &'a RoadSpec,
+    object: &RoadObjectSpec,
+) -> Option<&'a str> {
+    if object.crossing_owner.is_some() || !object.outlines.is_empty() {
+        return None;
+    }
+    let (sin, cos) = object.hdg.sin_cos();
+    if sin.abs() <= cos.abs() {
+        return None;
+    }
+    // Allow at most half a stripe band's width beyond the footprint.
+    let reach = (object.length * cos.abs() + object.width * (1. + sin.abs())) * 0.5;
+    let link = match (object.s <= reach, road.length - object.s <= reach) {
+        (true, false) => road.predecessor.as_ref(),
+        (false, true) => road.successor.as_ref(),
+        _ => None,
+    }?;
+    (link.element_type == LinkElementType::Junction).then_some(link.element_id.as_str())
+}
+
 impl Crosswalk3D {
     /// Plan-view membership. Contour boundaries use even-odd fill, so refuge
     /// islands remain outside the walking surface.

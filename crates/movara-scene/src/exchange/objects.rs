@@ -249,6 +249,23 @@ impl Xml {
                     self.end();
                 }
                 self.details(d);
+                if let Some(owner) = &o.crossing_owner {
+                    self.start("userData");
+                    self.attr("code", "movara.crossing");
+                    match owner {
+                        CrossingOwner::Midblock => self.start("midblock"),
+                        CrossingOwner::Refuge => self.start("refuge"),
+                        CrossingOwner::Approach(key) => {
+                            self.start("approach");
+                            self.attr("junction", &key.junction);
+                            self.attr("sourceRoad", &key.road);
+                            self.attr("visit", key.visit);
+                            self.attr("side", key.side);
+                        }
+                    }
+                    self.end();
+                    self.end();
+                }
                 if let Some(kind) = o.pavement.filter(|_| o.object_type == "roadMark") {
                     self.start("userData");
                     self.attr("code", "movara.pavement");
