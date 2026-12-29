@@ -3,8 +3,14 @@ import { Box3, type Camera, Frustum, Matrix4, PerspectiveCamera, Sphere, Vector3
 // The reflection pass draws one mirror per frame. Keep the union of all
 // three lenses for streaming, animation and shadows throughout the cycle.
 export const mirrorSides = [0, -1, 1]
+const reflections = new WeakSet<Camera>()
 export function mirrorCamera(side: number) {
-    return new PerspectiveCamera(side ? 34 : 22, side ? 2 : 4, 0.16, 12000)
+    const camera = new PerspectiveCamera(side ? 34 : 22, side ? 2 : 4, 0.16, 1400)
+    reflections.add(camera)
+    return camera
+}
+export function isMirror(camera: Camera) {
+    return reflections.has(camera)
 }
 export interface MirrorPose {
     point: Vector3
@@ -89,12 +95,19 @@ export class StreetVisibility {
         return false
     }
     intersects(box: Box3) {
-        if (this.primary.frustum.intersectsBox(box)) return true
+        return this.primary.frustum.intersectsBox(box) || this.inMirrors(box)
+    }
+    private inMirrors(box: Box3, range = 620) {
         // At mirror resolution (112 rows), a metre is below half a
         // pixel here. Keep landmarks in the unrestricted scene pass.
-        if (!this.reflected || box.distanceToPoint(this.eye) > 620) return false
+        if (!this.reflected || box.distanceToPoint(this.eye) > range) return false
         for (const m of this.mirrors) if (m.lens.frustum.intersectsBox(box)) return true
         return false
+    }
+    /** Bit 0 selects the primary lens. Bit 1 selects the shared rear pass. */
+    lenses(box: Box3, rearRange?: number) {
+        return Number(this.primary.frustum.intersectsBox(box)) |
+            (this.inMirrors(box, rearRange) ? 2 : 0)
     }
     // XY project bounds have a flipped Z axis in Three. Conservative height
     // and edge margins cover bridges, underground platforms and long props.

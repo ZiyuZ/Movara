@@ -1,5 +1,5 @@
-import { Box3, BufferAttribute, BufferGeometry, Vector3 } from 'three'
-import type { StreetVisibility } from './streetVisibility'
+import { Box3, BufferAttribute, BufferGeometry, type Camera, type Matrix4, type Mesh, Vector3 } from 'three'
+import { isMirror, type StreetVisibility } from './streetVisibility'
 
 export interface StreetTriangles {
     positions: Float32Array
@@ -82,7 +82,7 @@ function weld(source: StreetTriangles) {
     }
 }
 
-type Cell = { bounds: Box3; first: number; end: number; visible: boolean }
+type Cell = { bounds: Box3; first: number; end: number; mask: number }
 
 // Keep one draw call per opaque material. Moving the camera changes a compact
 // index list rather than the vertex buffers, and only on a cell transition.
@@ -98,19 +98,38 @@ export function streetTriangles(source: StreetTriangles, pad = 8, cellSize = 132
     if (normals) geometry.setAttribute('normal', new BufferAttribute(normals, 3))
     if (indices.length < 18_000) {
         geometry.setIndex(new BufferAttribute(indices, 1))
-        return { geometry, update: undefined }
+        return { geometry, update: undefined, bind: undefined, range: undefined }
     }
 
+    return { geometry, ...spatialIndex(geometry, positions, indices, pad, cellSize) }
+}
+
+// Lay out front-only, shared and rear-only triangles consecutively. Both
+// cameras use one vertex and index buffer, with overlapping draw ranges.
+// Keep the union for shadow passes and between draws (including raycasts).
+export function spatialIndex(
+    geometry: BufferGeometry,
+    positions: Float32Array,
+    indices: Uint16Array | Uint32Array,
+    pad: number,
+    cellSize: number,
+    world?: Matrix4,
+    rearRange?: number,
+) {
     const groups = new Map<number, Cell>()
     const point = new Vector3()
-    const key = (vertex: number) =>
-        Math.floor(positions[vertex * 3] / cellSize) * 1_048_576 +
-        Math.floor(positions[vertex * 3 + 2] / cellSize)
+    // GLB detail can arrive Z-up, rotated or scaled. Partition in ground
+    // metres even when the source mesh stores its height in local Z.
+    function key(vertex: number) {
+        point.fromArray(positions, vertex * 3)
+        if (world) point.applyMatrix4(world)
+        return Math.floor(point.x / cellSize) * 1_048_576 + Math.floor(point.z / cellSize)
+    }
     for (let i = 0; i < indices.length; i += 3) {
         const id = key(indices[i])
         let group = groups.get(id)
         if (!group) {
-            group = { bounds: new Box3(), first: 0, end: 0, visible: true }
+            group = { bounds: new Box3(), first: 0, end: 0, mask: -1 }
             groups.set(id, group)
         }
         // Use all corners, including long triangles spanning a tile boundary.
@@ -121,12 +140,15 @@ export function streetTriangles(source: StreetTriangles, pad = 8, cellSize = 132
     }
     let offset = 0
     for (const cell of groups.values()) {
+        if (world) cell.bounds.applyMatrix4(world)
         cell.bounds.expandByScalar(pad)
         cell.first = offset
         offset += cell.end
         cell.end = cell.first
     }
-    const sorted = new Uint32Array(indices.length)
+    const sorted = indices instanceof Uint16Array
+        ? new Uint16Array(indices.length)
+        : new Uint32Array(indices.length)
     for (let i = 0; i < indices.length; i += 3) {
         const cell = groups.get(key(indices[i]))!
         sorted[cell.end++] = indices[i]
@@ -137,29 +159,55 @@ export function streetTriangles(source: StreetTriangles, pad = 8, cellSize = 132
     // WebGPU frame, even with a stationary camera. Update by version.
     const live = new BufferAttribute(sorted.slice(), 1)
     geometry.setIndex(live)
-    let last = -1
+    let last = -1, rearStart = 0, frontEnd = indices.length, total = indices.length
+    function range(camera?: Camera) {
+        if (camera && isMirror(camera)) geometry.setDrawRange(rearStart, total - rearStart)
+        else if (camera?.type === 'PerspectiveCamera') geometry.setDrawRange(0, frontEnd)
+        else geometry.setDrawRange(0, total)
+    }
+    function bind(mesh: Mesh) {
+        const before = mesh.onBeforeRender
+        const after = mesh.onAfterRender
+        mesh.onBeforeRender = function (...args) {
+            before.apply(this, args)
+            range(args[2])
+        }
+        mesh.onAfterRender = function (...args) {
+            range()
+            after.apply(this, args)
+        }
+        return () => {
+            mesh.onBeforeRender = before
+            mesh.onAfterRender = after
+            range()
+        }
+    }
     function update(views: StreetVisibility) {
         if (!views.revision || views.revision === last) return
         last = views.revision
         let changed = false
         for (const cell of groups.values()) {
-            const visible = views.intersects(cell.bounds)
-            if (visible !== cell.visible) changed = true
-            cell.visible = visible
+            const mask = views.lenses(cell.bounds, rearRange)
+            if (mask !== cell.mask) changed = true
+            cell.mask = mask
         }
         if (!changed) return
-        let n = 0
-        for (const cell of groups.values()) {
-            if (!cell.visible) continue
-            live.array.set(sorted.subarray(cell.first, cell.end), n)
-            n += cell.end - cell.first
+        total = 0
+        for (const mask of [1, 3, 2]) {
+            for (const cell of groups.values()) {
+                if (cell.mask !== mask) continue
+                live.array.set(sorted.subarray(cell.first, cell.end), total)
+                total += cell.end - cell.first
+            }
+            if (mask === 1) rearStart = total
+            if (mask === 3) frontEnd = total
         }
-        geometry.setDrawRange(0, n)
-        if (n) {
+        range()
+        if (total) {
             live.clearUpdateRanges()
-            live.addUpdateRange(0, n)
+            live.addUpdateRange(0, total)
             live.needsUpdate = true
         }
     }
-    return { geometry, update }
+    return { update, bind, range }
 }

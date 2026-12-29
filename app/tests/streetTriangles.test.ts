@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
-import { PerspectiveCamera, Vector3 } from 'three'
-import { streetTriangles } from '../src/viewport/streetTriangles'
-import { StreetVisibility } from '../src/viewport/streetVisibility'
+import { BufferGeometry, Matrix4, PerspectiveCamera, Vector3 } from 'three'
+import { spatialIndex, streetTriangles } from '../src/viewport/streetTriangles'
+import { mirrorCamera, StreetVisibility } from '../src/viewport/streetVisibility'
 
 test('a welded road retains tile coordinates, lane attributes, hard edges and winding', () => {
     const positions = new Float32Array([
@@ -61,6 +61,17 @@ test('visibility updates only the draw list and restores mirror and crossing tri
         }),
     )
     expect(g.drawRange.count).toBe(18000)
+    const union = g.index!.version
+    mesh.range!(camera)
+    expect(g.drawRange.count).toBe(12000)
+    expect(g.drawRange.start).toBe(0)
+    mesh.range!(mirrorCamera(1))
+    expect(g.drawRange.start).toBeGreaterThan(0)
+    expect(g.drawRange.start + g.drawRange.count).toBe(18000)
+    expect(g.index!.array[17997]).toBe(3)
+    mesh.range!()
+    expect(g.drawRange.count).toBe(18000)
+    expect(g.index!.version).toBe(union)
     expect(g.attributes.position).toBe(v)
     camera.position.x = 2000
     update(eyes.update(camera))
@@ -71,4 +82,25 @@ test('visibility updates only the draw list and restores mirror and crossing tri
     expect(g.drawRange.count).toBe(6000)
     expect(g.index!.array[0]).toBe(3)
     expect(indices[0]).toBe(0)
+})
+
+test('a transformed Z-up detail tile uses horizontal world cells and retains 16-bit indices', () => {
+    const positions = new Float32Array([
+        50, 60, 0, 51, 60, 0, 51, 61, 0,
+        50, -60, 0, 51, -60, 0, 51, -61, 0,
+    ])
+    const world = new Matrix4().makeRotationX(-Math.PI / 2).setPosition(-50, 0, 0)
+    const g = new BufferGeometry()
+    const batch = spatialIndex(g, positions, new Uint16Array([0, 1, 2, 3, 4, 5]), 1, 44, world)
+    const camera = new PerspectiveCamera(45, 1, 0.1, 600)
+    const views = new StreetVisibility()
+    batch.update(views.update(camera))
+    expect(g.index!.array).toBeInstanceOf(Uint16Array)
+    expect(g.drawRange.count).toBe(3)
+    expect(g.index!.array[0]).toBe(0)
+    camera.rotation.y = Math.PI
+    batch.update(views.update(camera))
+    expect(g.drawRange.count).toBe(3)
+    expect(g.index!.array[0]).toBe(3)
+    g.dispose()
 })
