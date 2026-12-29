@@ -3,6 +3,9 @@ import type { ClientMessage, ClientRole, Command, Request, ServerMessage } from 
 import * as local from '@/wasm/transport'
 import { apiBase } from './http'
 
+const viewport = 'movara.viewport.v1'
+const latest = 'movara.viewport.latest.v1'
+
 type Update = Exclude<ServerMessage, { type: 'Error' }>
 type Pending = {
     resolve: (message: Update) => void
@@ -37,7 +40,7 @@ export class SessionClient {
         url.searchParams.set('role', role)
         const socket = (this.socket = local.demo
             ? local.connect(id)
-            : new WebSocket(url, 'movara.viewport.v1'))
+            : new WebSocket(url, role === 'observer' ? [latest, viewport] : viewport))
         let first = true
         const ready = () => {
             if (socket === this.socket && socket.readyState === WebSocket.OPEN) socket.send('ready')
@@ -57,7 +60,7 @@ export class SessionClient {
                 if (
                     !local.demo &&
                     message.type === 'Snapshot' &&
-                    message.mode === 'realtime' &&
+                    (message.mode === 'realtime' || ('protocol' in socket && socket.protocol === latest)) &&
                     (first ||
                         (!message.request_id &&
                             !message.snapshot.events?.length &&

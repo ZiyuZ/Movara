@@ -269,6 +269,8 @@ GLB 节点的 `extras.movara` 可指定 `tree` 或 `lamp`。工作台用节点�
 
 ### WebSocket 消息
 
+锁步仿真默认逐步发送。浏览器的只读观察端在连接时优先协商 `movara.viewport.latest.v1` 子协议，回退到 `movara.viewport.v1`。只有协商到前者的观察端才会合并锁步模式中来不及显示的连续位置。收到首帧及每个普通位置帧后，观察端在下一次绘制时发送文本 `ready`，取回最新位置。事件、碰撞、重置、故障和命令回执仍按顺序单独送达。需要逐帧采集时请使用普通 WebSocket 观察连接。
+
 大地图上的外部驾驶程序可以连接 `/api/sessions/{session_id}/ws?role=controller&ego_radius_m=200`。可选参数 `ego_radius_m` 取正整数米，按当前主车水平位置筛选这个连接收到的 `snapshot.entities`。例如 200 会保留主车和车心距离它不超过 200 米的参与者。跟随主车切换和重置。未指定半径或没有主车时返回完整列表。信号相位、接触记录、事件和危险物仍覆盖整个会话，事件内的远处实体 ID 可能不在当前列表中。其他连接和实际仿真范围保持不变。
 
 连接 `ws://127.0.0.1:8765/api/sessions/{session_id}/ws?role=controller`。`observer` 仅可读取，`controller` 可提交控制命令，`critical_driver` 有相同控制权限且断线会冻结会话。角色由连接声明，适用于可信环境。以下示例中每行是一条消息，使用锁步会话首帧的 `run_id` 和 `ego_entity_id` 替换示例中的 UUID 和车辆编号 2。

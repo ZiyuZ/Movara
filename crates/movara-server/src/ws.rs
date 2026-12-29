@@ -12,10 +12,14 @@ use uuid::Uuid;
 /// snapshot. The first snapshot, command receipts, barriers, events and every
 /// lockstep step use the reliable channel and never wait for a render.
 pub(crate) const VIEWPORT_PROTOCOL: &str = "movara.viewport.v1";
+/// A read-only display may also coalesce ordinary lockstep positions. The
+/// controller, unsampled observers and recorded traffic still see each step.
+pub(crate) const LATEST_VIEWPORT_PROTOCOL: &str = "movara.viewport.latest.v1";
 
 pub(crate) struct Output {
     receipts: mpsc::Sender<Utf8Bytes>,
     slot: watch::Sender<Option<Utf8Bytes>>,
+    pub sample_lockstep: bool,
 }
 
 impl Output {
@@ -48,7 +52,14 @@ pub(crate) async fn serve(
     let id = Uuid::new_v4();
     let (receipts, mut frames) = mpsc::channel(128);
     let (slot, mut latest) = watch::channel(None);
-    let output = Output { receipts, slot };
+    let sample_lockstep = socket
+        .protocol()
+        .is_some_and(|p| p == LATEST_VIEWPORT_PROTOCOL);
+    let output = Output {
+        receipts,
+        slot,
+        sample_lockstep,
+    };
     if handle
         .tx
         .send(Action::Join {
@@ -69,7 +80,7 @@ pub(crate) async fn serve(
     };
     // A socket may appear writable long after the browser main thread has
     // fallen behind. Keep just one credit, even across bursts of receipts.
-    let viewport = socket.protocol().is_some_and(|p| p == VIEWPORT_PROTOCOL);
+    let viewport = sample_lockstep || socket.protocol().is_some_and(|p| p == VIEWPORT_PROTOCOL);
     let ready = Notify::new();
     let (mut writer, mut reader) = socket.split();
     let receive = async {

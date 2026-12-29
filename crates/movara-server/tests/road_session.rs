@@ -40,17 +40,26 @@ async fn connect(url: &str, role: &str) -> Socket {
 }
 
 async fn viewport(url: &str) -> Socket {
+    display(
+        url,
+        "controller",
+        "movara.viewport.v1",
+        "movara.viewport.v1",
+    )
+    .await
+}
+
+async fn display(url: &str, role: &str, offered: &str, expected: &str) -> Socket {
     use tokio_tungstenite::tungstenite::client::IntoClientRequest;
     let ws = url.replacen("http", "ws", 1);
-    let mut request = format!("{ws}/ws?role=controller")
+    let mut request = format!("{ws}/ws?role={role}")
         .into_client_request()
         .unwrap();
-    let protocol = "movara.viewport.v1";
     request
         .headers_mut()
-        .insert("sec-websocket-protocol", protocol.parse().unwrap());
+        .insert("sec-websocket-protocol", offered.parse().unwrap());
     let (socket, response) = connect_async(request).await.unwrap();
-    assert_eq!(response.headers()["sec-websocket-protocol"], protocol);
+    assert_eq!(response.headers()["sec-websocket-protocol"], expected);
     socket
 }
 
@@ -568,6 +577,54 @@ async fn rendering_does_not_back_up_or_drop_barriers_and_steps() {
     for i in 1..=4 {
         assert_eq!(snapshot(&read(&mut display).await).tick, i);
     }
+}
+
+#[tokio::test]
+async fn only_an_opted_in_observer_samples_lockstep_positions() {
+    let api = host().await;
+    let c = reqwest::Client::new();
+    let project = http(
+        c.post(format!("{api}/projects"))
+            .json(&json!({"xodr":XODR})),
+    )
+    .await;
+    let initial = http(c.post(format!("{api}/sessions")).json(&json!({
+        "project_id":project["project_id"], "mode":"lockstep", "dt":0.02
+    })))
+    .await;
+    let url = format!("{api}/sessions/{}", initial["session_id"].as_str().unwrap());
+    let offer = "movara.viewport.latest.v1, movara.viewport.v1";
+    let mut browser = display(&url, "observer", offer, "movara.viewport.latest.v1").await;
+    let mut driver = display(&url, "controller", offer, "movara.viewport.v1").await;
+    let mut logger = connect(&url, "observer").await;
+    for socket in [&mut browser, &mut driver, &mut logger] {
+        assert_eq!(snapshot(&read(socket).await).tick, 0);
+    }
+    let step = json!({"type":"Step","run_id":initial["run_id"]});
+    for tick in 1..=140 {
+        assert_eq!(
+            snapshot(&request(&mut driver, step.clone()).await).tick,
+            tick
+        );
+        assert_eq!(snapshot(&read(&mut logger).await).tick, tick);
+    }
+    browser.send(Message::text("ready")).await.unwrap();
+    assert_eq!(snapshot(&read(&mut browser).await).tick, 140);
+    request(&mut driver, step).await;
+    // Reset bypasses the spent credit, flushing the now obsolete tick.
+    let reset = request(
+        &mut driver,
+        json!({"type":"Reset","run_id":initial["run_id"]}),
+    )
+    .await;
+    let received = read(&mut browser).await;
+    assert_eq!(received["type"], "Reset");
+    assert_eq!(received["run_id"], reset["run_id"]);
+    browser.send(Message::text("ready")).await.unwrap();
+    request(&mut driver, json!({"type":"Step","run_id":reset["run_id"]})).await;
+    let fresh = read(&mut browser).await;
+    assert_eq!(fresh["run_id"], reset["run_id"]);
+    assert_eq!(snapshot(&fresh).tick, 1);
 }
 
 #[tokio::test]

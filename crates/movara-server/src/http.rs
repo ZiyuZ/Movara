@@ -503,8 +503,10 @@ async fn upgrade(
     ws: WebSocketUpgrade,
 ) -> Result<Response, ApiError> {
     let handle = host.session(id).await?;
+    // Controllers and precision observers keep every lockstep barrier.
+    let latest = (query.role == ClientRole::Observer).then_some(ws::LATEST_VIEWPORT_PROTOCOL);
     Ok(ws
-        .protocols([ws::VIEWPORT_PROTOCOL])
+        .protocols(latest.into_iter().chain([ws::VIEWPORT_PROTOCOL]))
         .on_upgrade(move |socket| ws::serve(socket, handle, query.role, query.ego_radius_m)))
 }
 

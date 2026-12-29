@@ -422,9 +422,10 @@ impl Runtime {
         message: ServerMessage<'_>,
         private: Option<(Uuid, Utf8Bytes)>,
     ) -> bool {
-        // Each lockstep Step is an explicit synchronization point for all clients.
-        let replaceable = self.info.mode == Mode::Realtime
-            && matches!(&message, ServerMessage::Snapshot { frame, .. }
+        // Every lockstep Step remains a barrier unless a read-only viewport
+        // explicitly negotiated sampled positions. Events bypass sampling.
+        let realtime = self.info.mode == Mode::Realtime;
+        let position = matches!(&message, ServerMessage::Snapshot { frame, .. }
             if frame.snapshot.events.is_empty() && frame.snapshot.impacts.is_empty());
         // A lone lockstep controller only needs its receipt. For observers,
         // encode once per distinct view and share the actual bytes.
@@ -439,7 +440,7 @@ impl Runtime {
                         None => full.get_or_insert_with(|| c.encode(&message)),
                         Some(radius) => views.entry(radius).or_insert_with(|| c.encode(&message)),
                     };
-                    if replaceable {
+                    if position && (realtime || c.output.sample_lockstep) {
                         c.output.latest(bytes.clone())
                     } else {
                         c.output.reliable(bytes.clone())
