@@ -1,6 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useQuery } from '@tanstack/react-query'
 import {
     ArrowUp,
     ArrowUpLeft,
@@ -22,41 +21,20 @@ import {
     DropdownMenuLabel,
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import * as api from '@/api/http'
 import type { NetworkView } from '@/generated'
-import { useUI } from '@/store/uiStore'
 import { useFrameInfo, type WorkspaceData } from './useWorkspace'
-import { positionOnRoute, prepareRoute, type Route } from './driveGuide'
+import { positionOnRoute, prepareRoute, type GuidedRun } from './driveGuide'
 import { GuideMap } from './GuideMap'
 import { pickupStatus } from './pickupStatus'
 import { PickupNote } from './PickupNote'
-
-export type GuidedRun = {
-    runId: string
-    vehicle: number
-    name: string
-    route: Route
-}
 
 function distance(m: number) {
     return m >= 1000 ? (m / 1000).toFixed(2) + ' km' : Math.round(Math.max(m, 0)) + ' m'
 }
 
-export function DrivingRoutes({
-    data,
-    onLaunch,
-}: {
-    data: WorkspaceData
-    onLaunch: (run: GuidedRun) => void
-}) {
+export function DrivingRoutes({ data }: { data: WorkspaceData }) {
     const { t } = useTranslation()
-    const { project_id: id, revision } = data.active!
-    const { data: state } = useQuery({
-        queryKey: ['traffic', id, revision],
-        queryFn: () => api.getTrafficPlans(id),
-        refetchOnWindowFocus: false,
-    })
-    const plans = state?.plans.plans
+    const plans = data.traffic.state?.plans.plans
     if (!plans?.some((p) => p.guide)) return null
     return (
         <DropdownMenu>
@@ -80,35 +58,7 @@ export function DrivingRoutes({
                         guide && (
                             <DropdownMenuItem
                                 key={name}
-                                onSelect={() => {
-                                    data.create.mutate(
-                                        { plan_index, start_paused: true, wait_for_client: true },
-                                        {
-                                            onSuccess(frame) {
-                                                const ui = useUI.getState()
-                                                if (
-                                                    ui.sessionId !== frame.session_id ||
-                                                    frame.ego_entity_id == null ||
-                                                    frame.revision !== revision
-                                                )
-                                                    return
-                                                const vehicle = frame.ego_entity_id
-                                                onLaunch({
-                                                    name,
-                                                    vehicle,
-                                                    runId: frame.run_id,
-                                                    route: prepareRoute(guide),
-                                                })
-                                                ui.switchMode('drive')
-                                                useUI.setState({
-                                                    inspector: false,
-                                                    selected: 'entity',
-                                                    entityId: vehicle,
-                                                })
-                                            },
-                                        },
-                                    )
-                                }}
+                                onSelect={() => data.startRoute(plan_index)}
                             >
                                 <span>{name}</span>
                                 <span className="ml-auto pl-5 text-xs tabular-nums text-muted-foreground">

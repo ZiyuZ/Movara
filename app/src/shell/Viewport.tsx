@@ -13,7 +13,7 @@ import { ViewportContextMenu } from './ContextMenu'
 import { DrivePip } from './DrivePip'
 import { EditorFeedback } from './Messages'
 import { DriveHud } from './DriveHud'
-import { Directions, DrivingRoutes, type GuidedRun } from './DrivingRoutes'
+import { Directions, DrivingRoutes } from './DrivingRoutes'
 import type { Viewpoint } from '@/generated'
 import {
     DropdownMenu,
@@ -162,7 +162,7 @@ function LoadingProgress() {
 export function Viewport({ data }: { data: WorkspaceData }) {
     const { t } = useTranslation()
     const { projectId, mode, runId, entityId, egoEntityId, role } = useUI()
-    const [guide, launch] = useState<GuidedRun>()
+    const { guide } = data
     const navigating =
         mode === 'drive' &&
         guide &&
@@ -273,7 +273,7 @@ export function Viewport({ data }: { data: WorkspaceData }) {
                 view={view}
                 map={aerial}
                 title={data.active?.name ? t(data.active.name) : undefined}
-                target={data.active?.viewpoints?.[0]?.target}
+                target={data.openingView?.target}
             />
             {busy ? (
                 !preparing &&
@@ -307,11 +307,12 @@ export function Viewport({ data }: { data: WorkspaceData }) {
                         hasBasemap={!!basemap}
                         editor={mode === 'road' ? data.road : undefined}
                         viewpoints={data.active?.viewpoints}
+                        openingView={data.openingView}
                         routes={
                             data.active?.has_drive_guides &&
                             role !== 'observer' &&
                             (mode === 'simulate' || mode === 'drive') && (
-                                <DrivingRoutes data={data} onLaunch={launch} />
+                                <DrivingRoutes data={data} />
                             )
                         }
                     />
@@ -351,12 +352,14 @@ function goToViewpoint({ eye, target }: Viewpoint) {
 function ViewTools({
     editor,
     viewpoints,
+    openingView,
     routes,
     hasBasemap,
 }: {
     hasBasemap: boolean
     editor?: WorkspaceData['road']
     viewpoints?: Viewpoint[]
+    openingView?: Viewpoint
     routes?: React.ReactNode
 }) {
     const { t } = useTranslation()
@@ -372,15 +375,15 @@ function ViewTools({
     useLayoutEffect(() => {
         const camera = useCamera.getState()
         if (
-            first &&
+            openingView &&
             mode === 'simulate' &&
             camera.projection === 'auto' &&
             camera.view === 'perspective' &&
             !camera.target
         ) {
-            goToViewpoint(first)
+            goToViewpoint(openingView)
         }
-    }, [mode, projectId, sessionId, first])
+    }, [mode, projectId, sessionId, openingView])
     if (follow && mode === 'drive' && (egoEntityId != null || entityId != null)) return null
     return (
         <>

@@ -6,7 +6,7 @@ import { useTraffic } from '@/traffic/useTraffic'
 import { usePreferences } from '@/store/preferences'
 import { i18n } from '@/i18n'
 import { preparingView, usePreparation } from '@/store/loading'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { connectWorkspace } from '@/api/workspace'
 import * as api from '@/api/http'
@@ -17,6 +17,8 @@ import type { ClientRole, Mode, NetworkView } from '@/generated'
 import { frameBuffer } from '@/store/frameBuffer'
 import { recorder } from '@/store/recorder'
 import { sessionLink, useUI } from '@/store/uiStore'
+import { prepareRoute, type GuidedRun } from './driveGuide'
+import { destination, namedIndex } from './projectDestination'
 
 export const samples = [
     { file: 'HarborAvenue', name: 'Harbor Avenue', subtitle: 'Urban grid' },
@@ -146,10 +148,13 @@ export function useWorkspace() {
         refetchInterval: 5000,
     })
     const active = projects.data?.find((p) => p.project_id === projectId)
+    const runningMode = mode === 'simulate' || mode === 'drive'
+    const canGuide = runningMode && role !== 'observer' && !!active?.has_drive_guides
     const traffic = useTraffic(
         active?.driving_lanes ? active.project_id : undefined,
         mode === 'traffic',
         active?.revision,
+        canGuide,
     )
     const road = useRoad(active, mode === 'road')
     const files = useProjectFiles(active, road.pending || traffic.pending, traffic.dirty)
@@ -159,7 +164,6 @@ export function useWorkspace() {
         else action()
     }
     const [launches] = useState(() => new Map<string, string>())
-    const runningMode = mode === 'simulate' || mode === 'drive'
     const running = runningMode ? sessionId : undefined
     const network = useQuery({
         queryKey: running ? ['session-view', running] : ['network', projectId, active?.revision],
@@ -212,6 +216,10 @@ export function useWorkspace() {
     // Use only known sample names and server-listed directories. A URL
     // must never be forwarded as a file path. Keep older sample links working.
     const checkedSample = useRef(false)
+    const [link, setLink] = useState<{ id: string; target: ReturnType<typeof destination> }>()
+    const target = link && link.id === projectId ? link.target : undefined
+    const cameraIndex = target?.kind === 'view' ? namedIndex(active?.viewpoints, target.name) : -1
+    const openingView = active?.viewpoints?.[Math.max(0, cameraIndex)]
     const { mutate: openSample } = load
     useEffect(() => {
         if (checkedSample.current || demo) return
@@ -228,8 +236,19 @@ export function useWorkspace() {
         const path = sample
             ? `assets/maps/${sample.file}.movara.json`
             : folders.data?.find((item) => item.key === requested)?.path
-        if (path) openSample({ path })
-        else if (local) notify('error', i18n.t('Local project unavailable'))
+        if (path) {
+            const target = destination(params)
+            openSample({ path }, {
+                onSuccess(data) {
+                    if (!target) return
+                    if (target.kind === 'view' && namedIndex(data.viewpoints, target.name) < 0) {
+                        notify('warning', i18n.t('Viewpoint unavailable'))
+                        return
+                    }
+                    setLink({ id: data.project_id, target })
+                },
+            })
+        } else if (local) notify('error', i18n.t('Local project unavailable'))
     }, [openSample, projectId, sessionId, folders.data, folders.isPending])
     const create = useMutation({
         onMutate(clock) {
@@ -284,9 +303,33 @@ export function useWorkspace() {
     // Demonstration maps open directly into traffic. Revisit the same run when possible.
     const opened = useRef<string | undefined>(undefined)
     const { isPending: starting, mutate: start } = create
+    const [guide, setGuide] = useState<GuidedRun>()
+    const startRoute = useCallback((plan_index: number) => {
+        const plan = traffic.state?.plans.plans[plan_index]
+        if (!canGuide || !plan?.guide) return
+        const { name, guide } = plan
+        start(
+            { plan_index, label: name, start_paused: true, wait_for_client: true },
+            {
+                onSuccess(frame) {
+                    const ui = useUI.getState()
+                    if (
+                        ui.sessionId !== frame.session_id ||
+                        frame.ego_entity_id == null ||
+                        frame.revision !== active?.revision ||
+                        ui.role === 'observer'
+                    ) return
+                    const vehicle = frame.ego_entity_id
+                    setGuide({ name, vehicle, runId: frame.run_id, route: prepareRoute(guide) })
+                    ui.switchMode('drive')
+                    useUI.setState({ inspector: false, selected: 'entity', entityId: vehicle })
+                },
+            },
+        )
+    }, [active?.revision, canGuide, start, traffic.state])
     useEffect(() => {
         if (
-            (!demo && !active?.viewpoints?.length && !packaged.has(projectId ?? '')) ||
+            (!demo && !active?.viewpoints?.length && !packaged.has(projectId ?? '') && !target) ||
             !projectId ||
             !active?.driving_lanes ||
             !runningMode ||
@@ -301,6 +344,20 @@ export function useWorkspace() {
             return
         }
         if (!sessions.data || starting) return
+        if (target?.kind === 'route') {
+            if (canGuide && !traffic.state && !traffic.error) return
+            // Consume the link once, including invalid names. Later panel
+            // changes should revisit the operator's current run.
+            setLink(undefined)
+            const plans = traffic.state?.plans.plans
+            const index = namedIndex(plans, target.name)
+            if (canGuide && plans?.[index]?.guide) {
+                opened.current = key
+                startRoute(index)
+                return
+            }
+            notify('warning', i18n.t('Driving route unavailable'))
+        }
         opened.current = key
         const last = lastVisited.get(key)
         const candidates = sessions.data.filter(
@@ -320,6 +377,11 @@ export function useWorkspace() {
         sessions.data,
         starting,
         start,
+        target,
+        canGuide,
+        traffic.state,
+        traffic.error,
+        startRoute,
         join,
     ])
 
@@ -341,6 +403,9 @@ export function useWorkspace() {
     }
     return {
         client,
+        guide,
+        startRoute,
+        openingView,
         driving,
         file,
         launches,

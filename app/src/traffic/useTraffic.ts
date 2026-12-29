@@ -23,14 +23,14 @@ export function flowKey(f: PlannedFlow) {
     const key = (k: LaneKey) => [k.road_id, k.section_index, k.lane_id, !!k.opposite]
     return JSON.stringify([key(f.entry), key(f.exit), f.policy])
 }
-export function useTraffic(id = '', editing: boolean, revision?: number) {
+export function useTraffic(id = '', editing: boolean, revision?: number, loadGuides = false) {
     const cache = useQueryClient()
     const enabled = !!id && editing
     const key = ['traffic', id, revision]
     const query = useQuery({
         queryKey: key,
         queryFn: () => api.getTrafficPlans(id),
-        enabled,
+        enabled: enabled || (!!id && loadGuides),
         refetchOnWindowFocus: false,
     })
     const state = query.data

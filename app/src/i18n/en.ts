@@ -36,6 +36,8 @@ export const en = {
     'Project exceeds package size limits': 'Project exceeds package size limits',
     'Local projects': 'Local projects',
     'Local project unavailable': 'This project is not in the server’s projects folder.',
+    'Viewpoint unavailable': 'The link did not match a unique viewpoint. Showing the default view.',
+    'Driving route unavailable': 'The linked driving route is unavailable. Opened the project.',
     'Satellite basemap': 'Satellite basemap',
     'Show satellite imagery in 2D when available.': 'Show imagery in 2D and an opening overview for projects with a satellite basemap.',
     'Satellite image unavailable. Showing the grid.': 'Satellite image unavailable. Showing the grid.',

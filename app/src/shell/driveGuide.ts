@@ -17,6 +17,13 @@ export function prepareRoute(guide: DriveGuide) {
 
 export type Route = ReturnType<typeof prepareRoute>
 
+export type GuidedRun = {
+    runId: string
+    vehicle: number
+    name: string
+    route: Route
+}
+
 // Prefer the current stretch of road at a crossing or the end of a loop.
 // Far from the line, allow a driver who took a detour to rejoin downstream.
 export function positionOnRoute(route: Route, pose: Pose3, last: number) {
