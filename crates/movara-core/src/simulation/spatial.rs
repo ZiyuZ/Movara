@@ -60,7 +60,7 @@ impl SpatialIndex {
 pub(super) struct Neighborhood {
     pub vehicles: SpatialIndex,
     lane_bikes: Vec<usize>,
-    pub boxes: std::sync::Arc<[super::visibility::SightBox]>,
+    pub boxes: Vec<super::visibility::SightBox>,
     pub walkers: SpatialIndex,
     pub ids: std::sync::Arc<[u64]>,
     live_words: Vec<u64>,
@@ -121,7 +121,7 @@ impl Neighborhood {
         Self {
             live_words,
             ids: ids.into(),
-            boxes: boxes.into(),
+            boxes,
             vehicles,
             people,
             lane_bikes: world

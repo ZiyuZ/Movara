@@ -183,7 +183,9 @@ pub(super) struct Vision<'a> {
     pub vehicles: Vec<usize>,
     heads: [usize; SECTORS],
     axes: (f64, f64),
-    boxes: std::sync::Arc<[SightBox]>,
+    dimensions: (f64, f64, f64),
+    planned_change: bool,
+    boxes: &'a [SightBox],
     links: Vec<(usize, usize)>,
 }
 
@@ -192,11 +194,12 @@ impl<'a> Vision<'a> {
         world: &'a World,
         driver: &'a Vehicle,
         config: PerceptionConfig,
-        near: &super::spatial::Neighborhood,
+        near: &'a super::spatial::Neighborhood,
     ) -> Self {
         let eye = world.eye(driver);
         let range = config.range_m.min(world.environment.state.fog_visibility_m) + 1e-9;
-        let (length, width, _) = driver.dimensions(world.config);
+        let dimensions = driver.dimensions(world.config);
+        let (length, width, _) = dimensions;
         let mut heads = [usize::MAX; SECTORS];
 
         let vehicles = near
@@ -243,7 +246,9 @@ impl<'a> Vision<'a> {
             range,
             heads,
             axes: driver.pose.yaw.sin_cos(),
-            boxes: near.boxes.clone(),
+            dimensions,
+            planned_change: driver.planned_change(&world.map.network).is_some(),
+            boxes: &near.boxes,
             vehicles,
             links,
         }
@@ -292,7 +297,7 @@ impl<'a> Vision<'a> {
     ) -> Sight {
         // Range is bumper-to-bumper on a straight lane. Keep the eye inside
         // the car for occlusion and bearing, including targets at its flank.
-        let (l, w, h) = self.driver.dimensions(self.world.config);
+        let (l, w, h) = self.dimensions;
         let limit = self.range + 0.5 * (l + w + length + width);
         let dx = self.eye.x - pose.position.x;
         let dy = self.eye.y - pose.position.y;
@@ -324,10 +329,7 @@ impl<'a> Vision<'a> {
         let checking_rear = self.driver.stopped_s >= 1.5
             && dx * forward_cos + dy * forward_sin > 0.
             && (dy * forward_cos - dx * forward_sin).abs() > w * 0.5
-            && self
-                .driver
-                .planned_change(&self.world.map.network)
-                .is_some();
+            && self.planned_change;
         if !checking_rear && (sin * forward_cos - cos * forward_sin).abs() < 0.01 {
             return nearest;
         }
@@ -373,19 +375,14 @@ impl<'a> Vision<'a> {
     // coverage probe and actual vehicles. Range and FOV still apply.
     fn lane_sight(&self, target: Vec3, id: Option<u64>, origin: Vec3) -> Sight {
         let direct = self.visible_sample(target, id, origin);
-        if direct.occluder_id.is_none()
-            || self
-                .driver
-                .planned_change(&self.world.map.network)
-                .is_none()
-        {
+        if direct.occluder_id.is_none() || !self.planned_change {
             return direct;
         }
         let (sin, cos) = self.axes;
         let dx = target.x - self.eye.x;
         let dy = target.y - self.eye.y;
         let side = dy * cos - dx * sin;
-        let half = self.driver.dimensions(self.world.config).1 * 0.5;
+        let half = self.dimensions.1 * 0.5;
         // An approaching lane on a bend can project behind our bumper.
         // Test the mirror ray even then. A follower that covers the
         // silhouette still blocks both views.
@@ -785,6 +782,7 @@ mod tests {
             .assign_trip(id, &[lane, next], RoutePolicy::Fixed)
             .unwrap();
         let sees = |world: &World, fov_rad, x| {
+            let near = Neighborhood::new(world);
             let frame = Vision::indexed(
                 world,
                 &world.vehicles()[0],
@@ -792,7 +790,7 @@ mod tests {
                     fov_rad,
                     ..Default::default()
                 },
-                &Neighborhood::new(world),
+                &near,
             );
             frame.sees_lane(Vec3::new(x, -2.65, 1.2))
         };

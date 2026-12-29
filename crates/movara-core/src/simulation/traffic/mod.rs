@@ -51,9 +51,12 @@ fn update_independently<T: Send, S: Default>(
     #[cfg(not(target_arch = "wasm32"))]
     if jobs.len() >= 16 {
         use rayon::prelude::*;
+        // map_init creates scratch for each split, not just for each worker.
+        // Bound that cost on large networks while retaining work stealing.
+        let chunk = jobs.len().div_ceil(4 * rayon::current_num_threads()).max(4);
         return jobs
             .par_iter_mut()
-            .with_min_len(4)
+            .with_min_len(chunk)
             .map_init(S::default, update)
             .find_first(|r| r.is_err())
             .unwrap_or(Ok(()));

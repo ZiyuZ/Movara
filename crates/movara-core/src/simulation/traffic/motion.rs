@@ -90,6 +90,7 @@ impl World {
             self.traffic.native_drivers.clone()
         };
         let mut ready = jobs.into_iter();
+        let mut transitions = LaneScratch::default();
         // Integrate in lane order. Non-native controllers still read the live
         // reservations left by the preceding vehicles.
         for original in &planned {
@@ -112,6 +113,7 @@ impl World {
                 continue;
             }
             vacate(&mut occupants, original);
+            let mut perceived = None;
             let Decision {
                 mut vehicle,
                 travel,
@@ -122,16 +124,22 @@ impl World {
                 keep_clear,
                 recovering,
                 can_recover,
-                perceived,
             } = if native && !is_cyclist {
                 let job = ready.next().expect("native driver has a decision");
                 debug_assert_eq!(planned[job.index].id, original.id);
+                let decision = job.decision.expect("native decision");
+                // Re-project the same sample for a lane transition. This lets
+                // workers retain their lane buffers instead of handing a full
+                // network-sized table to each driver reaching a lane end.
+                if decision.vehicle.s_along_lane + decision.travel >= lane.length {
+                    perceived = Some(transitions.project(&job.driver.frame, self));
+                }
                 drivers.insert(original.id, job.driver);
-                job.decision.expect("native decision")
+                decision
             } else {
                 self.decide_motion(original, None, &occupants, inputs)?
             };
-            let observed = perceived.as_deref().unwrap_or(&occupants);
+            let observed = perceived.unwrap_or(&occupants);
             let mut s = vehicle.s_along_lane + travel;
             let intent = intents.get(&EntityId(vehicle.id));
             let (length, width, height) = vehicle.dimensions(self.config);

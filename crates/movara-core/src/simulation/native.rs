@@ -265,11 +265,6 @@ impl LaneScratch {
         }
         &self.lanes
     }
-
-    pub fn take(&mut self) -> Vec<Vec<Occupant>> {
-        self.touched.clear();
-        std::mem::take(&mut self.lanes)
-    }
 }
 
 #[derive(Debug, Clone, Default)]

@@ -54,7 +54,6 @@ pub(super) struct Decision {
     pub keep_clear: bool,
     pub recovering: bool,
     pub can_recover: bool,
-    pub perceived: Option<Vec<Vec<Occupant>>>,
 }
 
 impl World {
@@ -101,11 +100,9 @@ impl World {
         let lane = &self.map.network.driving_lanes[vehicle.lane_index];
         let is_cyclist = vehicle.is_cyclist();
         let lane_signs = self.rules_for(is_cyclist);
-        let (driver, mut scratch) = native.unzip();
+        let (driver, scratch) = native.unzip();
         let view = driver.as_ref().map(|d| d.frame.as_ref());
-        let perceived = view
-            .zip(scratch.as_deref_mut())
-            .map(|(f, buffer)| buffer.project(f, self));
+        let perceived = view.zip(scratch).map(|(f, buffer)| buffer.project(f, self));
         let leaders_at_start = perceived.unwrap_or(leaders_at_start);
         let intent = intents.get(&EntityId(vehicle.id));
         let (length, width, height) = vehicle.dimensions(self.config);
@@ -1123,7 +1120,6 @@ impl World {
             keep_clear: parameters.keep_clear,
             recovering,
             can_recover,
-            perceived: scratch.filter(|_| s >= lane.length).map(LaneScratch::take),
         })
     }
 }
