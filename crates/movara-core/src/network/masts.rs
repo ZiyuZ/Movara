@@ -385,14 +385,19 @@ impl NetworkView {
                 start = start.min(x - 0.28);
                 end = end.max(x + 1.87);
             }
-            // All three hanger positions must land on the same level. A
-            // single lamp below a ramp edge does not support a gantry.
-            let cover = [0., 1., -1., 2., -2., 3., -3.]
-                .into_iter()
+            // The centre of a split or skew viaduct may be an open slot.
+            // Slide the beam along the approach, far enough to pass one
+            // lane and the median. Keep the whole bank under one deck.
+            let shifts = (1..=8).flat_map(|i| [i as f64, -(i as f64)]);
+            let cover = std::iter::once(0.)
+                .chain(shifts)
+                .filter(|&shift| shift.abs() < reach * 0.5)
                 .find_map(|shift| {
                     let site = at(reach + shift);
                     let mut height = None;
-                    for x in [start + 0.5, (start + end) * 0.5, end - 0.5] {
+                    let count = (end - start - 1.).ceil().max(1.) as usize * 2;
+                    for i in 0..=count {
+                        let x = start + 0.5 + (end - start - 1.) * i as f64 / count as f64;
                         let p = Vec2::new(site.x + across.x * x, site.y + across.y * x);
                         let z = decks
                             .iter()
@@ -622,6 +627,33 @@ mod tests {
             assert!(head.x <= 17.5 && head.x >= 5.);
             assert_eq!(head.y, lane.position.y);
             assert!(signal.overhead_head(lane.lane_index).unwrap().x > 77.);
+        }
+    }
+
+    #[test]
+    fn beam_fits_a_split_viaduct_without_anchoring_in_the_median() {
+        let mut v = approach(0.);
+        for (l, r) in [(60., 66.5), (73.5, 80.)] {
+            let mut bridge = v
+                .road_surfaces
+                .iter()
+                .find(|s| s.kind == "driving")
+                .unwrap()
+                .clone();
+            let edge = |x| vec![Vec3::new(x, -14., 11.), Vec3::new(x, 4., 11.)];
+            bridge.inner_boundary = edge(l);
+            bridge.outer_boundary = edge(r);
+            v.road_surfaces.push(bridge);
+        }
+        v.place_signal_masts();
+        let signal = &v.signals[0];
+        let mast = signal.mast.unwrap();
+        assert_eq!(mast.position.x, 74.);
+        assert!((mast.suspension - 10.15).abs() < 1e-6);
+        for lane in &signal.approach_lanes {
+            let p = signal.overhead_head(lane.lane_index).unwrap();
+            assert_eq!(p.x, mast.position.x);
+            assert_eq!(p.y, lane.position.y);
         }
     }
 
