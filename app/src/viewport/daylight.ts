@@ -6,6 +6,18 @@ import type { LightingQuality } from '@/store/preferences'
 // casters. Street, picking and mirror cameras stay on the normal layer.
 export const shadowOnly = 3
 
+// Clear-weather haze is concentrated near the ground. A survey camera several
+// kilometres above it would otherwise lose the whole network to the horizontal
+// visibility cutoff. Keep street views, the horizon and deliberate fog intact.
+export function hazeSpan(visibility: number, start: number, height: number, down: number) {
+    const span = Math.max(1, visibility - start)
+    if (height <= 100 || down <= 0.15 || visibility <= 950) return span
+    const overview = MathUtils.smoothstep(down, 0.15, 0.8)
+    const clear = MathUtils.smoothstep(visibility, 950, 2000)
+    // Limit clear overhead views to about 1/7 optical depth at high altitude.
+    return span + 7 * (height - 100) * overview * clear
+}
+
 export function sunlight(quality: LightingQuality) {
     const light = new DirectionalLight()
     const shadow = light.shadow

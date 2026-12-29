@@ -26,7 +26,7 @@ import {
 import { streetPipeline } from './streetPipeline'
 import { enclosure } from './skyVisibility'
 import { streetLight, environmentLight } from './streetLight'
-import { sunlight } from './daylight'
+import { hazeSpan, sunlight } from './daylight'
 import { useBackend, usePreferences } from '@/store/preferences'
 import { fbm } from './terrain'
 import { Scene, BackSide, type PerspectiveCamera, Color, MathUtils, Object3D, Vector3 } from 'three'
@@ -398,9 +398,11 @@ export function SceneAtmosphere({
         reflections.update(alt, cloud, scene.environmentIntensity)
         scene.environmentRotation.y = az
         uniforms.start.value = env?.fog_start_m ?? 0
-        uniforms.visibility.value = Math.max(
-            1,
-            (env?.fog_visibility_m ?? 2000) - uniforms.start.value,
+        uniforms.visibility.value = hazeSpan(
+            env?.fog_visibility_m ?? 2000,
+            uniforms.start.value,
+            camera.position.y - floor,
+            overhead,
         )
         uniforms.horizon.value
             .copy(horizon)
