@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { AnimationClip, Group, Matrix4, NumberKeyframeTrack, Object3D, Vector3 } from 'three'
+import { AnimationClip, Group, Matrix4, Mesh, NumberKeyframeTrack, Object3D, Raycaster, Vector3 } from 'three'
 import { sceneAnchors, sceneRoofs } from '../src/viewport/sceneAnchors'
 import { sceneTimeline } from '../src/viewport/sceneTimeline'
 import { sceneTiles, tilePool } from '../src/viewport/sceneTiles'
@@ -190,6 +190,34 @@ test('the visible set is capped and retains a hysteresis band at tile seams', as
     pool.update(0, 0, 260, 100)
     expect(shown.size).toBe(0)
     pool.dispose()
+})
+
+test('oblique trenches cross cells and overlap a rectangular entrance without removing the verge', () => {
+    const deck = { level: 0, cuts: [[101, 191, 118, 217]] }
+    expect(sceneGround({ ...deck, openings: [[[1, 2], [3, 4], [5, NaN]]] })?.openings).toBeUndefined()
+    const ground = sceneGround({
+        ...deck,
+        openings: [
+            [[48, 126], [52, 122], [321, 391], [317, 395]],
+            [[140, 240], [140, 260], [158, 260], [158, 240]],
+        ],
+    })
+    const plane = groundPlane(new Vector3(100, 0, -200), ground)
+    const mesh = new Mesh(plane)
+    const solid = (x: number, y: number) =>
+        new Raycaster(new Vector3(x - 100, y - 200, 10), new Vector3(0, 0, -1))
+            .intersectObject(mesh).length > 0
+    for (const x of [59, 101, 147, 229, 287, 293]) {
+        expect(solid(x, x + 74)).toBe(false)
+        expect(solid(x, x + 66)).toBe(true)
+    }
+    expect(solid(149, 246)).toBe(false)
+    expect(solid(115, 212)).toBe(false)
+    expect(solid(124, 218)).toBe(true)
+    expect(plane.attributes.position.count).toBe(plane.attributes.uv.count)
+    expect(plane.attributes.position.count).toBe(plane.attributes.normal.count)
+    plane.dispose()
+    mesh.material.dispose()
 })
 
 test('underground entrances cut holes in projected map coordinates', () => {
