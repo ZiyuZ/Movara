@@ -105,7 +105,11 @@ impl World {
         (lane.length - station >= room
             && source.length - car.s_along_lane >= room
             && lane.can_traverse_from(station)
-            && self.may_change_lane(car, ego_lane, horizon)
+            && self.may_change_lane(
+                car,
+                ego_lane,
+                super::lane_change::Timing::fixed(change.duration_s, change.signal_lead_s),
+            )
             && self.road_users().all(|other| {
                 if other.id == ego.id {
                     return (ego_station - station).abs() >= gap;

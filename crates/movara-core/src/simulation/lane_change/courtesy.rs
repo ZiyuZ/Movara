@@ -103,9 +103,8 @@ impl World {
             return None;
         }
         let lane = &self.map.network.driving_lanes[car.lane_index];
-        let (duration, signal) = self.native_change_timing(car);
-        let horizon = duration + signal;
-        if !self.may_change_lane(car, target, horizon) {
+        let timing = self.change_timing(car, target);
+        if !self.may_change_lane(car, target, timing) {
             return None;
         }
         Some(MergeRequest {

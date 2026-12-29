@@ -585,7 +585,7 @@ impl World {
                             .lane_permissions
                             .openings(lane.index, next)
                             .any(|w| w.first_start <= s && s <= w.last_start)
-                        && self.may_change_lane(car, next, 4.)
+                        && self.may_change_lane(car, next, self.route_change_timing(car, next))
                 },
             )
             .into_iter()
@@ -598,7 +598,7 @@ impl World {
             lane.left_adjacent_lane == Some(next) || lane.right_adjacent_lane == Some(next)
         }) {
             // The search prices changes using the minimum sweep. A
-            // moving driver also needs the same four-second lookahead
+            // moving driver also needs the same timing budget
             // as the first move, measured up to the next launch.
             if self.traffic_model() == TrafficModelPreset::MovaraNative
                 && let Some(next) = self
@@ -607,7 +607,7 @@ impl World {
                     .deadline(net, &route.lanes[1..], None)
             {
                 let end = net.driving_lanes[route.lanes[1]].parallel_station(lane, next.last_start);
-                if end - s < car.speed * 4. {
+                if end - s < car.speed * self.route_change_timing(car, route.lanes[1]).horizon() {
                     return None;
                 }
             }

@@ -140,6 +140,47 @@ pub(super) fn integrate(
 }
 
 impl Motion {
+    /// Integrate min(speed, cap) between two instants. Lateral progress is
+    /// limited by time at speed and by distance when crawling. Applying the
+    /// cap to a step average would spend time stopped on lateral motion.
+    pub(super) fn capped_travel(&self, start: f64, end: f64, cap: f64) -> f64 {
+        if start >= end {
+            return 0.;
+        }
+        // Speed can reverse its trend only when propulsion starts.
+        if self.throttle > 0. && start < self.ramp_s && self.ramp_s < end {
+            return self.capped_travel(start, self.ramp_s, cap)
+                + self.capped_travel(self.ramp_s, end, cap);
+        }
+        let first = self.at(start);
+        let last = self.at(end);
+        let above = first.speed >= cap;
+        if above == (last.speed >= cap) {
+            return if above {
+                (end - start) * cap
+            } else {
+                last.travel_m - first.travel_m
+            };
+        }
+        // A crossing is rare. Use the same pressure and grip model as the
+        // actual trajectory, including a stop within the pressure ramp.
+        let (mut lo, mut hi) = (start, end);
+        for _ in 0..30 {
+            let mid = (lo + hi) * 0.5;
+            if (self.at(mid).speed >= cap) == above {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        let at = self.at(lo).travel_m;
+        if above {
+            (lo - start) * cap + (last.travel_m - at)
+        } else {
+            (at - first.travel_m) + (end - lo) * cap
+        }
+    }
+
     /// Elapsed seconds from the beginning of this step. Queries are independent.
     pub(super) fn at(&self, t: f64) -> Sample {
         debug_assert!((0.0..=self.dt).contains(&t));
