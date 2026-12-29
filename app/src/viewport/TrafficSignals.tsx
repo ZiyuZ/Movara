@@ -459,6 +459,7 @@ export function TrafficSignals(props: MapProps & { style?: SignalStyle; detailed
             {Array.from(parts.signs, ([key, { face, items }]) => (
                 <Batch key={key} items={items} name="sign faces" geometry={signPrint}>
                     <FaceMaterial
+                        prints={props.style?.prints}
                         face={props.style?.country === 'CN' && face.kind === 'yield'
                             ? { kind: 'give_way_cn' }
                             : face}

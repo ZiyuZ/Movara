@@ -163,6 +163,8 @@ export type SignalStyle = {
     countdowns?: boolean
     towers?: [number, number][]
     country?: string
+    /** Optional complete PNG sign faces by kind, or speed_limit:<km/h>. */
+    prints?: Record<string, string>
     /** Intersection centre, deck heading and underside elevation in map coordinates. */
     underpasses?: [number, number, number, number][]
 }

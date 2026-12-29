@@ -1,4 +1,5 @@
 import { variantFor as hash, walkerIndex } from './vehicleIdentity'
+import { fitPanelFont } from './panelText'
 import { walkers, workshopLivery, workshopModels } from '@/lib/streetFiles'
 import {
     CanvasTexture,
@@ -87,16 +88,16 @@ export class ActorMaterials {
         if (ready) return ready
         const el = document.createElement('canvas')
         el.width = 512
-        el.height = 72
+        el.height = 67
         const ctx = el.getContext('2d')
         if (!ctx) return mat
         ctx.fillStyle = '#101519'
         ctx.fillRect(0, 0, el.width, el.height)
         ctx.fillStyle = '#ffbf52'
-        ctx.font = 'bold 54px "Microsoft YaHei", "Noto Sans CJK SC", sans-serif'
+        fitPanelFont(ctx, text, 54, 494, '"Microsoft YaHei", "Noto Sans CJK SC", sans-serif', 700)
         ctx.textAlign = 'center'
         ctx.textBaseline = 'middle'
-        ctx.fillText(text, 256, 38, 494)
+        ctx.fillText(text, el.width / 2, el.height / 2)
         const screen = mat.clone()
         const texture = new CanvasTexture(el)
         texture.flipY = false

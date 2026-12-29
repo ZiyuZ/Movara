@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef } from 'react'
 import { CanvasTexture, SRGBColorSpace, type MeshBasicMaterial } from 'three'
 import type { SignalMarker3D, TrafficSign } from '@/generated'
+import { fitPanelFont } from './panelText'
 
 export type SignFace = TrafficSign
 export function staticFace(s: SignalMarker3D): SignFace | undefined {
@@ -8,7 +9,26 @@ export function staticFace(s: SignalMarker3D): SignFace | undefined {
     return s.sign ?? undefined
 }
 type Face = SignFace | { kind: 'walk' | 'wait' | 'give_way_cn' | 'cycle_lamp' }
-const cache = new Map<string, { texture: CanvasTexture; users: number }>()
+const cache = new Map<string, { texture: CanvasTexture; users: number; dispose: () => void }>()
+
+const png = 'data:image/png;base64,'
+const legend = (face: Face) =>
+    face.kind === 'speed_limit' ? 'speed_limit:' + Math.round(face.mps * 3.6) : face.kind
+
+/** The project may supply a print, never a remote URL or executable markup. */
+export function signPrintSource(face: Face, prints?: Record<string, string>) {
+    const source = prints?.[legend(face)]
+    if (typeof source !== 'string' || source.length > 1_400_000 || !source.startsWith(png)) return
+    try {
+        const start = atob(source.slice(png.length, png.length + 32))
+        if (!start.startsWith('\x89PNG\r\n\x1a\n\0\0\0\rIHDR') || start.length !== 24) return
+        const header = new DataView(Uint8Array.from(start, (c) => c.charCodeAt(0)).buffer)
+        const width = header.getUint32(16)
+        if (width && width <= 2048 && width === header.getUint32(20)) return source
+    } catch {
+        // Malformed embedded graphics leave the standard sign intact.
+    }
+}
 
 function artwork(face: Face) {
     const canvas = document.createElement('canvas')
@@ -29,15 +49,9 @@ function artwork(face: Face) {
     }
     function text(str: string, size: number, color: string) {
         ctx.fillStyle = color
-        ctx.font = '900 ' + size + 'px "Inter Variable",sans-serif'
         ctx.textAlign = 'center'
-        const bounds = ctx.measureText(str)
-        ctx.fillText(
-            str,
-            0,
-            (bounds.actualBoundingBoxAscent - bounds.actualBoundingBoxDescent) / 2,
-            405,
-        )
+        const bounds = fitPanelFont(ctx, str, size, 370, '"Inter Variable",sans-serif', 900)
+        ctx.fillText(str, 0, (bounds.actualBoundingBoxAscent - bounds.actualBoundingBoxDescent) / 2)
     }
     switch (face.kind) {
         case 'stop':
@@ -186,19 +200,42 @@ export function thumbnail(face: SignFace) {
     thumbnails.set(k, src)
     return src
 }
-function draw(face: Face) {
+function draw(face: Face, source?: string) {
     const texture = new CanvasTexture(artwork(face))
     texture.colorSpace = SRGBColorSpace
     texture.anisotropy = 4
-    return texture
+    const image = source ? new Image() : undefined
+    if (image && source) {
+        // Keep the stock sign visible until the project print has decoded.
+        image.onload = () => {
+            const canvas = document.createElement('canvas')
+            canvas.width = canvas.height = 512
+            const ctx = canvas.getContext('2d')
+            if (!ctx) return
+            ctx.drawImage(image, 0, 0, canvas.width, canvas.height)
+            texture.image = canvas
+            texture.needsUpdate = true
+            image.onload = null
+        }
+        image.src = source
+    }
+    return {
+        texture,
+        users: 0,
+        dispose() {
+            if (image) image.onload = null
+            texture.dispose()
+        },
+    }
 }
 
 // Allocate only after commit. Shared faces live as long as the last mounted sign.
-export function FaceMaterial({ face }: { face: Face }) {
+export function FaceMaterial({ face, prints }: { face: Face; prints?: Record<string, string> }) {
     const ref = useRef<MeshBasicMaterial>(null)
-    const key = face.kind === 'speed_limit' ? face.kind + face.mps : face.kind
+    const source = signPrintSource(face, prints)
+    const key = legend(face) + (source ?? '')
     useLayoutEffect(() => {
-        const item = cache.get(key) ?? { texture: draw(face), users: 0 }
+        const item = cache.get(key) ?? draw(face, source)
         cache.set(key, item)
         item.users++
         const material = ref.current!
@@ -206,7 +243,7 @@ export function FaceMaterial({ face }: { face: Face }) {
         material.needsUpdate = true
         return () => {
             if (--item.users === 0) {
-                item.texture.dispose()
+                item.dispose()
                 cache.delete(key)
             }
         }

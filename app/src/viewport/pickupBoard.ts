@@ -11,6 +11,7 @@ import {
 import type { EntitySnapshot } from '@/generated'
 import type { Sample } from './pose'
 import { variantFor } from './vehicleIdentity'
+import { fitPanelFont, panelSpace } from './panelText'
 
 type Bay = [string, number, number]
 type Area = [number, number, number, number]
@@ -161,7 +162,7 @@ type State = ReturnType<typeof bayStatus> | 'empty'
 type Row = { name: string; plate: string; state: State }
 type Layout = 'portrait' | 'concourse' | 'dispatch'
 
-function surface(layout: Layout, spec: Panel, indices: number[]) {
+function surface(layout: Layout, spec: Panel, indices: number[], aspect: number) {
     const gate = layout === 'dispatch'
     const wide = layout === 'concourse'
     const canvas = document.createElement('canvas')
@@ -169,7 +170,8 @@ function surface(layout: Layout, spec: Panel, indices: number[]) {
     canvas.height = wide ? 570 : gate ? 300 : 960
     const ctx = canvas.getContext('2d')
     if (!ctx) return
-    const { width: w, height: h } = canvas
+    const { w, h, sx, sy } = panelSpace(canvas.width, canvas.height, aspect)
+    ctx.scale(sx, sy)
     const map = new CanvasTexture(canvas)
     map.colorSpace = SRGBColorSpace
     map.anisotropy = 4
@@ -190,9 +192,9 @@ function surface(layout: Layout, spec: Panel, indices: number[]) {
             color = '#f1f7ef',
             max = w - 40,
         ) => {
-            ctx.font = '600 ' + font + 'px "Microsoft YaHei", "PingFang SC", sans-serif'
+            fitPanelFont(ctx, s, font, max, '"Microsoft YaHei", "PingFang SC", sans-serif')
             ctx.fillStyle = color
-            ctx.fillText(s, x, y, max)
+            ctx.fillText(s, x, y)
         }
         ctx.fillStyle = '#0d1e2f'
         ctx.fillRect(0, 0, w, h)
@@ -235,8 +237,9 @@ function surface(layout: Layout, spec: Panel, indices: number[]) {
                 dy = (h - top - 62) / lines
             ctx.fillStyle = '#176858'
             ctx.fillRect(0, 0, w, top)
-            text(spec.title, 20, 54, 39)
-            text(spec.subtitle, wide ? w * 0.56 : 20, wide ? 50 : 90, 25, '#c8fff0')
+            text(spec.title, 20, 54, 39, '#f1f7ef', (wide ? w * 0.56 : w) - 40)
+            text(spec.subtitle, wide ? w * 0.56 : 20, wide ? 50 : 90, 25, '#c8fff0',
+                wide ? w * 0.44 - 20 : w - 40)
             rows.forEach(({ name, plate: id, state }, i) => {
                 // A1/B1/C1 share the upper row of the landscape board.
                 const col = wide ? Math.floor(i / lines) : i % columns
@@ -308,15 +311,19 @@ export function pickupBoard(model: Group) {
                 : [i],
         )
         if (!indices.length) continue
-        const id = layout + indices.join('-')
-        const display = surfaces.get(id) ?? surface(layout, spec, indices)
+        const size = (value: number, fallback: number) =>
+            Number.isFinite(value) && value > 0 && value <= 16 ? value : fallback
+        const width = size(props.width, 1.075)
+        const height = size(props.height, 1.935)
+        const aspect = width / height
+        if (!(aspect > 0 && Number.isFinite(Math.max(aspect, 1 / aspect) * 1152))) continue
+        const id = layout + indices.join('-') + '/' + aspect
+        const display = surfaces.get(id) ?? surface(layout, spec, indices, aspect)
         if (!display) continue
         surfaces.set(id, display)
         const mesh = new Mesh(display.geometry, display.mat)
         mesh.rotation.y = props.yaw
-        const size = (value: number, fallback: number) =>
-            Number.isFinite(value) && value > 0 && value <= 16 ? value : fallback
-        mesh.scale.set(size(props.width, 1.075), size(props.height, 1.935), 1)
+        mesh.scale.set(width, height, 1)
         node.add(mesh)
         locations.push(node.getWorldPosition(new Vector3()))
     }
