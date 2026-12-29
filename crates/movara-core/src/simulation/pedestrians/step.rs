@@ -449,10 +449,11 @@ impl World {
                 let passing = matches!(
                     previous.behavior,
                     PedestrianBehaviorState::SidewalkWalk { .. }
-                ) && matches!(
-                    pedestrian.behavior,
-                    PedestrianBehaviorState::SidewalkWalk { .. }
-                );
+                ) && !previous.in_curb_transfer()
+                    && matches!(
+                        pedestrian.behavior,
+                        PedestrianBehaviorState::SidewalkWalk { .. }
+                    );
                 if (waiting || passing)
                     && previous.pose.position != pedestrian.pose.position
                     && let Some(other) = near
@@ -465,6 +466,7 @@ impl World {
                         .filter(|&j| {
                             let q = other_at(j);
                             (waiting
+                                || q.in_curb_transfer()
                                 || matches!(q.behavior, PedestrianBehaviorState::Crossing { .. }))
                                 && swept_walk_overlap(previous.pose, pedestrian.pose, q.pose)
                         })

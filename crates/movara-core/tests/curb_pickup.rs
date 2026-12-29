@@ -23,6 +23,17 @@ fn transfer(
     repeat: bool,
     dropoff: bool,
 ) -> Result<World, movara_core::CoreError> {
+    transfer_with_walkers(parked_x, gate_y, dwell, repeat, dropoff, |_| {})
+}
+
+fn transfer_with_walkers(
+    parked_x: f64,
+    gate_y: f64,
+    dwell: Option<f64>,
+    repeat: bool,
+    dropoff: bool,
+    add: impl FnOnce(&mut Vec<PlannedWalk>),
+) -> Result<World, movara_core::CoreError> {
     let source = parse_xodr(include_str!("data/plaza_crossing.xodr"))?;
     let mut net = RoadNetwork::from_xodr(&source, 1.)?;
     net.view.plaza_walks = vec![
@@ -49,7 +60,7 @@ fn transfer(
         x,
         y: -1.75,
     };
-    let plan = Population {
+    let mut plan = Population {
         walkers: vec![PlannedWalk {
             name: "Gate".into(),
             start: point(if dropoff { 25. } else { 22. }),
@@ -88,6 +99,7 @@ fn transfer(
         }],
         ..Default::default()
     };
+    add(&mut plan.walkers);
     let mut world = World::new_with_population(
         net,
         WorldConfig {
@@ -118,6 +130,48 @@ fn advance(w: &mut World, dt: f64, seconds: f64) {
             let t = q.pose.position;
             assert!((t.x - p.x).hypot(t.y - p.y) < 1.5 * dt);
         }
+    }
+}
+
+#[test]
+fn a_passerby_goes_around_a_plaza_passenger_waiting_on_the_sidewalk() {
+    for dt in [0.1, 0.05, 0.025] {
+        let mut w = transfer_with_walkers(26., -5.5, None, false, false, |walkers| {
+            let on_footway = |x| Location {
+                key: LaneKey {
+                    road_id: "1".into(),
+                    section_index: 0,
+                    lane_id: -2,
+                    opposite: false,
+                },
+                x,
+                y: -4.5,
+            };
+            walkers.push(PlannedWalk {
+                name: "Through pedestrian".into(),
+                start: on_footway(36.),
+                destination: Some(on_footway(4.)),
+                pickup: None,
+                ..walkers[0].clone()
+            });
+        })
+        .unwrap();
+        let passenger = EntityId(w.pedestrians()[0].id);
+        for _ in 0..(15.0_f64 / dt).round() as usize {
+            w.step(dt).unwrap();
+            let [a, b] = w.pedestrians() else {
+                panic!("two walkers expected")
+            };
+            let (p, q) = (a.pose.position, b.pose.position);
+            assert!((p.x - q.x).hypot(p.y - q.y) >= 0.7 - 1e-9);
+            assert!((-5.15..=-3.85).contains(&q.y));
+            assert!(w.impacts().is_empty());
+        }
+        assert!(w.pedestrians()[0].pickup().unwrap().waiting);
+        assert!(w.pedestrians()[1].pose.position.x < 21.);
+        w.set_ego_door(VehicleDoor::RearRight, true).unwrap();
+        advance(&mut w, dt, 6.);
+        assert_eq!(w.entity_snapshots()[0].boarded, Some(passenger));
     }
 }
 

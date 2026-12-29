@@ -338,6 +338,10 @@ impl Pedestrian {
             .as_ref()
             .is_some_and(|j| j.arrived && j.pickup.is_some())
     }
+
+    pub(super) fn in_curb_transfer(&self) -> bool {
+        self.at_pickup_gate() || self.alighting_target().is_some()
+    }
 }
 
 impl World {

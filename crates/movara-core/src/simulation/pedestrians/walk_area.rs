@@ -100,7 +100,11 @@ impl World {
             .map(|i| &near.people[i])
             .filter(|other| {
                 other.id != person.id
-                    && other.sidewalk_index == person.sidewalk_index
+                    // The last metres to a door span both the plaza and
+                    // the sidewalk. A passenger keeps their original path
+                    // index even while standing in the through stream.
+                    && (other.sidewalk_index == person.sidewalk_index
+                        || other.in_curb_transfer())
                     && (!other.cyclist || other.sudden_cross.is_none())
                     && (other.pose.position.z - person.pose.position.z).abs() < Pedestrian::HEIGHT
             });
@@ -132,7 +136,8 @@ impl World {
         let Some((q, clearance, other)) = blocker else {
             return Some(goal);
         };
-        let opposing = other.cyclist || other.direction != person.direction;
+        let opposing =
+            other.cyclist || other.direction != person.direction || other.in_curb_transfer();
         // At a dead end an oncoming walker may cover the turnaround point.
         // Pass them, but keep the queue in order at a shared crossing.
         let passing = opposing
@@ -165,31 +170,38 @@ impl World {
         } else {
             -1.
         };
-        let angle = (clearance / q.length()).min(1.).asin();
-        for sign in [side, -side] {
-            let (sin, cos) = (q.y.atan2(q.x) + sign * angle).sin_cos();
-            // A full tangent may run past the kerb. Shorten the probe on
-            // the chosen side before trying the other one. Taking turns
-            // reversing into the same space traps both walkers at a landing.
-            let close = opposing && q.length() < 1.5;
-            if close && sign != side && v.x * cos + v.y * sin < 0. {
-                continue;
-            }
-            let scales: &[f64] = if close {
-                &[1., 0.5, 0.25, 0.125, 0.0625]
-            } else {
-                &[1.]
-            };
-            for &scale in scales {
-                let reach = q.length() * scale;
-                let probe = Vec2::new(pos.x + cos * reach, pos.y + sin * reach);
-                if let Some(target) = area.ground(probe)
-                    && area.clear_step(pos, probe)
-                    && area.clear_step(probe, goal.xy())
-                    && !self.walk_obstructed(person.pose.position, target)
-                    && !self.walk_obstructed(target, goal)
-                {
-                    return Some(target);
+        // A narrow boarding strip sometimes fits two bodies but not
+        // their preferred social distance. Keep the physical envelopes
+        // and the full curb clearance even when edging past a passenger.
+        let tight = (other.in_curb_transfer() && other.speed < 0.2)
+            .then_some(2. * Pedestrian::RADIUS + 0.001);
+        for radius in std::iter::once(clearance).chain(tight) {
+            let angle = (radius / q.length()).min(1.).asin();
+            for sign in [side, -side] {
+                let (sin, cos) = (q.y.atan2(q.x) + sign * angle).sin_cos();
+                // A full tangent may run past the kerb. Shorten the probe on
+                // the chosen side before trying the other one. Taking turns
+                // reversing into the same space traps both walkers at a landing.
+                let close = opposing && q.length() < 1.5;
+                if close && sign != side && v.x * cos + v.y * sin < 0. {
+                    continue;
+                }
+                let scales: &[f64] = if close {
+                    &[1., 0.5, 0.25, 0.125, 0.0625]
+                } else {
+                    &[1.]
+                };
+                for &scale in scales {
+                    let reach = q.length() * scale;
+                    let probe = Vec2::new(pos.x + cos * reach, pos.y + sin * reach);
+                    if let Some(target) = area.ground(probe)
+                        && area.clear_step(pos, probe)
+                        && area.clear_step(probe, goal.xy())
+                        && !self.walk_obstructed(person.pose.position, target)
+                        && !self.walk_obstructed(target, goal)
+                    {
+                        return Some(target);
+                    }
                 }
             }
         }
