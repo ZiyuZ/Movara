@@ -168,6 +168,42 @@ test('switching panels keeps decoded scenery and suspends work for the hidden ca
     expect(released).toEqual(reads)
 })
 
+test('recent views detach off-screen, restore without decoding and evict by decoded size', async () => {
+    const tiles = sceneTiles('scenes/Town.glb', [0, 1, 2, 3].map((i) => ({
+        file: i + '.glb', bounds: [i * 500, 0, i * 500 + 2, 2],
+    })))
+    const visible = new Set<string>()
+    const reads: string[] = [], released: string[] = []
+    const pool = tilePool(tiles, async (path) => {
+        reads.push(path)
+        return path
+    }, (path) => visible.add(path), (path) => {
+        visible.delete(path)
+        released.push(path)
+    }, () => {}, undefined, {
+        maxBytes: 12,
+        hide(path) {
+            visible.delete(path)
+            return path === tiles[3].path ? 16 : 6
+        },
+    })
+    for (const i of [0, 1, 2, 0, 2, 3]) {
+        pool.update(i * 500, 0, 0, 50)
+        await flush()
+        expect([...visible]).toEqual([tiles[i].path])
+    }
+    expect(reads).toEqual(tiles.map((tile) => tile.path))
+    expect(released).toEqual([tiles[1].path])
+    pool.update(0, 0, 900, 50)
+    expect(visible.size).toBe(0)
+    expect(released).toEqual([tiles[1].path, tiles[3].path])
+    pool.update(0, 0, 0, 50)
+    expect([...visible]).toEqual([tiles[0].path])
+    pool.dispose()
+    pool.dispose()
+    expect(released.sort()).toEqual([...reads].sort())
+})
+
 test('streaming follows the lenses, retaining decoded side streets when turning around', async () => {
     const tiles = sceneTiles('scenes/Station.glb', [-160, -10, 150].map((x, i) => ({
         file: i + '.glb', bounds: [x, 0, x + 20, 10],

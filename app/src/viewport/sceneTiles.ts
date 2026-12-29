@@ -38,14 +38,32 @@ export function tilePool<T>(
     release: (tile: T) => void,
     warn: (error: unknown) => void,
     progress?: (ready: number, total: number) => void,
+    reuse?: { maxBytes: number; hide: (model: T) => number },
 ) {
     const loaded = new Map<SceneTile, T>()
     const loading = new Map<SceneTile, AbortController>()
     const failed = new Map<SceneTile, number>()
+    // One recently visited view can be detached from the scene graph. It
+    // consumes no draw slots and has its own decoded-byte eviction limit.
+    const recent = new Map<SceneTile, { model: T; bytes: number }>()
+    let retained = 0
     let queue: SceneTile[] = []
     let warned = false
     let disposed = false
     let idle = false
+    function retire(tile: SceneTile, model: T) {
+        if (!reuse) return release(model)
+        const bytes = reuse.hide(model)
+        if (!(bytes >= 0 && bytes <= reuse.maxBytes)) return release(model)
+        recent.set(tile, { model, bytes })
+        retained += bytes
+        for (const [key, old] of recent) {
+            if (recent.size <= 16 && retained <= reuse.maxBytes) break
+            retained -= old.bytes
+            recent.delete(key)
+            release(old.model)
+        }
+    }
     function publish() {
         if (disposed || idle || !progress) return
         let pending = queue.length
@@ -104,9 +122,19 @@ export function tilePool<T>(
             .sort((a, b) => Number(b.seen) - Number(a.seen) || a.d - b.d)
             .slice(0, 16)
             .map(({ tile }) => tile)
+        // Reclaim before retiring. Swapping two full views should not evict
+        // the one the user is returning to.
+        for (const tile of nearby) {
+            const entry = recent.get(tile)
+            if (!entry) continue
+            retained -= entry.bytes
+            recent.delete(tile)
+            loaded.set(tile, entry.model)
+            show(entry.model)
+        }
         for (const [tile, model] of loaded) {
             if (nearby.includes(tile)) continue
-            release(model)
+            retire(tile, model)
             loaded.delete(tile)
         }
         for (const [tile, controller] of loading) {
@@ -124,7 +152,10 @@ export function tilePool<T>(
         queue = []
         for (const controller of loading.values()) controller.abort()
         for (const model of loaded.values()) release(model)
+        for (const { model } of recent.values()) release(model)
         loaded.clear()
+        recent.clear()
+        retained = 0
         progress?.(0, 0)
     }
     // A hidden street layer still owns its bounded working set. Finish
