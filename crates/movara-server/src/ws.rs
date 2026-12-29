@@ -39,14 +39,24 @@ impl Output {
     }
 }
 
-pub(crate) async fn serve(socket: WebSocket, handle: Handle, role: ClientRole) {
+pub(crate) async fn serve(
+    socket: WebSocket,
+    handle: Handle,
+    role: ClientRole,
+    ego_radius_m: Option<std::num::NonZeroU32>,
+) {
     let id = Uuid::new_v4();
     let (receipts, mut frames) = mpsc::channel(128);
     let (slot, mut latest) = watch::channel(None);
     let output = Output { receipts, slot };
     if handle
         .tx
-        .send(Action::Join { id, role, output })
+        .send(Action::Join {
+            id,
+            role,
+            ego_radius_m,
+            output,
+        })
         .await
         .is_err()
     {

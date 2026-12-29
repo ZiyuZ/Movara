@@ -2,7 +2,7 @@
 use crate::{protocol::*, scenario::InitialState, ws::Output};
 use axum::extract::ws::Utf8Bytes;
 use movara_core::{Command, CompiledMap, ControlMode, Session};
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{collections::HashMap, num::NonZeroU32, sync::Arc, time::Duration};
 use tokio::{
     sync::{mpsc, oneshot, watch},
     time::{self, Instant, MissedTickBehavior},
@@ -43,6 +43,7 @@ pub(crate) enum Action {
     Join {
         id: Uuid,
         role: ClientRole,
+        ego_radius_m: Option<NonZeroU32>,
         output: Output,
     },
     Input {
@@ -65,6 +66,7 @@ struct ReplyTo {
 struct Client {
     loading: bool,
     role: ClientRole,
+    ego_radius_m: Option<NonZeroU32>,
     output: Output,
 }
 
@@ -202,11 +204,17 @@ impl Runtime {
                         self.fault("Critical driver disconnected");
                     }
                 }
-                Some(Action::Join { id, role, output }) => {
+                Some(Action::Join {
+                    id,
+                    role,
+                    ego_radius_m,
+                    output,
+                }) => {
                     self.clients.insert(
                         id,
                         Client {
                             role,
+                            ego_radius_m,
                             output,
                             loading: false,
                         },
@@ -383,7 +391,10 @@ impl Runtime {
                 }
             }
         };
-        let private = reply.map(|r| (r.client, encode(message(r.request_id, result))));
+        let private = reply.and_then(|r| {
+            let client = self.clients.get(&r.client)?;
+            Some((r.client, client.encode(&message(r.request_id, result))))
+        });
         if self.broadcast(message(None, None), private) {
             self.fault("Critical driver output unavailable");
         }
@@ -415,13 +426,25 @@ impl Runtime {
         let replaceable = self.info.mode == Mode::Realtime
             && matches!(&message, ServerMessage::Snapshot { frame, .. }
             if frame.snapshot.events.is_empty() && frame.snapshot.impacts.is_empty());
-        let bytes = encode(message);
+        // A lone lockstep controller only needs its receipt. For observers,
+        // encode once per distinct view and share the actual bytes.
+        let mut full = None;
+        let mut views = HashMap::new();
         let mut critical_lost = false;
         self.clients.retain(|id, c| {
             let sent = match &private {
                 Some((sender, receipt)) if sender == id => c.output.reliable(receipt.clone()),
-                _ if replaceable => c.output.latest(bytes.clone()),
-                _ => c.output.reliable(bytes.clone()),
+                _ => {
+                    let bytes = match c.ego_radius_m {
+                        None => full.get_or_insert_with(|| c.encode(&message)),
+                        Some(radius) => views.entry(radius).or_insert_with(|| c.encode(&message)),
+                    };
+                    if replaceable {
+                        c.output.latest(bytes.clone())
+                    } else {
+                        c.output.reliable(bytes.clone())
+                    }
+                }
             };
             critical_lost |= !sent && c.role == ClientRole::CriticalDriver;
             sent
@@ -446,9 +469,9 @@ impl Runtime {
             return;
         };
         let sent = if matches!(message, ServerMessage::Error { .. }) {
-            client.output.receipt(encode(message))
+            client.output.receipt(client.encode(&message))
         } else {
-            client.output.reliable(encode(message))
+            client.output.reliable(client.encode(&message))
         };
         if !sent {
             let critical = client.role == ClientRole::CriticalDriver;
@@ -460,8 +483,79 @@ impl Runtime {
     }
 }
 
-fn encode(message: ServerMessage<'_>) -> Utf8Bytes {
-    serde_json::to_string(&message)
-        .expect("serializable session frame")
-        .into()
+impl Client {
+    fn encode(&self, message: &ServerMessage<'_>) -> Utf8Bytes {
+        let encode = |msg: &ServerMessage<'_>| {
+            Utf8Bytes::from(serde_json::to_string(msg).expect("serializable session frame"))
+        };
+        let Some(radius) = self.ego_radius_m else {
+            return encode(message);
+        };
+        let frame = match message {
+            ServerMessage::Snapshot { frame, .. }
+            | ServerMessage::Reset { frame, .. }
+            | ServerMessage::Faulted { frame, .. } => frame,
+            ServerMessage::Error { .. } => return encode(message),
+        };
+        let Some(ref frame) = around_ego(frame, radius) else {
+            return encode(message);
+        };
+        encode(&match message {
+            ServerMessage::Snapshot {
+                request_id, result, ..
+            } => ServerMessage::Snapshot {
+                request_id: *request_id,
+                result: result.clone(),
+                frame,
+            },
+            ServerMessage::Reset { request_id, .. } => ServerMessage::Reset {
+                request_id: *request_id,
+                frame,
+            },
+            ServerMessage::Faulted { reason, .. } => ServerMessage::Faulted { reason, frame },
+            ServerMessage::Error { .. } => unreachable!(),
+        })
+    }
+}
+
+/// Preserve the canonical frame, global events and signal state. A session
+/// without a selected ego must provide the full roster for initial selection.
+fn around_ego(frame: &Frame, radius: NonZeroU32) -> Option<Frame> {
+    let s = &frame.snapshot;
+    let id = frame.info.ego_entity_id?;
+    let ego = s
+        .entities
+        .binary_search_by_key(&id, |entity| entity.id)
+        .ok()?;
+    let center = s.entities[ego].pose.position;
+    let r2 = f64::from(radius.get()).powi(2);
+    let entities = s
+        .entities
+        .iter()
+        .filter(|entity| {
+            let p = entity.pose.position;
+            (p.x - center.x).powi(2) + (p.y - center.y).powi(2) <= r2
+        })
+        .cloned()
+        .collect();
+    Some(Frame {
+        info: frame.info.clone(),
+        snapshot: movara_core::WorldSnapshot {
+            entities,
+            event_statuses: s.event_statuses.clone(),
+            events: s.events.clone(),
+            tick: s.tick,
+            sim_time: s.sim_time,
+            state_version: s.state_version,
+            signals: s.signals,
+            junction_signals: s.junction_signals.clone(),
+            signal_controller: s.signal_controller,
+            active_contacts: s.active_contacts.clone(),
+            static_contact: s.static_contact,
+            impacts: s.impacts.clone(),
+            walking_policy: s.walking_policy,
+            environment: s.environment,
+            hazards: s.hazards.clone(),
+        },
+    })
 }

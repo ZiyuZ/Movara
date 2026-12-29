@@ -92,6 +92,75 @@ const XODR: &str = r#"<OpenDRIVE><header revMajor="1" revMinor="8"/>
         </road></OpenDRIVE>"#;
 
 #[tokio::test]
+async fn ego_radius_follows_selection_without_changing_the_shared_world() {
+    let api = host().await;
+    let client = reqwest::Client::new();
+    let project = http(
+        client
+            .post(format!("{api}/projects"))
+            .json(&json!({"xodr":XODR})),
+    )
+    .await;
+    let config = WorldConfig {
+        target_vehicle_count: 3,
+        target_pedestrian_count: Some(4),
+        target_cyclist_count: Some(0),
+        ..Default::default()
+    };
+    let start = http(client.post(format!("{api}/sessions")).json(&json!({
+        "project_id":project["project_id"],"scenario":{"world":config}
+    })))
+    .await;
+    let url = format!("{api}/sessions/{}", start["session_id"].as_str().unwrap());
+    let mut controller = connect(&url, "controller&ego_radius_m=1").await;
+    let mut observer = connect(&url, "observer").await;
+    let mut scoped = connect(&url, "observer&ego_radius_m=1").await;
+    let full = snapshot(&start);
+    assert_eq!(snapshot(&read(&mut observer).await), full);
+    let initial = snapshot(&read(&mut controller).await);
+    assert_eq!(snapshot(&read(&mut scoped).await), initial);
+    if start["ego_entity_id"].is_null() {
+        assert_eq!(initial, full);
+    }
+    let id = full
+        .entities
+        .iter()
+        .find(|e| e.kind == EntityKind::BackgroundVehicle)
+        .unwrap()
+        .id;
+    let cmd = Command::SetEgoControlMode {
+        entity_id: id,
+        mode: ControlMode::ExternalControl,
+    };
+    let run_id = start["run_id"].clone();
+    for input in [
+        json!({"type":"SubmitCommand","run_id":run_id,"command":cmd}),
+        json!({"type":"Step","run_id":run_id}),
+        json!({"type":"Step","run_id":run_id}),
+    ] {
+        let reply = request(&mut controller, input).await;
+        let near = snapshot(&reply);
+        let all = snapshot(&read(&mut observer).await);
+        let limited = read(&mut scoped).await;
+        assert!(limited.get("result").is_none());
+        assert_eq!(snapshot(&limited), near);
+        assert_eq!(all.entities.len(), full.entities.len());
+        assert_eq!(near.entities.len(), 1);
+        assert_eq!(near.entities[0].id, id);
+        let mut expected = all;
+        expected.entities.retain(|e| e.id == id);
+        assert_eq!(near, expected);
+    }
+    let current = request(&mut scoped, json!({"type":"GetSnapshot"})).await;
+    assert_eq!(snapshot(&current).entities.len(), 1);
+    let restored = request(&mut controller, json!({"type":"Reset","run_id":run_id})).await;
+    assert_eq!(restored["type"], "Reset");
+    assert_eq!(snapshot(&restored), initial);
+    assert_eq!(snapshot(&read(&mut scoped).await), initial);
+    assert_eq!(snapshot(&read(&mut observer).await), full);
+}
+
+#[tokio::test]
 async fn independent_worlds_and_ws_reset_replay_full_snapshots() {
     let api = host().await;
     let http_client = reqwest::Client::new();

@@ -492,6 +492,8 @@ async fn close(State(host): State<Host>, Path(id): Path<Uuid>) -> Result<StatusC
 #[derive(Deserialize)]
 struct ClientQuery {
     role: ClientRole,
+    /// Limit this socket's entity stream to a horizontal radius around the ego.
+    ego_radius_m: Option<std::num::NonZeroU32>,
 }
 
 async fn upgrade(
@@ -503,7 +505,7 @@ async fn upgrade(
     let handle = host.session(id).await?;
     Ok(ws
         .protocols([ws::VIEWPORT_PROTOCOL])
-        .on_upgrade(move |socket| ws::serve(socket, handle, query.role)))
+        .on_upgrade(move |socket| ws::serve(socket, handle, query.role, query.ego_radius_m)))
 }
 
 async fn session_view(
