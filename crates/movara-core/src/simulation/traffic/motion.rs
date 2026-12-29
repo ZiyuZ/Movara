@@ -589,6 +589,7 @@ impl World {
             paths,
             leaving,
             trip_events,
+            signal_passages: Vec::new(),
             despawned_count,
             rng,
             cyclist_rng,

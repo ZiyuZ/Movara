@@ -457,6 +457,7 @@ impl World {
                 cyclist_spawn_slots,
                 cyclist_target,
                 trip_events: Vec::new(),
+                signal_passages: Vec::new(),
                 native_drivers: Default::default(),
                 entry_rng: DeterministicRng::from_seed_and_entity(seed, u64::MAX - 4),
                 total_spawned,

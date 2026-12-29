@@ -81,6 +81,7 @@ pub(super) struct TrafficState {
     pub(super) cyclist_spawn_slots: Vec<(usize, f64)>,
     pub(super) cyclist_target: usize,
     pub(super) trip_events: Vec<TripEvent>,
+    pub(super) signal_passages: Vec<SignalPassage>,
     pub(super) native_drivers: std::collections::BTreeMap<u64, native::Driver>,
     pub(super) entry_rng: DeterministicRng,
     pub(super) total_spawned: u64,

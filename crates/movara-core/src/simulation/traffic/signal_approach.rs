@@ -1,8 +1,62 @@
 //! Stop targets, physical stripes, observed indications and junction reservation rules.
 use super::*;
-use crate::simulation::native::Frame;
+use crate::simulation::{
+    SignalPassage,
+    native::{Driver, Frame},
+};
 
 impl World {
+    // Trace the resolved path before retiring vehicles at open boundaries.
+    // A contact may have shortened the driver's proposed movement.
+    pub(super) fn settle_driver(
+        &self,
+        vehicle: &mut Vehicle,
+        path: &DrivenPath,
+        driver: &mut Driver,
+        passages: &mut Vec<SignalPassage>,
+    ) {
+        let length = vehicle.dimensions(self.config).0;
+        let Some(decision) = vehicle.longitudinal_step.as_mut() else {
+            return;
+        };
+        let Some(step) = decision.native_driver.as_mut() else {
+            return;
+        };
+        driver.finish(step);
+        driver.green_entry = driver.green_entry.filter(|&i| i == vehicle.lane_index);
+        let travel = step.travel_m;
+        let mut left = travel;
+        for &(index, start, end) in &path.segments {
+            let lane = &self.map.network.driving_lanes[index];
+            let line = self.signal_line(lane, length);
+            if start <= line
+                && line < end.min(start + left)
+                && let Some(color) = aspect(lane, &self.signals.controller)
+            {
+                let travel_m = travel - left + (line - start);
+                if color == SignalColor::Green {
+                    driver.green_entry = (index == vehicle.lane_index).then_some(index);
+                } else {
+                    let native = decision.native_driver.as_mut().expect("native driver step");
+                    native.crossed_stop_line = true;
+                    native.crossing_travel_m.get_or_insert(travel_m);
+                }
+                passages.push(SignalPassage {
+                    vehicle: vehicle.id,
+                    lane_index: index,
+                    color,
+                    travel_m,
+                    end_speed_mps: vehicle.speed,
+                    step: *decision,
+                });
+            }
+            left -= (end - start).max(0.);
+            if left <= 0. {
+                break;
+            }
+        }
+    }
+
     pub(in crate::simulation) fn signal_line(&self, lane: &DirectedLane, length: f64) -> f64 {
         self.signals.lane_signs[lane.index]
             .stop_edge
@@ -58,8 +112,9 @@ pub(super) struct SignalPosition {
 
 impl SignalPosition {
     pub fn occupies(&self, speed: f64, dt: f64, granted: bool) -> bool {
-        (!self.stopping || speed > 0.15)
-            && committed_to_cross(self.distance, self.overhang, speed, dt, self.color, granted)
+        (self.clearing && self.restricted)
+            || ((!self.stopping || speed > 0.15)
+                && committed_to_cross(self.distance, self.overhang, speed, dt, self.color, granted))
     }
 }
 
@@ -88,7 +143,17 @@ impl World {
                         .native_driver
                         .is_some_and(|n| n.crossed_stop_line || step.stop_distance_m == Some(0.))
             });
-        let clearing = !stopping && past_signal_line(overhang, vehicle.speed * dt, color);
+        // Even a few centimetres of lawful progress at walking speed
+        // matter. Spawned or externally placed cars may have no history.
+        let entered_on_green = restricted
+            && overhang > 0.
+            && self
+                .traffic
+                .native_drivers
+                .get(&vehicle.id)
+                .is_some_and(|d| d.green_entry == Some(lane.index));
+        let clearing = entered_on_green
+            || (!stopping && past_signal_line(overhang, vehicle.speed * dt, color));
         SignalPosition {
             target,
             distance,
@@ -124,39 +189,51 @@ pub(super) fn committed_to_cross(
             || past_signal_line(overhang, speed * dt, color))
 }
 
-/// Estimate progress at normal launch power. Include a margin for reading the
-/// countdown and for queues that move off more slowly than a single car.
-pub(super) fn stopping_for_countdown(
-    left: f64,
-    distance: f64,
-    speed: f64,
-    cruise: f64,
-    acceleration: f64,
-    braking: f64,
-    dt: f64,
-) -> bool {
-    if distance <= 0. {
-        return false;
-    }
-    let t = (left - 0.8).max(0.);
-    let accel = 0.65 * acceleration;
-    let launch = t.min((cruise - speed).max(0.) / accel.max(1e-6));
-    let reach = speed * t + accel * launch * (t - 0.5 * launch);
-    if distance <= reach {
-        return false;
-    }
-    // Avoid reacting to the margin itself by emergency braking at the
-    // line if coasting will clear it before the displayed green ends.
-    let comfortable = speed * (0.35 + speed / (2. * braking.max(0.1)));
-    let coasting = speed.min(cruise) * (left - dt - 0.08);
-    !(distance < comfortable && coasting > distance + 0.35)
-}
-
 pub(super) struct ApproachSpeed {
+    pub current: f64,
     pub cruise: f64,
     pub acceleration: f64,
     pub braking: f64,
+    pub applied: f64,
+    pub leader_room: f64,
+    pub leader_speed: f64,
     pub dt: f64,
+}
+
+impl ApproachSpeed {
+    pub(super) fn stopping_for_countdown(&self, left: f64, distance: f64) -> bool {
+        if distance <= 0. {
+            return false;
+        }
+        // Estimate ordinary progress with a margin for a queue moving off.
+        let t = (left - 0.8).max(0.);
+        let accel = 0.65 * self.acceleration;
+        let launch = t.min((self.cruise - self.current).max(0.) / accel.max(1e-6));
+        let reach = self.current * t + accel * launch * (t - 0.5 * launch);
+        if distance <= reach {
+            return false;
+        }
+        // Avoid emergency braking solely for the reading margin when
+        // rolling across before the end of green is still feasible.
+        let comfortable = self.current * (0.35 + self.current / (2. * self.braking.max(0.1)));
+        if distance >= comfortable {
+            return true;
+        }
+        // A slowing queue can consume the apparent time advantage. Do
+        // not assume the driver will release the brakes and close the
+        // headway just to make the light. Stop projecting deceleration
+        // once the two vehicles would be moving at the same speed.
+        let speed = self.current.min(self.cruise);
+        let closing = speed - self.leader_speed;
+        let t = (left - self.dt - 0.08).max(0.);
+        let slowing = if self.applied > 0. && closing > 0. && closing * left > self.leader_room {
+            t.min(closing / self.applied)
+        } else {
+            0.
+        };
+        let roll = speed * t - self.applied * slowing * (t - 0.5 * slowing);
+        roll <= distance + 0.35
+    }
 }
 
 pub(super) struct SignalDecision {
@@ -174,12 +251,6 @@ impl World {
         speed: ApproachSpeed,
         exception: bool,
     ) -> SignalDecision {
-        let ApproachSpeed {
-            cruise,
-            acceleration,
-            braking,
-            dt,
-        } = speed;
         let lane = &self.map.network.driving_lanes[vehicle.lane_index];
         let length = vehicle.dimensions(self.config).0;
         let station = vehicle.s_along_lane;
@@ -190,23 +261,16 @@ impl World {
                         .max(0.)
                 })
         };
-        let position = self.signal_position(vehicle, lane, 0., signals, dt);
+        let position = self.signal_position(vehicle, lane, 0., signals, speed.dt);
         let pass_signal = exception || position.clearing;
         let approach_stop = |lane: &DirectedLane, offset: f64| {
             light_stop(lane)
                 .or_else(|| {
                     let left = view?.green_time(lane, self.scenario.event_time)?;
                     let distance = offset + self.signal_line(lane, length) - station;
-                    stopping_for_countdown(
-                        left,
-                        distance,
-                        vehicle.speed,
-                        cruise,
-                        acceleration,
-                        braking,
-                        dt,
-                    )
-                    .then(|| self.signal_stop(lane, length))
+                    speed
+                        .stopping_for_countdown(left, distance)
+                        .then(|| self.signal_stop(lane, length))
                 })
                 .map(|s| s + offset)
         };

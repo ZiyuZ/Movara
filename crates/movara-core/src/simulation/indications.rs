@@ -138,6 +138,20 @@ impl World {
     }
 }
 
+/// A native motor vehicle's front bumper passed a signal stripe on its
+/// executed path. Keep the decision even if the vehicle left the network
+/// in the same step. Indication and lane refer to the stripe, not the exit.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct SignalPassage {
+    pub vehicle: u64,
+    pub lane_index: usize,
+    pub color: crate::SignalColor,
+    /// Distance from the start of this step to the stripe.
+    pub travel_m: f64,
+    pub end_speed_mps: f64,
+    pub step: LongitudinalStep,
+}
+
 /// Indices refer to the compiled road network shared by the trial and view.
 /// A missing entry means the lane or crossing has no signal assignment.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -147,6 +161,11 @@ pub struct SignalIndications {
     pub rules: Vec<(usize, Option<TrafficSign>, Option<TrafficSign>)>,
 }
 impl World {
+    /// All stop-line passages in the last completed step, including green.
+    pub fn signal_passages(&self) -> &[SignalPassage] {
+        &self.traffic.signal_passages
+    }
+
     pub fn signal_indications(&self) -> SignalIndications {
         let lanes = self
             .map

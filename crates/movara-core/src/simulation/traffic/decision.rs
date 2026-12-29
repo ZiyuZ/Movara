@@ -190,9 +190,19 @@ impl World {
             signals,
             view,
             ApproachSpeed {
+                current: vehicle.speed,
                 cruise,
                 acceleration: parameters.max_accel,
                 braking,
+                applied: driver.as_ref().map_or(0., |d| {
+                    d.config(self)
+                        .braking
+                        .deceleration(vehicle.brake_fraction, friction)
+                }),
+                leader_room: nearest_gap
+                    - parameters.min_gap_m
+                    - vehicle.speed * parameters.time_headway_s,
+                leader_speed: nearest.1,
                 dt,
             },
             (rtor_permitted && model != TrafficModelPreset::CarlaTm) || rush_light,

@@ -158,6 +158,7 @@ struct ProposedMotion {
     paths: BTreeMap<u64, DrivenPath>,
     leaving: HashSet<u64>,
     trip_events: Vec<super::TripEvent>,
+    signal_passages: Vec<super::SignalPassage>,
     despawned_count: usize,
     rng: DeterministicRng,
     cyclist_rng: DeterministicRng,

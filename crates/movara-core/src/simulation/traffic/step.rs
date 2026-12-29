@@ -89,6 +89,7 @@ impl World {
         self.contacts.last_impacts = contacts.impacts;
         self.contacts.static_stops = contacts.static_stops;
         self.traffic.trip_events = motion.trip_events;
+        self.traffic.signal_passages = motion.signal_passages;
         self.traffic.entry_rng = entry_rng;
         self.signals.controller = signals;
         self.traffic.rng = rng;
@@ -175,41 +176,17 @@ impl World {
             drivers,
             leaving,
             trip_events,
+            signal_passages,
             occupants,
             despawned_count,
             ..
         } = motion;
         let contacts = self.resolve_impacts(vehicles, cyclists, pedestrians, paths, dt, samples)?;
         for vehicle in vehicles.iter_mut() {
-            let length = vehicle.dimensions(self.config).0;
-            if let Some(step) = vehicle
-                .longitudinal_step
-                .as_mut()
-                .and_then(|step| step.native_driver.as_mut())
-                && let Some(path) = paths.get(&vehicle.id)
+            if let Some(path) = paths.get(&vehicle.id)
+                && let Some(driver) = drivers.get_mut(&vehicle.id)
             {
-                drivers
-                    .get_mut(&vehicle.id)
-                    .expect("active native driver")
-                    .finish(step);
-                let mut left = step.travel_m;
-                for &(lane, start, end) in &path.segments {
-                    let lane = &self.map.network.driving_lanes[lane];
-                    // A missed clearance target alone is not a crossing.
-                    let line = self.signal_line(lane, length);
-                    if red_or_yellow(lane, &self.signals.controller)
-                        && start <= line
-                        && line < end.min(start + left)
-                    {
-                        step.crossed_stop_line = true;
-                        step.crossing_travel_m
-                            .get_or_insert(step.travel_m - left + line - start);
-                    }
-                    left -= (end - start).max(0.0);
-                    if left <= 0.0 {
-                        break;
-                    }
-                }
+                self.settle_driver(vehicle, path, driver, signal_passages);
             }
         }
         leaving.retain(|id| !contacts.static_stops.contains_key(id));

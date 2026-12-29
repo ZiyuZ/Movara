@@ -34,7 +34,7 @@ pub use world::{EgoControl, TurnSignal, World};
 
 pub use braking::BrakeConfig;
 pub use impacts::ContactImpact;
-pub use indications::SignalIndications;
+pub use indications::{SignalIndications, SignalPassage};
 pub use native::{
     LongitudinalCause, NativeDriverConfig, NativeDriverObservation, NativeDriverStep,
 };

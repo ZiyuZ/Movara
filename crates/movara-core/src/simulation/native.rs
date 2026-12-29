@@ -301,6 +301,8 @@ pub(super) struct Driver {
     sequence: u64,
     episode: Option<BrakeEpisode>,
     emergency: Option<(StopReason, u64)>,
+    // Front bumper admitted on green, centre still on the same approach.
+    pub green_entry: Option<usize>,
 }
 
 #[derive(Debug, Clone, Copy)]
