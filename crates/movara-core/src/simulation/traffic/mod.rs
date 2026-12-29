@@ -1,6 +1,8 @@
 //! Vehicle spawning, longitudinal traffic stepping, and swept collision filtering.
 mod admission;
 mod clearance;
+#[cfg(test)]
+mod countdown_tests;
 mod decision;
 mod motion;
 mod planning;

@@ -462,7 +462,7 @@ impl StaticIndex {
                 start: xyz(p),
                 end: None,
                 width: 0.24,
-                height: 7.05,
+                height: 7.32,
             });
         let post = |p, width, height| StaticObject {
             kind: StaticKind::Pole,
@@ -485,13 +485,13 @@ impl StaticIndex {
                     if s.z_offset > 0. { s.z_offset } else { height },
                 ))
             });
-            let cycles = sites.cycle.values().map(|&p| post(p, 0.116, 3.28));
+            let cycles = sites.cycle.values().map(|&p| post(p, 0.116, 3.48));
             let walks = sites
                 .crossings
                 .values()
                 .flatten()
                 .flatten()
-                .map(|&p| post(p, 0.098, 2.35));
+                .map(|&p| post(p, 0.098, 2.45));
             signs.chain(cycles).chain(walks)
         });
         Self::from_objects(

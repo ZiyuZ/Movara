@@ -128,7 +128,7 @@ export function TimingFields({
     const field = (
         key: Exclude<
             keyof JunctionTiming,
-            'stages' | 'phase_order' | 'phasing_scheme' | 'right_turn_on_red'
+            'stages' | 'phase_order' | 'phasing_scheme' | 'right_turn_on_red' | 'countdown'
         >,
         label: string,
         min: number,

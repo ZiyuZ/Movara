@@ -163,6 +163,10 @@ impl ApproachDirection {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct JunctionTiming {
+    /// A visible two-digit display for fixed two-phase or protected-left plans.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub countdown: Option<bool>,
     pub min_green_s: f64,
     pub ns_green_s: f64,
     pub ew_green_s: f64,
@@ -184,6 +188,7 @@ pub struct JunctionTiming {
 impl Default for JunctionTiming {
     fn default() -> Self {
         Self {
+            countdown: None,
             min_green_s: 4.0,
             ns_green_s: 14.0,
             ew_green_s: 14.0,
@@ -1231,6 +1236,30 @@ impl JunctionSignalController {
                         && (stage.through.contains(&true) || stage.left.contains(&true))
                 })
         })
+    }
+
+    /// Only a scheduled green with a real countdown is predictable.
+    /// Actuated phases can change after the last sensor sample.
+    pub(crate) fn displayed_green_s(&self, lane: &crate::DirectedLane) -> Option<f64> {
+        let id = lane.signal_junction_id?;
+        let group = lane.signal_group?;
+        let state = self.junctions.get(&id)?;
+        if state.timing.countdown != Some(true)
+            || !matches!(
+                self.config.strategy,
+                SignalControlStrategy::FixedTime | SignalControlStrategy::GreenWave
+            )
+            || !matches!(
+                state.timing.phasing_scheme,
+                PhasingScheme::TwoPhase | PhasingScheme::ProtectedLeft
+            )
+            || state.override_mode != JunctionSignalOverride::Auto
+            || self.group_override(group).is_some()
+            || self.lane_color(id, group, lane) != SignalColor::Green
+        {
+            return None;
+        }
+        self.remaining_s(id).filter(|&t| t <= 99.)
     }
 
     pub(crate) fn remaining_s(&self, junction_id: u64) -> Option<f64> {

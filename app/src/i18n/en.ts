@@ -477,6 +477,8 @@ export const en = {
     'Reaction time': 'Reaction time',
     'Queue explanation': 'After green, stopped followers wait for the leader to move. Standard drivers add 0.4 s, other styles 0.25–0.65 s. At zero, following and acceleration limits still apply. CARLA TM uses its own rules.',
     'Right on red': 'Right on red',
+    'Signal countdown': 'Signal countdown',
+    'Signal countdown help': 'Show a timer on fixed-time signals. Movara drivers who see the countdown can slow down before green ends.',
     'Signal preview help': 'Select an interval and drag its duration. Yellow and all-red times each apply across the cycle. Offset sets the initial phase.',
     'Copy timing': 'Copy timing',
     'Source junction': 'Source junction',

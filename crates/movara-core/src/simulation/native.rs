@@ -105,6 +105,9 @@ pub(super) struct Frame {
     pub crashes: Vec<u64>,
     pub ego: Option<Vehicle>,
     red: BTreeSet<usize>,
+    // Absolute times observed at visible countdown displays. Delayed
+    // drivers receive the same readings through their normal sensor queue.
+    green_until: BTreeMap<usize, f64>,
     pub nearby: Vec<super::lateral::Body>,
     pub lane_views: Vec<super::lane_change::LaneView>,
     /// Last real sample for temporarily obscured actors, in sensor time.
@@ -121,6 +124,12 @@ impl Frame {
 
     pub fn red_or_yellow(&self, lane: &DirectedLane) -> bool {
         self.red.contains(&lane.index)
+    }
+
+    pub(super) fn green_time(&self, lane: &DirectedLane, now: f64) -> Option<f64> {
+        self.green_until
+            .get(&lane.index)
+            .map(|end| (end - now).max(0.))
     }
 
     // Continue a previously observed track briefly if its estimated location
@@ -526,9 +535,12 @@ impl Driver {
                 if world.map.signal_samples[i]
                     .iter()
                     .any(|&point| vision.can_observe(point, None))
-                    && red_or_yellow(target, &world.signals.controller)
                 {
-                    frame.red.insert(i);
+                    if red_or_yellow(target, &world.signals.controller) {
+                        frame.red.insert(i);
+                    } else if let Some(time) = world.signals.controller.displayed_green_s(target) {
+                        frame.green_until.insert(i, now + time);
+                    }
                 }
             }
             let previous = self.pending.back().unwrap_or(&self.frame);

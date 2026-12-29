@@ -26,7 +26,7 @@ pub struct SignalMast {
     pub head_height: f64,
     /// Distance above the reference point to the soffit. Zero for a pole.
     pub suspension: f64,
-    /// Additional near-side beam when the main bank is obscured by a low deck.
+    /// Near-side beam for a distant main bank or an obstruction by a low deck.
     /// Both banks use the original lane bindings and phase.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
@@ -260,9 +260,10 @@ fn repeater_site(
         .iter()
         .filter(|r| r.top > m.position.z + 3.5 && !r.sidewalk && r.near(m.position, span + 20.))
         .collect();
-    if decks.is_empty() {
-        return None;
-    }
+    // Leave approximately 60 m of approach visible within the standard
+    // driver's 120 m range. At 60 km/h that allows one second to react
+    // and a 3.3 m/s² stop. Always check the actual near-side support.
+    let distant = span > 60.;
     let overhead = |p: Vec3, limit: f64| {
         decks.iter().any(|r| {
             r.near(p, 0.)
@@ -271,21 +272,22 @@ fn repeater_site(
                     .is_some_and(|v| v.z > p.z + 3.5 && v.z < limit)
         })
     };
-    let hidden = m.approach_lanes.iter().any(|lane| {
-        let p = lane.position;
-        let distance = delta(mast.position.xy(), p.xy()).dot(axis);
-        let eye = p.z + 1.3;
-        let lens = mast.position.z + mast.head_height + 0.45;
-        (0..distance.ceil() as i32).step_by(2).any(|d| {
-            let d = d as f64;
-            let height = eye + (lens - eye) * ((80. + d) / (80. + distance));
-            overhead(
-                Vec3::new(p.x + axis.x * d, p.y + axis.y * d, p.z),
-                height + 2.65,
-            )
-        })
-    });
-    if !hidden {
+    let hidden = !decks.is_empty()
+        && m.approach_lanes.iter().any(|lane| {
+            let p = lane.position;
+            let distance = delta(mast.position.xy(), p.xy()).dot(axis);
+            let eye = p.z + 1.3;
+            let lens = mast.position.z + mast.head_height + 0.45;
+            (0..distance.ceil() as i32).step_by(2).any(|d| {
+                let d = d as f64;
+                let height = eye + (lens - eye) * ((80. + d) / (80. + distance));
+                overhead(
+                    Vec3::new(p.x + axis.x * d, p.y + axis.y * d, p.z),
+                    height + 2.65,
+                )
+            })
+        });
+    if !distant && !hidden {
         return None;
     }
     let across = Vec2::new(axis.y, -axis.x);
@@ -396,7 +398,7 @@ impl NetworkView {
                             .iter()
                             .filter_map(|r| r.surface.ground(p))
                             .map(|q| q.z - site.z)
-                            .filter(|z| (8.7..18.).contains(z))
+                            .filter(|z| (9.0..18.).contains(z))
                             .min_by(f64::total_cmp)?;
                         if (z - *height.get_or_insert(z)).abs() > 0.2 {
                             return None;
@@ -432,7 +434,8 @@ impl NetworkView {
             };
             self.signals[i].mast = Some(SignalMast {
                 position,
-                head_height: 6.05,
+                // The largest backboard extends 0.795 m below its centre.
+                head_height: 6.32,
                 suspension,
                 repeater: None,
             });
@@ -593,7 +596,7 @@ mod tests {
         for lane in &signal.approach_lanes {
             let p = signal.overhead_head(lane.lane_index).unwrap();
             assert_eq!(p.y, lane.position.y);
-            assert_eq!(p.z, 6.18);
+            assert!((p.z - 6.45).abs() < 1e-9);
             assert_eq!(p.x, pole.x);
             assert_eq!(lane.position.x, 50.);
         }
@@ -601,6 +604,25 @@ mod tests {
         let mut mounted = approach(5.35);
         mounted.place_signal_masts();
         assert!(mounted.signals[0].mast.is_none());
+    }
+
+    #[test]
+    fn wide_intersection_repeats_the_same_lanes_before_the_stop_line() {
+        let mut v = approach(0.);
+        let signal = &mut v.signals[0];
+        signal.position.x = 17.;
+        for lane in &mut signal.approach_lanes {
+            lane.position.x = 17.;
+        }
+        v.junction_centers.insert(5, Vec3::new(58., 0., 0.));
+        v.place_signal_masts();
+        let signal = &v.signals[0];
+        for lane in &signal.approach_lanes {
+            let head = signal.repeater_head(lane.lane_index).unwrap();
+            assert!(head.x <= 17.5 && head.x >= 5.);
+            assert_eq!(head.y, lane.position.y);
+            assert!(signal.overhead_head(lane.lane_index).unwrap().x > 77.);
+        }
     }
 
     #[test]
@@ -627,7 +649,7 @@ mod tests {
                     let head = signal.repeater_head(lane.lane_index).unwrap();
                     assert_eq!(head.y, lane.position.y);
                     assert_eq!(head.x, pole.x);
-                    assert_eq!(head.z, 6.18);
+                    assert!((head.z - 6.45).abs() < 1e-9);
                     assert!(signal.overhead_head(lane.lane_index).unwrap().x > 75.);
                 }
             }

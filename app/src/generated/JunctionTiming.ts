@@ -3,7 +3,11 @@ import type { PhaseOrder } from "./PhaseOrder";
 import type { PhasingScheme } from "./PhasingScheme";
 import type { SignalStage } from "./SignalStage";
 
-export type JunctionTiming = { min_green_s: number, ns_green_s: number, ew_green_s: number, yellow_s: number, all_red_s: number, offset_s: number, phasing_scheme: PhasingScheme,
+export type JunctionTiming = {
+/**
+ * A visible two-digit display for fixed two-phase or protected-left plans.
+ */
+countdown?: boolean, min_green_s: number, ns_green_s: number, ew_green_s: number, yellow_s: number, all_red_s: number, offset_s: number, phasing_scheme: PhasingScheme,
 /**
  * Each green occurs once. Yellow and clearance intervals are implicit.
  */

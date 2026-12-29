@@ -115,6 +115,20 @@ export function SignalInspector({ data, id, timing }: Props) {
                 disabled={pending}
             />
             <Coordination data={data} id={id} />
+            {(timing.phasing_scheme === 'TwoPhase' || timing.phasing_scheme === 'ProtectedLeft') && (
+                <label>
+                    <span className="inline-flex items-center gap-1">
+                        {t('Signal countdown')}
+                        <HelpTip label={t('Signal countdown help')} />
+                    </span>
+                    <Switch
+                        size="sm"
+                        disabled={pending}
+                        checked={timing.countdown ?? false}
+                        onCheckedChange={(countdown) => patch({ countdown })}
+                    />
+                </label>
+            )}
             <label>
                 <span className="inline-flex items-center gap-1">
                     {t('Right on red')}

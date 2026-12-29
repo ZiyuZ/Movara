@@ -478,6 +478,8 @@ export const zh = {
     'Reaction time': '反应时间',
     'Queue explanation': '信号放行后，后车等前车起步再计时。标准驾驶员默认等 0.4 秒，其他风格为 0.25–0.65 秒。关闭等待仍保留跟驰和加速度限制。CARLA TM 使用独立规则。',
     'Right on red': '红灯允许右转',
+    'Signal countdown': '信号灯倒计时',
+    'Signal countdown help': '在固定配时的路口显示倒计时。能看到倒计时的 Movara 驾驶员会判断剩余时间，提前减速。',
     'Signal preview help': '点选灯段后拖动时长数字调整配时。黄灯与全红时长各自全周期共用。偏移量决定仿真开始时的灯色。',
     'Copy timing': '复制配时',
     'Source junction': '来源路口',

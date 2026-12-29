@@ -451,6 +451,22 @@ impl World {
             (rtor_permitted && model != TrafficModelPreset::CarlaTm) || rush_light || past_line;
         let mut stop_line = if pass_signal { None } else { light_stop(lane) };
         let mut line_reason = StopReason::Signal;
+        if !pass_signal
+            && stop_line.is_none()
+            && let Some(left) = view.and_then(|v| v.green_time(lane, self.scenario.event_time))
+        {
+            // Read the display as an approaching driver. Do not speed up
+            // to beat the light. Allow a stopped queue to accelerate, and
+            // keep a small margin for reading and timing uncertainty.
+            let distance = self.signal_line(lane, length) - station;
+            let t = (left - 0.35).max(0.);
+            let accel = parameters.max_accel;
+            let launch = t.min((cruise - original.speed).max(0.) / accel.max(1e-6));
+            let reach = original.speed * t + accel * launch * (t - 0.5 * launch);
+            if distance > reach && distance > 0. {
+                stop_line = Some(self.signal_stop(lane, length));
+            }
+        }
         // Only react to a downstream signal observed by this driver.
         if view.is_some() && stop_line.is_none() {
             stop_line = self

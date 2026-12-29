@@ -117,6 +117,9 @@ test('red counts remaining greens, yellows and clearances in the programmed orde
         },
     } as JunctionSignalSnapshot
     expect(lampSeconds(j, 'NorthSouth', false, 'Green')).toBe(3)
+    j.timing.countdown = false
+    expect(lampSeconds(j, 'NorthSouth', false, 'Green')).toBeUndefined()
+    j.timing.countdown = true
     expect(lampSeconds(j, 'NorthSouth', true, 'Red')).toBe(7)
     expect(lampSeconds(j, 'EastWest', false, 'Red')).toBe(22)
     j.timing.phase_order = [

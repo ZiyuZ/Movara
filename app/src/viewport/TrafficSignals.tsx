@@ -4,7 +4,7 @@ import { cycleHeads, mastSite, poleSites, type SignalStyle } from './signalSites
 import { signMount, signProfile, signPrint, signTray } from './streetSigns'
 import type { BufferGeometry } from 'three'
 import { initInstanceColors } from './instanceColors'
-import { useLayoutEffect, useMemo, useRef, type ReactNode } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { Color, DoubleSide, InstancedMesh, Object3D, Shape, Vector3, type Matrix4 } from 'three'
 import { staticFace, type SignFace } from './signFaces'
@@ -116,8 +116,8 @@ for (const [x, y] of [[-0.14, 0.84], [-0.14, 0.28], [0.9, 0.28], [0.9, -0.28], [
     arrow.lineTo(x, y)
 arrow.closePath()
 
-function equipment(props: MapProps, fixtures: Fixture[], style?: SignalStyle, detailed = true) {
-    const local = style?.countdowns
+function equipment(props: MapProps, fixtures: Fixture[], overrides: Map<number, boolean>, style?: SignalStyle, detailed = true) {
+    const equipped = (id?: number) => (id != null ? overrides.get(id) : undefined) ?? style?.countdowns
     const poles: Instance[] = [],
         boxes: Instance[] = [],
         visors: Instance[] = [],
@@ -190,7 +190,9 @@ function equipment(props: MapProps, fixtures: Fixture[], style?: SignalStyle, de
                         const j = snap?.junction_signals.find((j) => j.junction_id === id)
                         const c = color(snap)
                         lit = c ? colors[c] : off
-                        mask = j && c ? digitMask(lampSeconds(j, group, left, c)) : 0
+                        const strategy = snap?.signal_controller?.strategy
+                        const scheduled = !strategy || strategy === 'FixedTime' || strategy === 'GreenWave'
+                        mask = scheduled && j && c ? digitMask(lampSeconds(j, group, left, c)) : 0
                     }
                     return mask & bit ? lit : off
                 }
@@ -206,6 +208,7 @@ function equipment(props: MapProps, fixtures: Fixture[], style?: SignalStyle, de
         k: number,
         lane?: import('@/generated').SignalLane,
     ) {
+        const local = style?.country === 'CN' || equipped(f.id)
         if (local && detailed) {
             add(panels, x, h, 0.01, 0.60 * k, 1.42 * k, 0.06)
             add(boxes, x, h, 0.05, 0.56 * k, 1.38 * k, 0.06)
@@ -214,7 +217,7 @@ function equipment(props: MapProps, fixtures: Fixture[], style?: SignalStyle, de
         for (const [i, name] of bulbs.entries()) {
             const y = h + (1 - i) * 0.396 * k
             add(visors, x, y, 0.29 + 0.068 * k, k, k, k)
-            const turn = local && lane?.left_turn_only
+            const turn = lane?.left_turn_only
             if (local && detailed) add(rims, x, y, 0.294, 0.19 * k, 0.19 * k, 1)
             const size = (turn ? 0.18 : local ? 0.172 : 0.16) * k
             add(turn ? turns : lenses, x, y, 0.298, size, size, 1, (snap) =>
@@ -232,6 +235,7 @@ function equipment(props: MapProps, fixtures: Fixture[], style?: SignalStyle, de
         : poleSites(props.view, props.center)
     for (const f of fixtures) {
         const { s, p, id } = f
+        const local = equipped(id)
         const post = posts?.roadside[f.index]
         if (!s.dynamic) {
             const face = staticFace(s)
@@ -276,7 +280,8 @@ function equipment(props: MapProps, fixtures: Fixture[], style?: SignalStyle, de
         const beams = [support]
         if (support.repeater) beams.push({ site: support.repeater, suspension: 0 })
         for (const { site, suspension } of beams) {
-            const height = s.mast?.head_height ?? 6.05
+            const height = s.mast?.head_height ?? 6.32
+            const beam = height + 0.88
             // Both beams project the same lane centres onto their own support.
             const shift = (site.x - p.x) * b + (site.z - p.z) * a
             const lanes = offsets.map((offset) => offset - shift)
@@ -284,38 +289,38 @@ function equipment(props: MapProps, fixtures: Fixture[], style?: SignalStyle, de
             const xs = suspension ? lanes : [0, ...lanes]
             const start = Math.min(...xs) - 0.28,
                 end = Math.max(...xs) + (suspension ? 1.87 : 0.28)
-            if (!suspension) pole(7.05, 0.215)
+            if (!suspension) pole(beam + 0.12, 0.215)
             else {
                 for (const x of [start + 0.5, (start + end) / 2, end - 0.5]) {
-                    add(poles, x, (suspension + 6.93) / 2, 0, 0.195, suspension - 6.93, 0.195)
+                    add(poles, x, (suspension + beam) / 2, 0, 0.195, suspension - beam, 0.195)
                     add(boxes, x, suspension - 0.07, 0, 0.54, 0.18, 0.47)
                 }
             }
-            add(poles, (start + end) / 2, 6.93, 0, 0.18, end - start, 0.18, undefined, Math.PI / 2)
+            add(poles, (start + end) / 2, beam, 0, 0.18, end - start, 0.18, undefined, Math.PI / 2)
             if (local && id != null && s.signal_group) {
                 if (detailed) {
-                    add(poles, (start + end) / 2, 7.36, 0, 0.09, end - start, 0.09, undefined, Math.PI / 2)
-                    if (!suspension) add(poles, 0, 7.23, 0, 0.19, 0.54, 0.19)
+                    add(poles, (start + end) / 2, beam + 0.43, 0, 0.09, end - start, 0.09, undefined, Math.PI / 2)
+                    if (!suspension) add(poles, 0, beam + 0.30, 0, 0.19, 0.54, 0.19)
                     for (let x = start + 0.5; x < end; x += 1.5)
-                        add(poles, x, 7.14, 0, 0.055, 0.66, 0.055, undefined, Math.PI / 4)
+                        add(poles, x, beam + 0.21, 0, 0.055, 0.66, 0.055, undefined, Math.PI / 4)
                 }
                 for (const left of [true, false]) {
                     const i = s.approach_lanes?.findIndex((lane) => lane.left_turn_only === left) ?? -1
                     if (i < 0) continue
                     const lane = s.approach_lanes![i]
                     const x = lanes[i] + 1.22
-                    add(poles, x, 6.61, 0, 0.08, 0.7, 0.08)
+                    add(poles, x, beam - 0.32, 0, 0.08, 0.7, 0.08)
                     counter(id, s.signal_group, left, x, height, 0.14, 1.08,
                         (snap) => phase(s, id, snap, left, lane.key))
                 }
             }
             for (const [i, x] of lanes.entries()) {
-                add(poles, x, 6.57, 0, 0.084, 0.7, 0.084)
+                add(poles, x, beam - 0.36, 0, 0.084, 0.7, 0.084)
                 head(f, x, height, 1.12, s.approach_lanes?.[i])
             }
         }
     }
-    if (posts || (local && style?.country === 'CN')) {
+    if (posts || (style?.countdowns && style.country === 'CN')) {
         const cycleLane=cycleHeads(props.view)
         for (const { s, id, p, index } of fixtures) {
             const lane=cycleLane(s)
@@ -327,24 +332,24 @@ function equipment(props: MapProps, fixtures: Fixture[], style?: SignalStyle, de
                     ?? mount(p, { placement: 'curb' })
             if(!site)continue
             base(site,s.heading,id)
-            pole(3.28,.116)
-            add(boxes,0,3.04,.096,.49,1.38,.19)
+            pole(3.48,.116)
+            add(boxes,0,3.24,.096,.49,1.38,.19)
             const reading=(snap?:Lights)=>phase(s,id,snap,false,lane)
             for(const [i,name] of bulbs.entries()){
-                const y=3.04+(1-i)*.417
+                const y=3.24+(1-i)*.417
                 add(cycle,0,y,.199,.397,.397,1,(snap)=>reading(snap)===name?colors[name]:off)
                 add(boxes,0,y+.199,.253,.48,.017,.17)
             }
-            if (local) counter(id,s.signal_group,false,0,2.045,.109,.485,reading)
+            if (equipped(id)) counter(id,s.signal_group,false,0,2.245,.109,.485,reading)
         }
     }
     for (const l of crossingLamps(props.view, props.center)) {
         const site = posts ? l.p : mount(l.p)
         if (!site) continue
         base(site, l.heading, l.id)
-        if (local && l.group) {
+        if (equipped(l.id) && l.group) {
             const at = props.view.junction_centers[l.id]
-            const tower = detailed && at && Array.isArray(style.towers) && style.towers.some(([x,y]) => Math.hypot(at.x-x,at.y-y) < 10)
+            const tower = detailed && at && Array.isArray(style?.towers) && style.towers.some(([x,y]) => Math.hypot(at.x-x,at.y-y) < 10)
             if (tower) {
                 add(panels, 0, 1.54, -0.04, 0.64, 3.08, 0.38)
                 add(boxes, 0, 1.54, 0.092, 0.56, 3, 0.16)
@@ -352,12 +357,12 @@ function equipment(props: MapProps, fixtures: Fixture[], style?: SignalStyle, de
                     add(leds, side * 0.29, 1.56, 0.184, 0.041, 2.88, 1, (snap) =>
                         { const c=walkColor(l, snap); return c ? colors[c] : off })
                 add(rims, 0, 2.89, 0.192, 0.064, 0.064, 1)
-            } else pole(2.35, 0.098)
-            counter(l.id, l.group, false, 0, 1.65, 0.137, 0.43, (snap) => walkColor(l, snap))
-        } else pole(2.35, 0.098)
-        add(boxes, 0, 2.34, 0.08, 0.43, 0.86, 0.21)
+            } else pole(2.45, 0.098)
+            counter(l.id, l.group, false, 0, 1.75, 0.137, 0.43, (snap) => walkColor(l, snap))
+        } else pole(2.45, 0.098)
+        add(boxes, 0, 2.44, 0.08, 0.43, 0.86, 0.21)
         for (const red of [true, false]) {
-            const y = red ? 2.54 : 2.14
+            const y = red ? 2.64 : 2.24
             add(red ? wait : walk, 0, y, 0.189, 0.37, 0.37, 1, (snap) =>
                 walkColor(l, snap) === (red ? 'Red' : 'Green')
                     ? red
@@ -373,7 +378,33 @@ function equipment(props: MapProps, fixtures: Fixture[], style?: SignalStyle, de
 
 export function TrafficSignals(props: MapProps & { style?: SignalStyle; detailed: boolean }) {
     const { fixtures } = useSignals(props)
-    const parts = useMemo(() => equipment(props, fixtures, props.style, props.detailed), [props.view, props.center, fixtures, props.style, props.detailed])
+    // Rebuild the hardware only when an actual fixture changes. Ticking
+    // digits and signal colours continue to update in the instance buffer.
+    const [overrides, setOverrides] = useState(() => new Map<number, boolean>())
+    const previous = useRef<Lights | null | undefined>(null)
+    useFrame(() => {
+        const mode = useUI.getState().mode
+        const snap = lightState(
+            mode,
+            mode === 'drive' || mode === 'simulate' ? frameBuffer.latest()?.snapshot : undefined,
+        )
+        if (previous.current === snap) return
+        previous.current = snap
+        const signals = snap?.junction_signals ?? []
+        let count = 0
+        let changed = false
+        for (const { junction_id: id, timing } of signals) {
+            if (timing.countdown == null) continue
+            count++
+            if (overrides.get(id) !== timing.countdown) changed = true
+        }
+        if (!changed && count === overrides.size) return
+        const next = new Map<number, boolean>()
+        for (const { junction_id, timing } of signals)
+            if (timing.countdown != null) next.set(junction_id, timing.countdown)
+        setOverrides(next)
+    })
+    const parts = useMemo(() => equipment(props, fixtures, overrides, props.style, props.detailed), [props.view, props.center, fixtures, overrides, props.style, props.detailed])
     return (
         <>
             <Batch name="masts" items={parts.poles}>

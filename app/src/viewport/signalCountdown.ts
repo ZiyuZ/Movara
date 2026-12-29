@@ -17,7 +17,7 @@ export function lampSeconds(
     color: SignalColor,
 ) {
     const { timing: t, phase, remaining_s: remaining } = j
-    if (remaining == null || !Number.isFinite(remaining) || j.override_mode !== 'Auto') return
+    if (t.countdown === false || remaining == null || !Number.isFinite(remaining) || j.override_mode !== 'Auto') return
     if (j.phasing_scheme !== 'ProtectedLeft' && j.phasing_scheme !== 'TwoPhase') return
     let seconds = remaining
     if (color === 'Red') {
