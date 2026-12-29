@@ -28,6 +28,13 @@ impl World {
         let (length, width, height) = car.dimensions(self.config);
         let wheelbase = car.wheelbase(length);
         let door_interlock = car.drive_doors(dt, 0.);
+        if car.doors.is_some_and(|d| {
+            d.fraction[3] == 1.
+                || (car.vehicle_model == Some(crate::VehicleModel::HigerA10) && d.fraction[1] == 1.)
+        }) && let Some(trip) = &mut state.itinerary
+        {
+            MotorTrip::manual_call(trip, self.network(), car);
+        }
         if car.doors.is_none() {
             state.finish_bus_call();
         }
@@ -145,6 +152,16 @@ impl World {
             if let Some((index, s)) = self.map.surface_near(car.pose.position) {
                 car.lane_index = index;
                 car.s_along_lane = s;
+            }
+        }
+        if let Some(before) = self.vehicle_by_id(car.id)
+            && before.lane_index != car.lane_index
+        {
+            car.approach =
+                self.network()
+                    .next_approach(before.approach, before.lane_index, car.lane_index);
+            if let Some(trip) = &mut state.itinerary {
+                MotorTrip::follow_manual(trip, car.lane_index);
             }
         }
         let k = curvature(

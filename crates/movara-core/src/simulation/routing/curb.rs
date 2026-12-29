@@ -14,7 +14,7 @@ pub(in crate::simulation) struct CurbCall {
     pub lane: usize,
     pub visit: usize,
     // Suppress this constraint on previous passes of the same lane.
-    first_cursor: usize,
+    pub(super) first_cursor: usize,
     pub station: f64,
     pub align_at: f64,
     pub seconds: f64,

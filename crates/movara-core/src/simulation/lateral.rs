@@ -156,6 +156,15 @@ pub(super) struct Excursion {
     initial: [f64; 3],
 }
 impl Excursion {
+    pub(super) fn effective_end(self) -> f64 {
+        // A handback is already centred after the first ramp.
+        if self.offset == 0. {
+            self.start + self.ramp
+        } else {
+            self.end
+        }
+    }
+
     /// Match the lateral position and yaw at handback, then converge to the
     /// lane axis with zero residual slope and curvature.
     pub(super) fn rejoin(
@@ -189,7 +198,7 @@ impl Excursion {
     }
 
     pub fn active(&self, lane: usize, s: f64) -> bool {
-        self.lane == lane && s < self.end
+        self.lane == lane && s < self.effective_end()
     }
     fn state(self, s: f64) -> [f64; 3] {
         // Quintic Hermite splice. Match the old curve at the current

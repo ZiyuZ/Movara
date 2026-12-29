@@ -98,6 +98,9 @@ pub(in crate::simulation) struct EgoState {
     pub(in crate::simulation) sweep: Option<(Pose3, Vec3)>,
     pub(super) return_to: Option<EntityId>,
     pub(super) service_target: Option<Vec3>,
+    // Manual driving suspends the automatic route. Keep it off the vehicle:
+    // the normal motion commit assumes the lane always belongs to the path.
+    pub(super) itinerary: Option<Arc<MotorTrip>>,
     bus: BusItinerary,
     pub(super) on_sidewalk: bool,
     synced: bool,
@@ -134,6 +137,7 @@ impl EgoState {
             sweep: None,
             return_to: None,
             service_target: None,
+            itinerary: None,
             bus: BusItinerary::default(),
             on_sidewalk: false,
             synced: false,
@@ -291,8 +295,12 @@ impl World {
         if mode != ControlMode::ExternalControl && self.traffic.vehicles[index].doors.is_some() {
             return Err(ego_transition_error("Close the doors before handing back"));
         }
-        // Keep the passenger's assigned location visible on roadside
-        // displays even though manual control releases the planned path.
+        // Changing external controllers must not lose the original itinerary.
+        let itinerary = if self.ego.drives(entity_id.0) {
+            self.ego.itinerary.clone()
+        } else {
+            self.traffic.vehicles[index].trip.clone()
+        };
         let bus = if !enabled {
             BusItinerary::default()
         } else if self.ego.drives(entity_id.0) {
@@ -329,8 +337,8 @@ impl World {
         if switching {
             self.contacts.cleared_contact_ids.clear();
         }
-        let ego = &mut self.traffic.vehicles[index];
         if let Some((lane, s, pose)) = takeover {
+            let ego = &mut self.traffic.vehicles[index];
             let body_yaw = ego.pose.yaw;
             let rejoin = lateral::Excursion::rejoin(
                 lane,
@@ -339,7 +347,12 @@ impl World {
                 ego.travel_pose(),
                 pose,
             )?;
-            ego.approach = None;
+            if lane != ego.lane_index {
+                ego.approach = self
+                    .map
+                    .network
+                    .next_approach(ego.approach, ego.lane_index, lane);
+            }
             ego.lane_index = lane;
             ego.lateral = rejoin;
             ego.pose = pose;
@@ -349,9 +362,14 @@ impl World {
             ego.course = Some(ego.pose.yaw);
             ego.pose.yaw = body_yaw;
             ego.s_along_lane = s;
-            ego.speed = ego.speed.min(
-                self.signals.lane_signs[lane].limit_at(&self.map.network.driving_lanes[lane], s),
-            );
+            // The native driver approaches the posted limit with its brakes.
+            // Do not silently cut the manual velocity on the handback tick.
+            if self.config.traffic_model != crate::TrafficModelPreset::MovaraNative {
+                ego.speed = ego.speed.min(
+                    self.signals.lane_signs[lane]
+                        .limit_at(&self.map.network.driving_lanes[lane], s),
+                );
+            }
             ego.held_accel = 0.0;
             ego.perceived_accel_timer = 0.0;
             ego.positive_accel = 0.0;
@@ -362,6 +380,9 @@ impl World {
             ego.departure_delay_s = None;
             ego.planned_successor = None;
         }
+        let resume = takeover
+            .and_then(|_| self.resume_trip(&self.traffic.vehicles[index], itinerary.as_deref()?));
+        let ego = &mut self.traffic.vehicles[index];
         if enabled {
             ego.trip = None;
             ego.lateral = None;
@@ -383,7 +404,19 @@ impl World {
             ego.realized_acceleration = Vec3::ZERO;
             ego.longitudinal_step = None;
         }
+        if let Some(trip) = resume {
+            ego.planned_successor = trip.next();
+            if self.config.traffic_model == crate::TrafficModelPreset::CarlaTm {
+                ego.carla_tm
+                    .get_or_insert_default()
+                    .set_route(&trip.remaining()[1..]);
+            }
+            ego.trip = Some(Arc::new(trip));
+        }
         self.ego = EgoState::new(Some(entity_id));
+        if enabled {
+            self.ego.itinerary = itinerary;
+        }
         self.ego.mode = mode;
         self.ego.service_target = service_target;
         self.ego.bus = bus;

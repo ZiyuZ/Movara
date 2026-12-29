@@ -2,6 +2,7 @@
 //! the incoming arm across shared junction lanes, just like physical traversal.
 mod curb;
 mod delays;
+mod handback;
 mod search;
 
 use super::lane_permissions::LanePermissions;

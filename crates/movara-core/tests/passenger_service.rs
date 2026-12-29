@@ -183,7 +183,7 @@ fn placed_service_starts_at_the_actual_station_and_reaches_its_exit() {
             (vec![], 20),
         )
     };
-    let mut w = run(&pop).unwrap();
+    let w = run(&pop).unwrap();
     assert_eq!(w.entity_snapshots()[0].headsign, flow.headsign);
     let mut manual = run(&pop).unwrap();
     let assignment = manual.entity_snapshots()[0].service_target.unwrap();
@@ -201,27 +201,37 @@ fn placed_service_starts_at_the_actual_station_and_reaches_its_exit() {
     manual
         .set_ego_control_mode(EntityId(1), ControlMode::CoreRuleCruise)
         .unwrap();
-    assert!(manual.entity_snapshots()[0].service_target.is_none());
-    assert!(manual.entity_snapshots()[0].service_headsign.is_none());
-    let mut served = false;
-    for _ in 0..1600 {
-        w.step(0.05).unwrap();
-        let Some(car) = w.vehicles().first() else {
-            break;
-        };
-        if let Some(doors) = car.doors {
-            assert_eq!(car.lane_index, curb);
-            assert_eq!(car.speed, 0.);
-            assert!((car.pose.position.x - 138.).abs() < 0.56);
-            assert_eq!(car.headsign, outbound);
-            served |= doors.fraction[3] == 1.;
+    // A round trip through manual control must preserve the passenger
+    // assignment. Both runs must serve it and exit, not just show the label.
+    assert_eq!(
+        manual.entity_snapshots()[0].service_target,
+        Some(assignment)
+    );
+    assert_eq!(
+        manual.entity_snapshots()[0].service_headsign,
+        w.entity_snapshots()[0].service_headsign
+    );
+    for mut w in [w, manual] {
+        let mut served = false;
+        for _ in 0..1600 {
+            w.step(0.05).unwrap();
+            let Some(car) = w.vehicles().first() else {
+                break;
+            };
+            if let Some(doors) = car.doors {
+                assert_eq!(car.lane_index, curb);
+                assert_eq!(car.speed, 0.);
+                assert!((car.pose.position.x - 138.).abs() < 0.56);
+                assert_eq!(car.headsign, outbound);
+                served |= doors.fraction[3] == 1.;
+            }
+            if car.pose.position.x > 145. {
+                assert!(served && car.doors.is_none());
+                assert_eq!(car.headsign, outbound);
+            }
         }
-        if car.pose.position.x > 145. {
-            assert!(served && car.doors.is_none());
-            assert_eq!(car.headsign, outbound);
-        }
+        assert!(served && w.vehicles().is_empty());
     }
-    assert!(served && w.vehicles().is_empty());
     pop.vehicles[0].start.x = 154.;
     assert!(run(&pop).is_err(), "stop behind the car on a one-way road");
     pop.vehicles[0].start.x = 46.;
