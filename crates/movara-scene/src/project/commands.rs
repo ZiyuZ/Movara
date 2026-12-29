@@ -218,6 +218,10 @@ pub enum LayoutEdit {
         id: String,
         width: f64,
     },
+    /// Backfill missing paved edges on local axes as one undoable transaction.
+    FillShoulders {
+        width: f64,
+    },
     RoadCycleways {
         id: String,
         left: Option<f64>,

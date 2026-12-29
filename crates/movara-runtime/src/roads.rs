@@ -46,6 +46,7 @@ pub struct RoadSummary {
     cycleways: [Option<f64>; 2],
     /// None means a manual profile. Otherwise the value is cycle access.
     automatic_shoulders: [Option<bool>; 2],
+    needs_shoulders: bool,
     median_guardrail: bool,
     bike_guardrail: bool,
     crossing: bool,
@@ -287,6 +288,7 @@ impl RoadSummary {
                     .map(|l| l.lane_type == "biking" && (!r.auto_junctions || r.shoulder_cycling()))
             }),
             median_guardrail: r.median_guardrail,
+            needs_shoulders: r.needs_shoulders(),
             bike_guardrail: r.bike_guardrail,
             crossing: r.junction_crosswalk_width.is_some(),
             speed_boards: r.speed_boards(),

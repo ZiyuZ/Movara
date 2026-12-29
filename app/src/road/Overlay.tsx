@@ -646,15 +646,31 @@ export function RoadOverlay({ editor, center }: { editor: RoadEditor; center: Ve
             )}
             {tool === 'ring' && cursor && (
                 <>
-                    {draw(ring(o.radius))}
-                    {draw(ring(o.radius + 3.5 * o.lanes))}
+                    {draw(ring(o.radius - 0.5))}
+                    {draw(ring(o.radius), 1)}
+                    {draw(ring(o.radius + 3.5 * o.lanes), 1)}
+                    {draw(ring(o.radius + 3.5 * o.lanes + 0.5))}
                     {Array.from({ length: o.arms }, (_, i) => {
                         const angle = (i * 2 * Math.PI) / o.arms
-                        const at = (d: number) =>
+                        const at = (d: number, side = 0) =>
                             local(cursor.point).add(
-                                new Vector3(Math.cos(angle) * d, 0, Math.sin(angle) * d),
+                                new Vector3(
+                                    Math.cos(angle) * d - Math.sin(angle) * side,
+                                    0,
+                                    Math.sin(angle) * d + Math.cos(angle) * side,
+                                ),
                             )
-                        return <group key={i}>{draw([at(o.radius), at(o.radius + 50)])}</group>
+                        const edge = 3.5 * Math.min(4, o.lanes) + 1.8
+                        return (
+                            <group key={i}>
+                                {draw([at(o.radius), at(o.radius + 50)], 1, '#db9514')}
+                                {[-edge, edge].map((side) => (
+                                    <group key={side}>
+                                        {draw([at(o.radius + 3.5 * o.lanes, side), at(o.radius + 50, side)])}
+                                    </group>
+                                ))}
+                            </group>
+                        )
                     })}
                 </>
             )}

@@ -14,6 +14,7 @@ import {
     Trash2,
     Waypoints,
     Milestone,
+    BetweenVerticalStart,
     X,
 } from 'lucide-react'
 import { DropdownMenuItem as Item, DropdownMenuSeparator } from '@/components/ui/dropdown-menu'
@@ -71,6 +72,9 @@ export function RoadBar({ data }: Props) {
     const { t } = useTranslation()
     const { state, submit, pending, tool, setTool, options: o, configure, road, remove } = data.road
     const blocked = !state?.editable || pending
+    const missing = tool === 'select' && state?.editable
+        ? state.roads.filter((r) => r.needs_shoulders).length
+        : 0
     const subtoolHint =
         tool === 'board'
             ? `${t('Board hint')} · ${t(o.boardSide > 0 ? 'Left reverse' : 'Right forward')} · ${o.face === 'speed_limit' ? o.kph + ' km/h' : t(o.face)}`
@@ -148,6 +152,21 @@ export function RoadBar({ data }: Props) {
                             onClick={remove}
                         >
                             <Trash2 />
+                        </Button>
+                    </Hint>
+                )}
+                {missing > 0 && (
+                    <Hint label={t('Fill shoulders hint', { count: missing })}>
+                        <Button
+                            size="xs"
+                            variant="outline"
+                            className="road-tool"
+                            disabled={blocked}
+                            aria-label={t('Fill missing shoulders')}
+                            onClick={() => submit([{ kind: 'fill_shoulders', width: 1.8 }])}
+                        >
+                            <BetweenVerticalStart />
+                            <span>{t('Fill missing shoulders')} · {missing}</span>
                         </Button>
                     </Hint>
                 )}

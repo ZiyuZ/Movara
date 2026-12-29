@@ -22,6 +22,7 @@ impl LayoutEdit {
             Self::RoadLanes { .. }
                 | Self::SpeedBoards { .. }
                 | Self::AutoShoulders { .. }
+                | Self::FillShoulders { .. }
                 | Self::RoadCycleways { .. }
                 | Self::RoadSidewalks { .. }
                 | Self::RoadLaneCount { .. }
@@ -292,11 +293,15 @@ impl LayoutEdit {
                 through,
                 end,
                 crossing,
-            } => HistoryOp::AddRoad {
-                road: Box::new(crate::curved_road(id, start, through, end, crossing)?),
-                index: None,
+            } => {
+                let i = layout.roads.len();
+                HistoryOp::AddRoad {
+                    road: Box::new(crate::curved_road(id, start, through, end, crossing)?),
+                    index: None,
+                }
+                .apply(layout, controls, undo, junction_ids)?;
+                road_edit::cross_section::auto_shoulders(layout, undo, i, 1.8)?;
             }
-            .apply(layout, controls, undo, junction_ids)?,
             Self::JunctionControl { id, control } => {
                 let settings = controls.entry(id.clone()).or_default();
                 let previous = std::mem::replace(&mut settings.control, control);
@@ -558,6 +563,9 @@ impl LayoutEdit {
             Self::AutoShoulders { id, width } => {
                 let i = index(&id)?;
                 road_edit::cross_section::auto_shoulders(layout, undo, i, width)?;
+            }
+            Self::FillShoulders { width } => {
+                road_edit::cross_section::fill_shoulders(layout, undo, width)?;
             }
             Self::RoadCycleways {
                 id,

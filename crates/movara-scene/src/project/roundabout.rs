@@ -39,6 +39,7 @@ pub(super) fn circular_road(
     ring.geometries = circle(center, radius, start);
     ring.length = 2. * PI * radius;
     section::initialise(&mut ring, [vec![width; lanes], vec![]]);
+    road_edit::cross_section::add_edges(&mut ring, [0.5; 2]);
     Ok(ring)
 }
 
@@ -199,6 +200,7 @@ pub(super) fn create(
         let mut arm = crate::straight_road(id, at(radius + length), at(radius), crossing)?;
         // Approach roads have their own cross section and independent lane counts.
         section::resize(&mut arm, [lanes.min(4); 2]);
+        road_edit::cross_section::add_edges(&mut arm, [1.8; 2]);
         roads.push(arm);
     }
     Ok(roads)

@@ -414,7 +414,7 @@ function RoadProperties({ editor, road: r }: { editor: RoadEditor; road: RoadSum
                     )}
                     {!r.roundabout && (
                         <>
-                            {r.cycleways.some((w) => !w) && (
+                            {(r.needs_shoulders ?? r.cycleways.some((w) => !w)) && (
                                 <Button
                                     variant="outline"
                                     size="xs"

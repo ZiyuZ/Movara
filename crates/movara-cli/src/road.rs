@@ -22,6 +22,17 @@ pub enum Road {
         #[arg(long)]
         preview: bool,
     },
+    /// Add missing shoulders to editable roads. Existing edges are preserved.
+    FillShoulders {
+        /// Limit the edit to one road and its end-to-end continuations.
+        #[arg(long)]
+        road: Option<String>,
+        /// Width in metres on the side of a driving lane (0.1–4).
+        #[arg(long, default_value_t = 1.8)]
+        width: f64,
+        #[arg(long)]
+        preview: bool,
+    },
     Roundabout {
         #[arg(long,allow_hyphen_values=true,value_parser=point)]
         center: [f64; 2],
@@ -236,6 +247,17 @@ impl Road {
                     crossing,
                     target: target.map(|[l, r]| [r, l]),
                     auto_shoulder: Some(auto_shoulder),
+                });
+            }
+            Self::FillShoulders {
+                road,
+                width,
+                preview: dry_run,
+            } => {
+                preview = dry_run;
+                edits.push(match road {
+                    Some(id) => Edit::AutoShoulders { id, width },
+                    None => Edit::FillShoulders { width },
                 });
             }
             Self::Roundabout {

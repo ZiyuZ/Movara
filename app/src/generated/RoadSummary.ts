@@ -12,4 +12,4 @@ export type RoadSummary = { id: string, name: string, length: number, path: Arra
 /**
  * None means a manual profile. Otherwise the value is cycle access.
  */
-automatic_shoulders: [boolean | null, boolean | null], median_guardrail: boolean, bike_guardrail: boolean, crossing: boolean, speed_boards: Array<SpeedBoard>, stencils: Array<LaneStencil>, ramp_available: boolean, crossing_width: number | null, crossings: Array<[number, number]>, walk_widths: [number, number], profile: ProfileGuide | null, speed_mps: number | null, imported: boolean, read_only: boolean, roundabout: boolean, };
+automatic_shoulders: [boolean | null, boolean | null], needs_shoulders: boolean, median_guardrail: boolean, bike_guardrail: boolean, crossing: boolean, speed_boards: Array<SpeedBoard>, stencils: Array<LaneStencil>, ramp_available: boolean, crossing_width: number | null, crossings: Array<[number, number]>, walk_widths: [number, number], profile: ProfileGuide | null, speed_mps: number | null, imported: boolean, read_only: boolean, roundabout: boolean, };

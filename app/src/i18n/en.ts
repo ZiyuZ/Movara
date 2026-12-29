@@ -282,6 +282,8 @@ export const en = {
     'Dedicated cycle lanes': 'Dedicated cycle lanes',
     'Outer safety strip': 'Retain a 0.85 m outer shoulder',
     'Auto shoulders': 'Auto shoulders',
+    'Fill missing shoulders': 'Fill missing shoulders',
+    'Fill shoulders hint': 'Roads to update · {{count}}. Preserve existing paved edges and cycle lanes. Undo in one step.',
     'Left cycle shoulder': 'Left shoulder (cycling)',
     'Right cycle shoulder': 'Right shoulder (cycling)',
     'Left safety shoulder': 'Left safety shoulder',

@@ -283,6 +283,8 @@ export const zh = {
     'Dedicated cycle lanes': '专用非机动车道',
     'Outer safety strip': '外侧保留 0.85 米安全路肩',
     'Auto shoulders': '自动路肩',
+    'Fill missing shoulders': '全网补齐路肩',
+    'Fill shoulders hint': '给 {{count}} 条道路补齐缺失侧，保留已有路肩和非机动车道。可一次撤销。',
     'Left cycle shoulder': '左侧路肩（可骑行）',
     'Right cycle shoulder': '右侧路肩（可骑行）',
     'Left safety shoulder': '左侧安全路肩',
