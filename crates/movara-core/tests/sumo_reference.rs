@@ -193,24 +193,7 @@ fn zero_speed_successor_does_not_trap_through_traffic() {
 
 #[test]
 fn six_vehicle_green_discharge() {
-    let road = parse_xodr(r#"<OpenDRIVE><header revMajor="1" revMinor="8"/>
-        <road id="1" length="200.5" junction="-1">
-        <link><successor elementType="road" elementId="2" contactPoint="start"/></link>
-        <planView><geometry s="0" x="0" y="0" hdg="0" length="200.5"><line/></geometry></planView>
-        <lanes><laneSection s="0"><right><lane id="-1" type="driving">
-        <link><successor id="-1"/></link>
-        <width sOffset="0" a="3.5" b="0" c="0" d="0"/>
-        </lane></right></laneSection></lanes>
-        <signals><signal id="1" dynamic="yes" s="199" t="0" zOffset="0" orientation="+" type="1000001"/></signals>
-        </road>
-        <road id="2" length="1000" junction="-1">
-        <link><predecessor elementType="road" elementId="1" contactPoint="end"/></link>
-        <planView><geometry s="0" x="200.5" y="0" hdg="0" length="1000"><line/></geometry></planView>
-        <lanes><laneSection s="0"><right><lane id="-1" type="driving">
-        <link><predecessor id="-1"/></link>
-        <width sOffset="0" a="3.5" b="0" c="0" d="0"/>
-        </lane></right></laneSection></lanes>
-        </road></OpenDRIVE>"#).unwrap();
+    let road = parse_xodr(include_str!("data/signal_queue.xodr")).unwrap();
     let data: Vec<_> = include_str!("sumo/queue.csv").lines().skip(1).collect();
     assert_eq!(data.len(), 24);
     let mut errors = [0.0_f64; 3];

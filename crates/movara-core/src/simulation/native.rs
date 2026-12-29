@@ -1,8 +1,7 @@
 //! Driver-specific observations and actuation for Movara Native.
 use super::traffic::{Occupant, red_or_yellow};
 use super::{
-    BrakeConfig, DirectedLane, LongitudinalStep, Pedestrian, PerceptionConfig, StopReason,
-    TrafficModelParams, Vehicle, World, braking,
+    BrakeConfig, DirectedLane, Pedestrian, PerceptionConfig, StopReason, Vehicle, World, braking,
 };
 use crate::road_layout::parameter_error;
 use crate::{CoreError, RoadHazard};
@@ -289,160 +288,10 @@ struct BrakeEpisode {
     stop_s: Option<f64>,
 }
 
-pub(super) struct DrivingConditions {
-    pub stop_id: Option<u64>,
-    pub friction: f64,
-    pub dt: f64,
-    pub pressure: f64,
-    pub leader_speed: f64,
-    pub parameters: TrafficModelParams,
-}
+mod longitudinal;
+pub(super) use longitudinal::DrivingConditions;
 
 impl Driver {
-    pub fn actuate(
-        &mut self,
-        world: &World,
-        step: &mut LongitudinalStep,
-        conditions: DrivingConditions,
-    ) -> braking::Motion {
-        let DrivingConditions {
-            stop_id,
-            friction,
-            dt,
-            pressure,
-            leader_speed,
-            parameters,
-        } = conditions;
-        let config = self.config(world).braking;
-        let stop = step.stop_distance_m.unwrap_or(f64::INFINITY);
-        let gap = step.leader_gap_m.unwrap_or(f64::INFINITY) - parameters.min_gap_m;
-        let target = stop.min(gap);
-        let speed = step.start_speed;
-        let closing = if stop <= gap {
-            speed
-        } else {
-            (speed - leader_speed).max(0.0)
-        };
-        let required = (target > 0. && target.is_finite()).then(|| closing.powi(2) / (2. * target));
-        let mut command = (step.requested_speed - speed) / dt;
-        // Only ease into routine braking when there is space for the pressure
-        // ramp. Never soften a conflict, a short gap or a controller request.
-        let comfort = parameters
-            .comfort_decel
-            .min(config.physical_limit(friction));
-        if step.agent_action.is_none()
-            && !step.emergency_braking
-            && command < 0.
-            && command >= -comfort - 1e-8
-            && speed > 1.
-            && comfort > 0.
-            && (step.stop_reason.is_none() || step.stop_reason == Some(StopReason::Signal))
-        {
-            let jerk = 4.5;
-            let reserve = speed * (comfort / jerk + config.brake_response_time_s + dt);
-            let space = stop.min(gap);
-            if space > reserve + speed.powi(2) / (2. * comfort) {
-                let applied = pressure * config.max_brake_force_n / config.mass_kg;
-                command = command.max(-applied - jerk * dt);
-            }
-        }
-        // Leave room for pressure build-up before reaching the clearance target.
-        if step.stop_reason == Some(StopReason::Signal) && stop.is_finite() {
-            let remaining = stop - speed * (dt + config.brake_response_time_s * (1. - pressure));
-            if speed > 0. && remaining <= speed * speed / (2. * parameters.comfort_decel) {
-                command = command.min(-speed.powi(2) / (2. * remaining.max(0.01)));
-            } else if stop <= 1e-5 {
-                command = command.min(0.);
-            }
-        }
-        // A signed external command remains in force until the sub-step stop.
-        if let Some(action) = step.agent_action {
-            command = command.min(action.acceleration_mps2);
-        }
-        // Commit to a stop for an imminent obstacle. The request and the
-        // actuator limit remain independent even in an infeasible situation.
-        let urgent = parameters.comfort_decel * 1.5;
-        let obstacle = step.stop_reason.zip(stop_id).filter(|(reason, _)| {
-            matches!(
-                reason,
-                StopReason::Hazard | StopReason::Pedestrian | StopReason::ExternalEgo
-            )
-        });
-        // Hold only for the original obstacle. A new object of the same kind
-        // must be assessed afresh, even when it arrives on the very next tick.
-        self.emergency = obstacle.filter(|&threat| {
-            self.emergency == Some(threat)
-                || (step.agent_action.is_none()
-                    && speed > 0.0
-                    && speed.powi(2) >= 2. * urgent * stop)
-        });
-        // A controller may keep requesting pressure after reaching zero.
-        // Retain the original stop time until that command is released.
-        let holding = speed == 0.0 && (self.emergency.is_some() || command < 0.0);
-        if self.emergency.is_some() {
-            command = if holding {
-                0.0
-            } else {
-                -config.emergency_decel
-            };
-        }
-        let requested = (-command).clamp(0.0, config.emergency_decel);
-        let target_id = if self.emergency.is_some() {
-            stop_id
-        } else if step.agent_action.is_some_and(|a| {
-            // Compare effective requests. Once the driver limit is reached,
-            // a stronger virtual-stop demand has no extra authority.
-            a.acceleration_mps2 < 0.0 && requested <= -a.acceleration_mps2 + 1e-9
-        }) {
-            None
-        } else if stop <= gap {
-            stop_id
-        } else {
-            step.leader_id
-        };
-        if requested > 0.0 {
-            if self.episode.is_none_or(|e| e.target != target_id) {
-                self.sequence += 1;
-                self.episode = Some(BrakeEpisode {
-                    id: self.sequence,
-                    target: target_id,
-                    request_s: world.scenario.event_time,
-                    brake_s: None,
-                    stop_s: None,
-                });
-            }
-        } else if !holding
-            && (pressure == 0.0 || config.brake_response_time_s == 0.0 || speed == 0.0)
-        {
-            self.episode = None;
-        }
-        step.emergency_braking |= !holding && requested > urgent;
-        step.requested_speed = (speed + command.max(-config.emergency_decel) * dt).max(0.);
-        step.native_driver = Some(NativeDriverStep {
-            observation_time_s: self.frame.time,
-            brake_episode_id: self.episode.map(|e| e.id),
-            brake_target_id: self.episode.and_then(|e| e.target),
-            first_brake_request_s: self.episode.map(|e| e.request_s),
-            brake_start_s: self.episode.and_then(|e| e.brake_s),
-            stop_time_s: self.episode.and_then(|e| e.stop_s),
-            holding_stop: holding,
-            estimated_stop_distance_m: config.stopping_distance(friction, speed, pressure),
-            physical_limit_mps2: config.physical_limit(friction),
-            required_decel_mps2: required,
-            requested_decel_mps2: requested,
-            available_distance_m: target.is_finite().then_some(target),
-            ..Default::default()
-        });
-        braking::integrate(config, friction, speed, pressure, command, dt)
-    }
-
-    pub fn finish(&mut self, step: &NativeDriverStep) {
-        if let Some(e) = &mut self.episode {
-            e.brake_s = step.brake_start_s;
-            e.stop_s = step.stop_time_s;
-        }
-    }
-
     pub fn reset(&mut self) {
         *self = Self {
             custom: self.custom,
@@ -779,43 +628,6 @@ impl World {
             })
             .unwrap_or_default())
     }
-}
-
-#[test]
-fn service_brakes_ramp_only_with_enough_room() {
-    let (mut world, _) = super::two_lane_test_world();
-    let dt = 0.05;
-    world.step(dt).unwrap();
-    let sample = world.vehicles()[0].longitudinal_step.unwrap();
-    let parameters = world.traffic_model_params();
-    let request = |gap, emergency| {
-        let mut step = LongitudinalStep {
-            agent_action: None,
-            start_speed: 10.,
-            requested_speed: 10. - dt * parameters.comfort_decel,
-            stop_reason: None,
-            stop_distance_m: None,
-            leader_gap_m: Some(gap),
-            emergency_braking: emergency,
-            ..sample
-        };
-        Driver::default().actuate(
-            &world,
-            &mut step,
-            DrivingConditions {
-                stop_id: None,
-                pressure: 0.,
-                friction: 1.,
-                dt,
-                leader_speed: 8.,
-                parameters,
-            },
-        );
-        step.native_driver.unwrap().requested_decel_mps2
-    };
-    assert!((request(100., false) - 4.5 * dt).abs() < 1e-9);
-    assert!((request(5., false) - parameters.comfort_decel).abs() < 1e-9);
-    assert!((request(100., true) - parameters.comfort_decel).abs() < 1e-9);
 }
 
 #[test]

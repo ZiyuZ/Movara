@@ -120,10 +120,12 @@ impl World {
         &self,
         car: &Vehicle,
         frame: &Frame,
+        brakes: crate::simulation::BrakeConfig,
         braking: f64,
         gap: f64,
     ) -> Option<(f64, u64)> {
-        if car.speed > 4.
+        if frame.merge_requests.is_empty()
+            || car.speed > 4.
             || car.lane_change.is_some()
             || car.lateral.is_some()
             || car.planned_change(&self.map.network).is_some()
@@ -131,6 +133,14 @@ impl World {
         {
             return None;
         }
+        // The arriving vehicle is still moving. Allow for reaction, grip
+        // and pressure rise before promising a gap. A stale observation
+        // cannot shorten the effective reaction time.
+        let age = self.scenario.event_time - frame.time?;
+        let reaction = age.max(car.driver_profile.reaction_delay_s);
+        let friction = self.effective_friction_at(car.pose.position);
+        let stopping = brakes.service_distance(friction, car.speed, car.brake_fraction, braking)?;
+        let braking_distance = stopping + car.speed * reaction;
         let length = car.dimensions(self.config).0;
         frame
             .merge_requests
@@ -144,11 +154,48 @@ impl World {
                 // Leave some tolerance for the joining driver's sampled rear
                 // gap. A car already alongside keeps going; the next can yield.
                 let room = ahead - space - MERGE_BUFFER_M;
-                let braking_distance = car.speed * car.speed / (2. * braking)
-                    + car.speed * car.driver_profile.reaction_delay_s;
                 (room >= braking_distance - 1e-6 && room <= 2. * space)
                     .then_some((room.max(0.), r.vehicle))
             })
             .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn receiving_driver_needs_a_fresh_request_and_room_to_build_pressure() {
+        let (world, lane) = crate::simulation::two_lane_test_world();
+        let mut car = world.vehicles()[0].clone();
+        car.lane_index = lane;
+        car.speed = 3.;
+        car.lane_change = None;
+        car.lateral = None;
+        car.driver_profile.reaction_delay_s = 0.;
+        car.s_along_lane = 10.;
+        car.pose = world.network().sample_lane_pose(lane, 10.).unwrap();
+        let length = car.dimensions(world.config).0;
+        let offer = |age, room, rise| {
+            let mut frame = Frame::default();
+            frame.time = Some(world.scenario.event_time - age);
+            frame.merge_requests.push(MergeRequest {
+                target: lane,
+                vehicle: 37,
+                length,
+                station: car.s_along_lane + length + 2. + MERGE_BUFFER_M + room,
+            });
+            let brakes = crate::simulation::BrakeConfig {
+                brake_response_time_s: rise,
+                ..Default::default()
+            };
+            world.courtesy_stop(&car, &frame, brakes, 2., 2.)
+        };
+        assert!(offer(0., 2.35, 0.).is_some());
+        assert!(offer(0., 2.35, 1.).is_none());
+        assert!(offer(0., 4., 1.).is_some());
+        assert!(offer(0.8, 4., 1.).is_none());
+        assert!(offer(1.1, 8., 0.).is_none());
     }
 }

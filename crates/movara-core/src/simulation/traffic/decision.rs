@@ -639,8 +639,15 @@ impl World {
         if let Some(distance) = vehicle.call_distance() {
             consider_stop(distance.max(0.), StopReason::PassengerStop);
         }
-        let courtesy = view
-            .and_then(|frame| self.courtesy_stop(&vehicle, frame, braking, parameters.min_gap_m));
+        let courtesy = driver.as_ref().and_then(|d| {
+            self.courtesy_stop(
+                &vehicle,
+                &d.frame,
+                d.config(self).braking,
+                braking,
+                parameters.min_gap_m,
+            )
+        });
         if let Some((distance, _)) = courtesy {
             consider_stop(distance, StopReason::MergeCourtesy);
         }

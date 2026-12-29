@@ -56,10 +56,24 @@ impl BrakeConfig {
     /// Emergency stopping distance at constant grip, including the pressure
     /// ramp. Query the same continuous integrator used by the actual vehicle.
     pub(super) fn stopping_distance(self, friction: f64, speed: f64, pressure: f64) -> Option<f64> {
+        self.service_distance(friction, speed, pressure, self.emergency_decel)
+    }
+
+    /// Distance to rest for a constant deceleration request. The initial
+    /// pressure may already exceed the requested service pressure.
+    pub(super) fn service_distance(
+        self,
+        friction: f64,
+        speed: f64,
+        pressure: f64,
+        decel: f64,
+    ) -> Option<f64> {
         if speed == 0.0 {
             return Some(0.0);
         }
-        let limit = self.emergency_decel.min(self.physical_limit(friction));
+        let limit = decel
+            .min(self.emergency_decel)
+            .min(self.physical_limit(friction));
         if limit <= 0.0 {
             return None;
         }
@@ -67,16 +81,12 @@ impl BrakeConfig {
         if !horizon.is_finite() {
             return None;
         }
-        let sample = integrate(
-            self,
-            friction,
-            speed,
-            pressure,
-            -self.emergency_decel,
-            horizon,
-        )
-        .at(horizon);
+        let sample = integrate(self, friction, speed, pressure, -decel, horizon).at(horizon);
         sample.travel_m.is_finite().then_some(sample.travel_m)
+    }
+
+    pub(super) fn deceleration(self, pressure: f64, friction: f64) -> f64 {
+        (pressure * self.mechanical()).min(self.physical_limit(friction))
     }
 
     fn mechanical(self) -> f64 {
