@@ -1,6 +1,7 @@
 //! Source adapters and portable Movara road data. No rendering or simulation loop.
 mod boundary;
 mod compile;
+mod endpoints;
 mod exchange;
 pub mod model;
 mod project;

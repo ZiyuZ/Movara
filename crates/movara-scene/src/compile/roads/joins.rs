@@ -195,7 +195,7 @@ fn link(
                     &t.right
                 })
         })
-        .map(|l| l.id)
+        .map(|l| (l.id, if front == back { -l.id } else { l.id }))
         .collect::<Vec<_>>();
     link_lanes(roads, a, front, b, back, &ids)
 }
@@ -205,7 +205,7 @@ fn link_lanes(
     front: bool,
     b: usize,
     back: bool,
-    ids: &[i32],
+    ids: &[(i32, i32)],
 ) -> Result<(), CoreError> {
     for (i, start, j, other) in [(a, front, b, back), (b, back, a, front)] {
         let next = RoadLinkTarget {
@@ -234,10 +234,9 @@ fn link_lanes(
         };
         let section = &mut road.lane_sections[idx];
         for lane in section.left.iter_mut().chain(&mut section.right) {
-            let dst = if start == other { -lane.id } else { lane.id };
-            if !ids.contains(&(if i == a { lane.id } else { dst })) {
+            let Some(dst) = crate::endpoints::peer(ids, i != a, lane.id) else {
                 continue;
-            }
+            };
             if start {
                 lane.predecessors = (dst).into();
             } else {
@@ -274,7 +273,7 @@ pub(super) fn connect_imports(
                         continue;
                     }
                     let incoming = &roads[a];
-                    let start = if front { 0. } else { incoming.length };
+
                     let section = if back {
                         0
                     } else {
@@ -306,39 +305,7 @@ pub(super) fn connect_imports(
                             "Match the free driving lanes at the imported endpoint",
                         ));
                     }
-                    let mut ids = Vec::new();
-                    let authored = &incoming.lane_sections[0];
-                    for source in authored.left.iter().chain(&authored.right) {
-                        let id = source.id;
-                        let other = if front == back { -id } else { id };
-                        // A cycle track continues on the matching cycle
-                        // track, never on a motor lane with the same ID.
-                        if !lanes
-                            .clone()
-                            .any(|l| l.id == other && l.lane_type == source.lane_type)
-                        {
-                            if source.lane_type == "sidewalk" {
-                                continue;
-                            }
-                            return Err(invalid(
-                                "Match the driving lanes and cycle tracks at the imported endpoint",
-                            ));
-                        }
-                        let u = incoming.eval_lane_center(0, id, start)?;
-                        let v = target.eval_lane_center(section, other, s)?;
-                        let gap = (u.position.x - v.position.x)
-                            .hypot(u.position.y - v.position.y)
-                            .hypot(u.position.z - v.position.z);
-                        if gap > 0.02
-                            || (u.width - v.width).abs() > 0.02
-                            || (u.heading - v.heading).cos() < 0.99999
-                        {
-                            return Err(invalid(
-                                "Align the new road with the imported lane centres, widths and heading",
-                            ));
-                        }
-                        ids.push(id);
-                    }
+                    let ids = crate::endpoints::pairs(incoming, front, target, back, true)?;
                     link_lanes(roads, a, front, b, back, &ids)?;
                 }
             }

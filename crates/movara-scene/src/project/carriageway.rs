@@ -248,7 +248,7 @@ pub(super) fn extend(
         active(&mut p.rules, local, |v| &mut v.s_offset);
     }
     road.lane_sections = vec![sec];
-    link(old, front, &mut road, !front);
+    link(old, front, &mut road, !front, None);
     // At the narrow end two travel paths occupy one physical lane. Preserve
     // their links to that lane without duplicating its width in the extension.
     let source = &mut old.lane_sections[index];
@@ -293,9 +293,18 @@ fn set_link(lane: &mut crate::model::AuthoredLane, start: bool, id: i32) {
     }
 }
 
-fn link(a: &mut AuthoredRoad, front: bool, b: &mut AuthoredRoad, other: bool) {
+fn link(
+    a: &mut AuthoredRoad,
+    front: bool,
+    b: &mut AuthoredRoad,
+    other: bool,
+    pairs: Option<&[(i32, i32)]>,
+) {
     let (a_id, b_id) = (a.id.clone(), b.id.clone());
-    for (road, start, to, at_start) in [(a, front, b_id, other), (b, other, a_id, front)] {
+    for (road, start, to, at_start, reverse) in [
+        (a, front, b_id, other, false),
+        (b, other, a_id, front, true),
+    ] {
         let target = Some(RoadLinkTarget {
             element_type: LinkElementType::Road,
             element_id: to,
@@ -314,8 +323,13 @@ fn link(a: &mut AuthoredRoad, front: bool, b: &mut AuthoredRoad, other: bool) {
         }
         .expect("validated section");
         for lane in sec.left.iter_mut().chain(&mut sec.right) {
-            let id = if start == at_start { -lane.id } else { lane.id };
-            set_link(lane, start, id);
+            if let Some(ids) = pairs {
+                if let Some(id) = crate::endpoints::peer(ids, reverse, lane.id) {
+                    set_link(lane, start, id);
+                }
+            } else {
+                set_link(lane, start, lane.id);
+            }
         }
     }
 }
@@ -355,44 +369,16 @@ pub(super) fn join_destination(
             {
                 return Err(invalid("This imported endpoint is already connected"));
             }
-            let section = if other {
-                0
-            } else {
-                target.lane_sections.len() - 1
-            };
-            let dest = &target.lane_sections[section];
-            let source = &road.lane_sections[0];
-            let mismatch =
-                || invalid("Align the new road with the imported lane centres, widths and heading");
-            if source.left.len() + source.right.len() != dest.left.len() + dest.right.len()
-                || road.right_hand_traffic != target.right_hand_traffic
-            {
-                return Err(mismatch());
+            if road.right_hand_traffic != target.right_hand_traffic {
+                return Err(invalid(
+                    "Match the traffic direction at the imported endpoint",
+                ));
             }
-            for l in source.left.iter().chain(&source.right) {
-                let id = if front == other { -l.id } else { l.id };
-                let lane = dest
-                    .left
-                    .iter()
-                    .chain(&dest.right)
-                    .find(|v| v.id == id && v.lane_type == l.lane_type)
-                    .ok_or_else(mismatch)?;
-                let a = road.eval_lane_center(0, l.id, s)?;
-                let b = target.eval_lane_center(section, lane.id, t)?;
-                let gap = (a.position.x - b.position.x)
-                    .hypot(a.position.y - b.position.y)
-                    .hypot(a.position.z - b.position.z);
-                if gap > 0.02
-                    || (a.width - b.width).abs() > 0.02
-                    || (a.heading - b.heading).cos() < 0.99999
-                {
-                    return Err(mismatch());
-                }
-            }
-            destination = Some((i, other));
+            let pairs = crate::endpoints::pairs(road, front, target, other, false)?;
+            destination = Some((i, other, pairs));
         }
     }
-    if let Some((i, other)) = destination {
+    if let Some((i, other, pairs)) = destination {
         let target = &mut layout.roads[i];
         undo.push(HistoryOp::AddRoad {
             road: Box::new(target.clone()),
@@ -401,7 +387,7 @@ pub(super) fn join_destination(
         undo.push(HistoryOp::RemoveRoad {
             id: target.id.clone(),
         });
-        link(road, front, target, other);
+        link(road, front, target, other, Some(&pairs));
     }
     Ok(())
 }
