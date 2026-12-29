@@ -227,10 +227,15 @@ class Batch {
                 len = p.distanceTo(q)
             while (len > 0 && next <= station + len && next < s.stations.at(-1)! - 5) {
                 const c = p.clone().lerp(q, (next - station) / len)
-                const heading = Math.atan2(p.z - q.z, q.x - p.x) + (s.key.lane_id > 0 ? Math.PI : 0)
+                const reverse = s.key.lane_id > 0
+                const heading = Math.atan2(p.z - q.z, q.x - p.x) + (reverse ? Math.PI : 0)
+                const distance = Math.hypot(q.x - p.x, q.z - p.z)
+                const slope = distance ? ((reverse ? -1 : 1) * (q.y - p.y)) / distance : 0
                 const stroke = (...line: number[][]) =>
                     this.stripe(
-                        line.map(([x, y]) => offset({ x: c.x, y: -c.z, z: c.y }, heading, x, y)),
+                        line.map(([x, y]) =>
+                            offset({ x: c.x, y: -c.z, z: c.y }, heading, x, y, slope * x),
+                        ),
                         0.085,
                         paint,
                     )
@@ -310,7 +315,7 @@ class Batch {
             station = end
         }
     }
-    marking(m: RoadMarking) {
+    marking(m: RoadMarking, inset = 0) {
         const color = m.color === 'yellow' ? yellow : paint
         if (m.lines.length) {
             for (const l of m.lines)
@@ -321,7 +326,7 @@ class Batch {
                     l.length || Infinity,
                     l.space,
                     l.s_offset,
-                    l.t_offset,
+                    l.t_offset + inset,
                     l.explicit,
                     m.stations,
                 )
@@ -352,7 +357,7 @@ class Batch {
                     kind === 'broken' ? dash : Infinity,
                     (length - dash) / intervals - dash,
                     0,
-                    (i - (kinds.length - 1) / 2) * Math.max(.32,m.width+.12),
+                    inset + (i - (kinds.length - 1) / 2) * Math.max(.32,m.width+.12),
                 )
             })
         }
@@ -399,6 +404,8 @@ export function surfaces(view: NetworkView, center: Vector3) {
     const ground = new Batch(center),
         markings = new Batch(center, true)
     const stops = view.pavement_marks.filter((m) => m.kind === 'stop_line')
+    const cycleCrossings = new Set<string>()
+    const laneKey = (k: RoadSurface['key']) => JSON.stringify([k.road_id, k.section_index, k.lane_id])
     const paths = view.road_surfaces.filter((s) => s.kind === 'sidewalk' && !s.key.opposite)
     for (const s of view.road_surfaces) {
         if (s.key.opposite || s.kind === 'sidewalk') continue
@@ -410,6 +417,7 @@ export function surfaces(view: NetworkView, center: Vector3) {
                 ground.cycleEdge(s)
                 continue
             }
+            cycleCrossings.add(laneKey(s.key))
         }
         if (s.kind === 'driving' && !s.is_junction_lane) ground.driving(s, stops)
         else {
@@ -451,7 +459,13 @@ export function surfaces(view: NetworkView, center: Vector3) {
             if (c.edge_line) markings.stripe(c.edge, c.edge_line, paint)
         }
     }
-    for (const m of view.road_markings) markings.marking(m)
+    for (const m of view.road_markings) {
+        // Keep an implicit crossing guide on its own asphalt, including at
+        // raised kerbs. Explicit OpenDRIVE line offsets always win.
+        const inside = m.kind === 'broken' && m.key && cycleCrossings.has(laneKey(m.key)) &&
+            m.lines.every((l) => !l.explicit && l.t_offset === 0)
+        markings.marking(m, inside ? -Math.sign(m.key.lane_id) * (m.width || 0.15) * 0.55 : 0)
+    }
     for (const m of view.pavement_marks) markings.symbol(m)
     return [ground.arrays(), markings.arrays()]
 }

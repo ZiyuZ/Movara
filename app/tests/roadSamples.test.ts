@@ -5,6 +5,32 @@ import type { NetworkView, Vec3 } from '../src/generated'
 
 const straight = (y: number) => Array.from({ length: 33 }, (_, x) => ({ x, y, z: 0.02 * x }))
 
+test('cycle symbols follow both grades and crossing dashes stay inside their lane', () => {
+    for (const side of [-1, 1]) {
+        const key = { road_id: 'grade', lane_id: side, section_index: 0 }
+        const lane = {
+            key, kind: 'biking', inner_boundary: straight(0), outer_boundary: straight(side * 2),
+            stations: straight(0).map(p => p.x),
+        }
+        const view = { sidewalks: [], pavement_marks: [], road_surfaces: [lane], road_markings: [] }
+        const marks = surfaces(view as unknown as NetworkView, new Vector3())[1].positions
+        expect(marks.length).toBeGreaterThan(0)
+        for (let i = 0; i < marks.length; i += 3)
+            expect(Math.abs(marks[i + 1] - marks[i] * 0.02)).toBeLessThan(0.001)
+        const crossing = {
+            ...view, road_surfaces: [{ ...lane, is_junction_lane: true }],
+            road_markings: [{
+                key, kind: 'broken', width: 0.15, polyline: lane.outer_boundary,
+                lines: [{ length: 2, space: 2, s_offset: 0, t_offset: 0, explicit: false }],
+            }],
+        }
+        const paint = surfaces(crossing as unknown as NetworkView, new Vector3())[1].positions
+        expect(paint.length).toBeGreaterThan(0)
+        for (let i = 2; i < paint.length; i += 3)
+            expect(-side * paint[i]).toBeLessThanOrEqual(2)
+    }
+})
+
 test('continuous paving shares asphalt through shoulders, dividers, cycle strips and junction corners', () => {
     const a = straight(0)
     const lane = (kind: string, cycle_shoulder = false) => ({

@@ -44,7 +44,7 @@ function Lettering({ mark, center }: { mark: PavementMark; center: Vector3 }) {
         <group position={toThree(mark.center).sub(center)} rotation-y={mark.heading - Math.PI / 2}>
             <mesh
                 rotation-x={-Math.PI / 2 + Math.atan(mark.grade)}
-                position-y={0.038}
+                position-y={0.006}
                 renderOrder={4}
             >
                 <planeGeometry args={[mark.width, mark.length]} />
