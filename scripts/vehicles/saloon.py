@@ -35,7 +35,7 @@ class Shell(Model):
         if name == 'CaoCao60':
             self.material('Porcelain', '8bd8e8', 0.22, 0.25)
             self.body = 'Porcelain'
-        if name == 'D1':
+        if name in ('D1', 'LavidaTaxi'):
             self.material('Pearl', 'f1f3f1', 0.25, 0.23)
             self.body = 'Pearl'
         self.texture('Nameplate', label(p.badge, None, 'd0d5d9', 54, True))
@@ -333,7 +333,7 @@ class Shell(Model):
                     self.oval(
                         'Mirror', (anchor - 0.06, y + 0.04, s * (self.w + 0.092)), (0.023, 0.054, 0.099)
                     )
-                    if self.name == 'CaoCao60':
+                    if self.name in ('CaoCao60', 'LavidaTaxi'):
                         self.grid(
                             [
                                 [
@@ -394,12 +394,12 @@ class Shell(Model):
         from fascia import ends, roof_box, taxi_signs
 
         p = self.p
-        if self.name == 'CaoCao60':
+        if self.name in ('CaoCao60', 'LavidaTaxi'):
             taxi_signs(self)
         for s in (-1, 1):
             self.make_side(s)
         self.glass()
-        if self.name == 'CaoCao60':
+        if self.name in ('CaoCao60', 'LavidaTaxi'):
             roof_box(self)
         ends(self)
         if self.detail:

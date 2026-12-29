@@ -5,6 +5,7 @@ import { Plus, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { HelpTip } from '@/components/ui/help-tip'
 import { unique } from '@/events/model'
+import { workshopModels } from '@/lib/streetFiles'
 import { navigate } from '@/store/camera'
 import type { WorkspaceData } from '@/shell/useWorkspace'
 import type {
@@ -19,19 +20,7 @@ import { laneLabel, sameLane } from './signalPreview'
 import { ServiceStops } from './ServiceStops'
 import { Headsign } from './Headsign'
 
-export const models: (VehicleModel | 'Auto')[] = [
-    'Auto',
-    'CaoCao60',
-    'D1',
-    'Gl8',
-    'QinPlusEV',
-    'ModelY',
-    'Model3',
-    'Su7',
-    'Passat',
-    'Xingyuan',
-    'HigerA10',
-]
+export const models: (VehicleModel | 'Auto')[] = ['Auto', ...workshopModels]
 
 function approach(lane: TrafficLaneOption, surfaces: RoadSurface[]) {
     const s = surfaces.find((r) => sameLane(lane.key, r.key))

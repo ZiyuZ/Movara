@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
-import { defaults, workshopCars, workshopModels } from '../src/lib/streetFiles'
+import { defaults, workshopCars, workshopLivery, workshopModels } from '../src/lib/streetFiles'
 import { NearbyCars } from '../src/viewport/nearbyCars'
 
 test('nearby selection respects the driving scope, local budget and hysteresis', () => {
@@ -34,7 +34,7 @@ interface Node {
     name: string
     mesh?: number
     translation: number[]
-    extras: unknown
+    extras?: { movaraDoor?: { slot: string } }
 }
 async function read(file: string) {
     const data = await Bun.file(new URL('../public/' + file, import.meta.url)).arrayBuffer()
@@ -53,10 +53,26 @@ test('close-up variants decode with the deployed loader and keep the complete ri
         expect(defaults.vehicles).not.toContain(variant)
         const normal = await read(base)
         const { model, data, rig, nodes, start } = await read(variant)
-        expect(model.scenes[0].extras.movaraVehicle).toEqual(
-            normal.model.scenes[0].extras.movaraVehicle,
-        )
+        const vehicle = model.scenes[0].extras.movaraVehicle
+        expect(vehicle).toEqual(normal.model.scenes[0].extras.movaraVehicle)
+        expect(base).toBe('assets/vehicles/' + vehicle.model + '.glb')
+        const key = vehicle.model as keyof typeof workshopLivery
+        for (const asset of [normal.model, model])
+            expect(asset.materials.some((m: { name: string }) => m.name === 'paint')).toBe(
+                workshopLivery[key] === null,
+            )
         expect(rig).toEqual(normal.rig)
+        const slots = nodes.flatMap((n) => n.extras?.movaraDoor?.slot ?? []).sort()
+        expect(slots).toEqual(
+            vehicle.model === 'HigerA10'
+                ? ['FrontRight', 'FrontRight', 'RearRight', 'RearRight']
+                : ['FrontLeft', 'FrontRight', 'RearLeft', 'RearRight'],
+        )
+        for (const side of ['Left', 'Right']) {
+            const axle = (end: string) =>
+                nodes.find((n) => n.name === 'Wheel_' + end + '_' + side)!.translation[0]
+            expect(axle('Front') - axle('Rear')).toBeCloseTo(vehicle.wheelbase, 4)
+        }
         expect(data.byteLength).toBeLessThan(1_200_000)
         for (const channel of [
             'Brake',

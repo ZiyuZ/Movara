@@ -41,7 +41,7 @@ def plate(m, registration):
 
 
 def number(m, x, y, front):
-    w = 0.48 if m.name not in ('Passat', 'Gl8') else 0.44
+    w = 0.48 if m.name not in ('Passat', 'Gl8', 'LavidaTaxi') else 0.44
     s = 1 if front else -1
     m.box('Gasket', (x - s * 0.006, y, 0), (0.02, 0.153, w + 0.02))
     m.grid(

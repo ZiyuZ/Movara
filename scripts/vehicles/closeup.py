@@ -269,7 +269,7 @@ def door_trim(m, s, lo, hi, x, y, z):
         (0.053, 0.029, 0.009),
     )
     m.box('Gasket', (middle, m.sill + 0.087, s * (m.w - 0.096)), (0.69 * (hi - lo), 0.021, 0.054))
-    if m.name in ('Gl8', 'Passat', 'CaoCao60'):
+    if m.name in ('Gl8', 'Passat', 'CaoCao60', 'LavidaTaxi'):
         m.pipe('Alloy', [m.skin(u, 0.145, s, 0.003) for u in np.linspace(lo, hi, 14)], 0.006)
 
 

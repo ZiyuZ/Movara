@@ -1020,6 +1020,7 @@ export const en = {
     'Motorcycle': 'Motorcycle',
     'ElectricMotorcycle': 'Electric motorcycle',
     'CaoCao60': 'CaoCao 60 · Suzhou taxi',
+    'LavidaTaxi': 'Volkswagen Lavida · taxi',
     'HigerA10': 'Higer A10',
     'QinPlusEV': 'BYD Qin Plus EV',
     'Model3': 'Tesla Model 3',

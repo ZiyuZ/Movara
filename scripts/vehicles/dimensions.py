@@ -7,6 +7,7 @@ compares the GLB metadata against both the simulation and this table.
 # Length, width excluding mirrors, height, wheelbase
 MODELS = {
     'CaoCao60': (4.640, 1.870, 1.600, 2.760),
+    'LavidaTaxi': (4.613, 1.765, 1.460, 2.610),
     'HigerA10': (10.490, 2.550, 3.300, 5.700),
     'QinPlusEV': (4.795, 1.837, 1.515, 2.718),
     'Model3': (4.720, 1.848, 1.442, 2.875),

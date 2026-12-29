@@ -1018,6 +1018,7 @@ export const zh = {
     'Motorcycle': '燃油摩托车',
     'ElectricMotorcycle': '电动摩托车',
     'CaoCao60': '曹操60 · 苏州出租',
+    'LavidaTaxi': '大众朗逸 · 巡游出租',
     'HigerA10': '海格蔚蓝 A10',
     'QinPlusEV': '比亚迪秦 PLUS EV',
     'Model3': '特斯拉 Model 3',

@@ -42,10 +42,22 @@ export const defaults = {
 // Detail variants are replacements for named vehicles, never additional
 // random fleet choices. Resolve them only on demand in the street layer.
 export const workshopDetail = 'assets/vehicles/detail/'
-export const workshopModels = [
-    'CaoCao60', 'HigerA10', 'QinPlusEV', 'Model3', 'ModelY',
-    'Su7', 'Passat', 'Gl8', 'D1', 'Xingyuan',
-] as const satisfies readonly VehicleModel[]
+// A null entry has a user-selectable 'paint' material. Fixed colours
+// carry over to the inexpensive silhouettes as a vehicle moves away.
+export const workshopLivery: Record<VehicleModel, string | null> = {
+    CaoCao60: '#8bd8e8',
+    LavidaTaxi: '#f1f3f1',
+    D1: '#f1f3f1',
+    Gl8: null,
+    QinPlusEV: null,
+    ModelY: null,
+    Model3: null,
+    Su7: null,
+    Passat: null,
+    Xingyuan: null,
+    HigerA10: '#1c99ad',
+}
+export const workshopModels = Object.keys(workshopLivery) as VehicleModel[]
 export const workshopCars = new Map(
     workshopModels.map((name) => ['assets/vehicles/' + name + '.glb', workshopDetail + name + '.glb']),
 )

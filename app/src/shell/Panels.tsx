@@ -18,6 +18,7 @@ import { useTranslation } from 'react-i18next'
 import { Signals, Takeover } from './Interventions'
 import { navigate, useCamera, selectEntity, selectJunction } from '@/store/camera'
 import { signalIndex } from '@/lib/signals'
+import { workshopLivery } from '@/lib/streetFiles'
 import { useEffect, useState, useRef, type ReactNode } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import {
@@ -622,10 +623,10 @@ export function Inspector({ data }: { data: WorkspaceData }) {
                                                     />
                                                 )
                                             )}
-                                            {drive && e.id === f?.ego_entity_id && e.vehicle_model &&
-                                                !['CaoCao60', 'HigerA10', 'D1'].includes(e.vehicle_model) && (
-                                                    <PaintPicker />
-                                                )}
+                                            {drive &&
+                                                e.id === f?.ego_entity_id &&
+                                                e.vehicle_model &&
+                                                !workshopLivery[e.vehicle_model] && <PaintPicker />}
                                             {mode === 'simulate' &&
                                                 f &&
                                                 !ui.reviewing &&

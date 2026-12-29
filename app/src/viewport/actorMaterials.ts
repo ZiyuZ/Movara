@@ -1,5 +1,5 @@
 import { variantFor as hash, walkerIndex } from './vehicleIdentity'
-import { walkers } from '@/lib/streetFiles'
+import { walkers, workshopLivery, workshopModels } from '@/lib/streetFiles'
 import {
     CanvasTexture,
     Color,
@@ -26,7 +26,14 @@ const frameIndex = (e: EntitySnapshot) =>
     e.rider?.kind === 'SharedBike' ? paints.length : (e.id + 1) % paints.length
 
 export const frameColor = (e: EntitySnapshot) => frames[frameIndex(e)]
-export const carColor = (id: number, paint = hash(id) % paints.length) => carPaints[paint]
+const liveries = new Map(
+    workshopModels.map((key) => {
+        const hex = workshopLivery[key]
+        return [key, hex ? new Color(hex) : undefined] as const
+    }),
+)
+export const carColor = (e: EntitySnapshot, paint?: number) =>
+    (e.vehicle_model && liveries.get(e.vehicle_model)) ?? carPaints[paint ?? hash(e.id) % paints.length]
 
 const fabrics = ['#ffffff', '#7faad8', '#fcb38a', '#7ec3b3', '#e991a9', '#aaa5d6', '#bac4d0']
 const brightness = (c: Color) => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b

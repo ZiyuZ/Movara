@@ -1,6 +1,6 @@
 """Front masks, rear lighting signatures and Suzhou service livery."""
 
-from math import pi, sin
+from math import cos, pi, sin
 
 import numpy as np
 from components import number
@@ -9,6 +9,11 @@ from PIL import Image, ImageDraw, ImageFont
 
 
 def taxi_signs(m):
+    if m.name == 'LavidaTaxi':
+        m.texture('TaxiSign', label('苏 州 出 租 汽 车', None, '164570', 65))
+        m.texture('RoofLogo', label('苏 州', '133c8b', size=85), emission=0.16)
+        m.texture('Vacant', label('空 车', '142b24', '6cffa7', 60), emission=0.48)
+        return
     ink = '#203952'
     im = Image.new('RGBA', (704, 180))
     p = ImageDraw.Draw(im)
@@ -59,6 +64,26 @@ def taxi_signs(m):
 
 def roof_box(m):
     h = m.h + 0.022
+    if m.name == 'LavidaTaxi':
+        for z in (-0.195, 0.195):
+            m.box('Gasket', (-0.107, h, z), (0.233, 0.063, 0.072))
+        m.box('183474', (-0.107, h + 0.128, 0), (0.257, 0.222, 0.58), bevel=0.03)
+        for s in [-1, 1]:
+            m.grid(
+                [
+                    [(-0.107 + 0.132 * s, y, -s * z) for z in (-0.277, 0.277)]
+                    for y in (h + 0.224, h + 0.037)
+                ],
+                'RoofLogo',
+                (s, 0, 0),
+            )
+        m.box('Gasket', (0.766, 0.974, 0.38), (0.075, 0.108, 0.218), bevel=0.01)
+        m.grid(
+            [[(0.806, y, z) for z in (0.48, 0.28)] for y in (1.019, 0.93)],
+            'Vacant',
+            (1, 0, 0),
+        )
+        return
     for x in (-0.224, 0.017):
         m.box('Gasket', (x, h, 0), (0.045, 0.087, 0.474))
     m.box('dbe1e5', (-0.094, h + 0.135, 0), (0.333, 0.183, 0.622), bevel=0.039)
@@ -167,6 +192,9 @@ class Face:
     def front(self):
         m = self.m
         name = m.name
+        if name == 'LavidaTaxi':
+            self.lavida()
+            return
         muscle = name == 'Su7'
         open_grille = name in ('Passat', 'Gl8')
         y = name == 'ModelY'
@@ -285,6 +313,127 @@ class Face:
         x, y0, _ = self.point(0, 0.428 if not high else 0.44, 0.034)
         number(m, x, y0, True)
 
+    def lavida(self):
+        """Wide lower intake, chrome grille and two reflector bowls per side."""
+        m = self.m
+        self.panel('Gasket', 0.91, 0.964, 0.116, 0.371, 0.014)
+        for v in (0.158, 0.221, 0.284, 0.347):
+            self.band('PCB', -0.904, 0.904, v, 0.014, 0.023)
+        self.band('Chrome', -0.936, 0.936, 0.128, 0.013, 0.026)
+        self.panel('Gasket', 0.592, 0.486, 0.582, 0.855, 0.012)
+        for v in (0.604, 0.674, 0.747, 0.827):
+            w = 0.486 + 0.39 * (v - 0.582)
+            self.band('Satin', -w, w, v, 0.018, 0.021)
+            self.band('Chrome', -w, w, v, 0.006, 0.025)
+
+        # The reflector rings, bulbs and live light surfaces all follow
+        # the curvature of the fascia instead of a flat vertical plane.
+        samples = np.linspace(0, 2 * pi, 25 if m.detail else 13)
+
+        def ring(r, t, width, height, radii, mat, lens=None):
+            grid = [
+                [self.point(r + w * width * cos(a), t + w * height * sin(a), x) for a in samples]
+                for w, x in radii
+            ]
+            if lens:
+                m.lens(lens, mat, grid, (1, 0, 0))
+            else:
+                m.grid(grid, mat, (1, 0, 0))
+
+        for side in (-1, 1):
+            # Wrap the housing and lens in a single surface around the
+            # fender. A flat rectangular decal would cut across the seam.
+            for mat, lo, hi, bias in [
+                ('Gasket', 0.0, 1.0, 0.018),
+                ('Alloy', 0.062, 0.94, 0.023),
+            ]:
+                lens = []
+                for v in np.linspace(lo, hi, 8):
+                    row = []
+                    for u in np.linspace(0, 1, 23 if m.detail else 13):
+                        t = mix(0.585 + v * 0.27, 0.656 + v * 0.262, u)
+                        t -= 0.016 * sin(u * pi)
+                        r = mix(0.486 + 0.104 * v + lo * 0.23, 1, u)
+                        row.append(self.point(side * r, t, bias))
+                    for u in (0, 0.18, 0.46, 0.81, 1):
+                        t = mix(0.656 + v * 0.262, 0.878 + 0.014 * v, u)
+                        row.append(m.skin(m.nose - u * (0.149 - lo * 0.26), t, side, bias - 0.014))
+                    lens.append(row)
+                m.grid(lens, mat, (1, 0, side))
+            for r, t, w, h in [
+                (0.663, 0.704, 0.092, 0.095),
+                (0.836, 0.738, 0.086, 0.108),
+            ]:
+                ring(
+                    side * r,
+                    t,
+                    w,
+                    h,
+                    [(1, 0.026), (0.89, 0.033), (0.02, 0.027)],
+                    'Satin',
+                )
+                ring(side * r, t, w, h, [(0.86, 0.035), (0.57, 0.039)], 'Chrome')
+                ring(side * r, t, w, h, [(0.565, 0.038), (0.45, 0.045), (0.28, 0.049), (0, 0.05)], 'Lens', 'LowBeam')
+            self.strip(
+                'DRL',
+                0.59 * side,
+                0.953 * side,
+                (0.815, 0.834),
+                (0.867, 0.889),
+                shape=-0.017,
+                offset=0.032,
+            )
+            self.strip(
+                'Lens',
+                0.9 * side,
+                0.966 * side,
+                (0.69, 0.744),
+                (0.715, 0.777),
+                lens='LeftSignal' if side < 0 else 'RightSignal',
+                offset=0.038,
+            )
+            self.strip(
+                'Satin',
+                0.659 * side,
+                0.682 * side,
+                (0.128, 0.355),
+                (0.128, 0.355),
+                offset=0.027,
+            )
+            ring(
+                side * 0.815,
+                0.24,
+                0.074,
+                0.065,
+                [(1, 0.031), (0.878, 0.038), (0, 0.037)],
+                'Alloy',
+            )
+            ring(side * 0.815, 0.24, 0.074, 0.065, [(0.82, 0.038), (0, 0.043)], 'Lens')
+        self.roundel(0.721, 0.079)
+        x, y, _ = self.point(0, 0.472, 0.038)
+        number(m, x, y, True)
+
+    def roundel(self, t, r):
+        m = self.m
+        x, y, _ = self.point(0, t, 0.042)
+        m.oval('Alloy', (x, y, 0), (0.026, r, r), 24)
+        m.oval('PCB', (x + self.s * 0.009, y, 0), (0.022, 0.89 * r, 0.89 * r), 24)
+        for pts in [
+            [(-0.404, 0.805), (0, 0.088), (0.404, 0.805)],
+            [
+                (-0.84, 0.313),
+                (-0.392, -0.799),
+                (0, -0.076),
+                (0.392, -0.799),
+                (0.84, 0.313),
+            ],
+        ]:
+            m.pipe(
+                'Chrome',
+                [(x + self.s * 0.032, y + r * v, r * u) for u, v in pts],
+                0.074 * r,
+            )
+
     def sign(self, word, v, w, h, extra):
         m = self.m
         mat = 'Badge' + word
@@ -371,7 +520,11 @@ class Face:
         if m.name == 'Su7':
             for k in range(-4, 5):
                 self.band('Gasket', k * 0.09 - 0.007, k * 0.09 + 0.007, 0.02, 0.173, 0.02)
-        self.band('Nameplate', -0.275, 0.275, 0.594, 0.068, 0.027)
+        if m.name == 'LavidaTaxi':
+            self.roundel(0.734, 0.065)
+            self.band('Nameplate', 0.348, 0.59, 0.567, 0.043, 0.021)
+        else:
+            self.band('Nameplate', -0.275, 0.275, 0.594, 0.068, 0.027)
         if m.name in ('Gl8', 'QinPlusEV', 'Passat', 'D1'):
             self.band('Alloy', -0.739, 0.739, 0.556, 0.021, 0.025)
         x, y, _ = self.point(0, 0.393, 0.024)

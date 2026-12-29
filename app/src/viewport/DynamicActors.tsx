@@ -69,6 +69,7 @@ const basicBike = {
 const skinTones = ['#bd8968', '#cf9975', '#a76d50', '#e2b192', '#885738'].map((v) => new Color(v))
 const hairColors = ['#2a2320', '#49352e', '#231e1b', '#695a4d'].map((v) => new Color(v))
 const Chassis = extend(TwoWheelerGeometry)
+const taxiBeacon = new Color('#183474')
 const chassis = {
     step: <Chassis args={['step']} />,
     courier: <Chassis args={['courier']} />,
@@ -232,13 +233,15 @@ class Actors {
         if (!('Rectangle' in e.footprint)) return
         const {length:l,width:w}=e.footprint.Rectangle
         const bus=e.vehicle_body==='CityBus'
-        const paint=bus ? colors.transit : carColor(e.id)
+        const paint = bus && !e.vehicle_model ? colors.transit : carColor(e)
         const tall=bus || h>2
         const cabin=tall?l*.987:l*.64
         this.add('distant',dark,0,h*.2,0,l*.85,h*.39,w*.97)
         this.add('distant',paint,0,h*.461,0,l,h*.408,w)
         this.add('distant',dark,tall?0:-l*.052,h*.796,0,cabin,h*.268,w*.918)
         this.add('distant',paint,tall?0:-l*.056,h*.955,0,cabin*(tall?1:.79),h*.09,w*.9)
+        if (e.vehicle_body === 'Taxi')
+            this.add('distant', taxiBeacon, -0.1, h + 0.14, 0, 0.27, 0.22, 0.58)
         for(const side of sides){
             const signal=blink&&(side<0 ? e.left_blinker : e.right_blinker)
             if (lowBeam||signal) this.add('lamp',signal?amber:whiteLight,l*.5,h*.46,w*.356*side,.048,.118,.32)
@@ -350,11 +353,13 @@ class Actors {
         if (e.vehicle_body && h > 2)
             return this.commercial(e, l, w, h, blink, travel, steering, lowBeam)
         const paint = carColor(
-            e.id,
+            e,
             e.kind === 'EgoVehicle' ? useFleet.getState().paint : undefined,
         )
         this.add('body', paint, 0, 0, 0, l, h, w)
         this.add('cabin', dark, 0, 0, 0, l, h, w)
+        if (e.vehicle_body === 'Taxi')
+            this.add('trim', taxiBeacon, -0.1, h + 0.14, 0, 0.27, 0.22, 0.58)
         this.add('trim', dark, 0, 0.155 * h, 0, 0.945 * l, 0.085 * h, 0.68 * w)
         this.add('trim', colors.plate, 0.507 * l, 0.3 * h, 0, 0.015, 0.113, 0.435)
         this.add('trim', dark, 0.501 * l, 0.396 * h, 0, 0.018, 0.056, w * 0.37)
