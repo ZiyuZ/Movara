@@ -1287,7 +1287,7 @@ export const zh = {
     Brake: '制动',
     Reverse: '切换倒挡',
     'Emergency brake': '紧急制动',
-    'Keyboard pressure': '按住油门或方向键逐渐加力，松开立即归零。S 快速制动，空格立即全力制动。',
+    'Keyboard pressure': '按住油门、方向键或 S 逐渐加力，松开立即归零。轻按 S 减速，空格立即全力制动。',
     Space: '空格',
     'Session telemetry': '会话遥测',
     Version: '版本',

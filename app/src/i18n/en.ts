@@ -1289,7 +1289,7 @@ export const en = {
     Brake: 'Brake',
     Reverse: 'Reverse',
     'Emergency brake': 'Emergency brake',
-    'Keyboard pressure': 'Hold to build throttle or steering. Release to zero the input. S builds brake pressure quickly. Space applies full brakes instantly.',
+    'Keyboard pressure': 'Hold to build throttle, steering or brake pressure. Release to zero the input. Tap S to slow down. Space applies full brakes instantly.',
     Space: 'Space',
     'Session telemetry': 'Session telemetry',
     Version: 'Version',

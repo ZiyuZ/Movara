@@ -41,7 +41,7 @@ export class KeyboardAxes {
             ? 1
             : this.brakeSince === undefined
               ? 0
-              : pressure(now - this.brakeSince, 100, 0.3)
+              : pressure(now - this.brakeSince, 1050, 0.075)
 
         // Braking cancels throttle buildup even if W remains held.
         if (!this.brake && (keys.has('KeyW') || keys.has('ArrowUp'))) this.gasSince ??= now

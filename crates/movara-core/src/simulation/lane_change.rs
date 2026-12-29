@@ -116,7 +116,7 @@ impl World {
         // An assigned trip can only use the planned side until a review.
         // Keep both sides when a new decision can still use this sample.
         let planned = car.planned_change(&self.map.network);
-        let horizon = native_duration(car.driver_profile.style) + NATIVE_SIGNAL_S;
+        let horizon = native_duration(car) + NATIVE_SIGNAL_S;
         let committed = car.motor_trip().is_some()
             && !car.review_due(self.scenario.event_time + MAX_VIEW_AGE_S + 1e-9);
         for index in [lane.left_adjacent_lane, lane.right_adjacent_lane]
@@ -255,16 +255,17 @@ fn maneuver(style: DriverStyle) -> (f64, f64, f64) {
     }
 }
 
-// Native drivers allow about 1.3–2.1 m/s² peak lateral acceleration on
-// a 3.5 m lane with a quintic transition. Reference presets retain their
-// calibrated signalling and movement times.
-fn native_duration(style: DriverStyle) -> f64 {
-    match style {
+// The reference is an urban change at 9 m/s. At higher speed use a
+// shallower, longer sweep. At a crawl the minimum travel still binds.
+// Freeze the duration at launch so braking cannot jump the lateral phase.
+fn native_duration(car: &Vehicle) -> f64 {
+    let urban = match car.driver_profile.style {
         DriverStyle::Cautious => 4.,
         DriverStyle::Standard => 3.6,
         DriverStyle::Aggressive => 3.15,
         DriverStyle::SlowReaction => 3.9,
-    }
+    };
+    urban + (0.06 * (car.speed - 9.)).clamp(-0.32, 1.15)
 }
 
 // A lane section boundary need not be the end of a merging lane. Trace
@@ -784,7 +785,7 @@ impl World {
     // waiting for a gap. Use the compact timing only for that opening.
     fn native_change_timing(&self, car: &Vehicle) -> (f64, f64) {
         let style = car.driver_profile.style;
-        let duration = native_duration(style);
+        let duration = native_duration(car);
         let horizon = duration + NATIVE_SIGNAL_S;
         let lane = &self.map.network.driving_lanes[car.lane_index];
         if let Some(target) = car.planned_change(&self.map.network).or(lane.merge_into) {
@@ -1740,7 +1741,7 @@ impl World {
             // Geometric lane length includes the crossing. Reject a late
             // voluntary shift before its indicator comes on, also on green:
             // a change of phase must not strand the body between lanes.
-            let lead = if horizon >= native_duration(car.driver_profile.style) {
+            let lead = if horizon >= native_duration(car) {
                 NATIVE_SIGNAL_S
             } else {
                 SIGNAL_LEAD_S
@@ -1771,7 +1772,7 @@ impl World {
         // have room to finish, even if full acceleration would put
         // them across the next stripe. Only the compact manoeuvre in
         // the route's final opening gets this alternative.
-        if horizon < native_duration(car.driver_profile.style)
+        if horizon < native_duration(car)
             && self.traffic_model() == TrafficModelPreset::MovaraNative
             && car.planned_change(self.network()) == Some(target)
             && let Some(trip) = car.motor_trip()
@@ -1817,6 +1818,32 @@ mod tests {
     use crate::simulation::braking::integrate;
 
     use crate::VehicleModel;
+
+    #[test]
+    fn native_sweep_takes_longer_at_speed_and_stalls_at_rest() {
+        let (world, lane) = crate::simulation::two_lane_test_world();
+        let mut car = world.vehicles()[0].clone();
+        let mut last = 0.;
+        for speed in [4., 9., 16., 28.] {
+            car.speed = speed;
+            let duration = native_duration(&car);
+            assert!(duration > last);
+            last = duration;
+        }
+        let stopped = integrate(Default::default(), 1., 0., 0., 0., 1.);
+        let change = LaneChange {
+            source_lane: lane,
+            target_lane: world.network().driving_lanes[lane]
+                .left_adjacent_lane
+                .unwrap(),
+            progress: 0.35,
+            duration_s: last,
+            signal_lead_s: 0.,
+            sweep_m: 12.,
+            steering_bias: 0.,
+        };
+        assert_eq!(change.at(stopped, 1., 0.).progress, change.progress);
+    }
 
     #[test]
     fn a_short_signal_approach_ends_at_the_painted_line_in_both_lanes() {

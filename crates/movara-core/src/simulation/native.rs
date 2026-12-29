@@ -325,6 +325,27 @@ impl Driver {
         };
         let required = (target > 0. && target.is_finite()).then(|| closing.powi(2) / (2. * target));
         let mut command = (step.requested_speed - speed) / dt;
+        // Only ease into routine braking when there is space for the pressure
+        // ramp. Never soften a conflict, a short gap or a controller request.
+        let comfort = parameters
+            .comfort_decel
+            .min(config.physical_limit(friction));
+        if step.agent_action.is_none()
+            && !step.emergency_braking
+            && command < 0.
+            && command >= -comfort - 1e-8
+            && speed > 1.
+            && comfort > 0.
+            && (step.stop_reason.is_none() || step.stop_reason == Some(StopReason::Signal))
+        {
+            let jerk = 4.5;
+            let reserve = speed * (comfort / jerk + config.brake_response_time_s + dt);
+            let space = stop.min(gap);
+            if space > reserve + speed.powi(2) / (2. * comfort) {
+                let applied = pressure * config.max_brake_force_n / config.mass_kg;
+                command = command.max(-applied - jerk * dt);
+            }
+        }
         // Leave room for pressure build-up before reaching the clearance target.
         if step.stop_reason == Some(StopReason::Signal) && stop.is_finite() {
             let remaining = stop - speed * (dt + config.brake_response_time_s * (1. - pressure));
@@ -758,6 +779,43 @@ impl World {
             })
             .unwrap_or_default())
     }
+}
+
+#[test]
+fn service_brakes_ramp_only_with_enough_room() {
+    let (mut world, _) = super::two_lane_test_world();
+    let dt = 0.05;
+    world.step(dt).unwrap();
+    let sample = world.vehicles()[0].longitudinal_step.unwrap();
+    let parameters = world.traffic_model_params();
+    let request = |gap, emergency| {
+        let mut step = LongitudinalStep {
+            agent_action: None,
+            start_speed: 10.,
+            requested_speed: 10. - dt * parameters.comfort_decel,
+            stop_reason: None,
+            stop_distance_m: None,
+            leader_gap_m: Some(gap),
+            emergency_braking: emergency,
+            ..sample
+        };
+        Driver::default().actuate(
+            &world,
+            &mut step,
+            DrivingConditions {
+                stop_id: None,
+                pressure: 0.,
+                friction: 1.,
+                dt,
+                leader_speed: 8.,
+                parameters,
+            },
+        );
+        step.native_driver.unwrap().requested_decel_mps2
+    };
+    assert!((request(100., false) - 4.5 * dt).abs() < 1e-9);
+    assert!((request(5., false) - parameters.comfort_decel).abs() < 1e-9);
+    assert!((request(100., true) - parameters.comfort_decel).abs() < 1e-9);
 }
 
 #[test]
