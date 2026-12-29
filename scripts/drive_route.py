@@ -282,6 +282,43 @@ class ControlledPath(LaneRoute):
             & (np.abs(dx * b - dy * a) <= y + side * dot + front * cross)
         )
 
+    def turning_gap(self, other, x, y, yaw, box):
+        """Clearance to an oncoming driver already starting a left turn.
+
+        A straight velocity extrapolation misses the first part of the arc.
+        Project the measured yaw rate until the car crosses our lane or
+        straightens at a right angle. A blinker alone cannot establish motion.
+        """
+        rate = other.get('angular_velocity', {}).get('z', 0.0)
+        if rate < 0.10 or not other.get('left_blinker'):
+            return float('inf')
+        u, v = cos(yaw), sin(yaw)
+        ox, oy = xy(other['pose']['position'])
+        lateral = (oy - y) * u - (ox - x) * v
+        if lateral <= 0:
+            return float('inf')
+        along = (ox - x) * u + (oy - y) * v
+        h = other['pose']['yaw'] - yaw
+        speed = other['speed']
+        a, b = cos(h), sin(h)
+        if b > 0.03:
+            return float('inf')
+        radius = speed / rate
+        remaining = atan2(-a, -b)
+        for _ in range(36):
+            step = min(rate * 0.1, remaining)
+            remaining -= step
+            h += step
+            c, d = cos(h), sin(h)
+            along += radius * (d - b)
+            lateral += radius * (a - c) - speed * (0.1 - step / rate)
+            a, b = c, d
+            reach = (abs(b) * box['length'] + abs(a) * box['width']) * 0.5
+            if lateral <= self.width * 0.5 + 0.19 + reach:
+                front = (abs(a) * box['length'] + abs(b) * box['width']) * 0.5
+                return along - front - self.length * 0.5
+        return float('inf')
+
     def crossing_speed(self, other, x, y, speed, yaw, s, box):
         """Yield before the nose sweeps through an occupied crossing.
 
@@ -294,6 +331,10 @@ class ControlledPath(LaneRoute):
         h = other['pose']['yaw']
         opposing = cos(h - yaw) < -0.3
         a, b = cos(h), sin(h)
+        turning = float('inf')
+        if opposing:
+            room = self.turning_gap(other, x, y, yaw, box)
+            turning = max(0.0, 0.75 * (room - 1.5))
         if abs(sin(h - yaw)) < 0.32:
             # A left turn starts almost parallel to the oncoming stream.
             # Look through the bend before deciding that the paths are parallel.
@@ -301,7 +342,7 @@ class ControlledPath(LaneRoute):
                 return float('inf')
             j = min(len(self.unit) - 1, np.searchsorted(self.samples, s + max(5.0, 3.5 * speed)))
             if abs(a * self.unit[j, 1] - b * self.unit[j, 0]) < 0.32:
-                return float('inf')
+                return turning
         ox, oy = xy(other['pose']['position'])
         vx, vy = xy(other['linear_velocity'])
         if (ox - x) * vx + (oy - y) * vy > 0.0:
@@ -339,7 +380,7 @@ class ControlledPath(LaneRoute):
             box = {**box, 'length': box['length'] + extra}
         hit = self.footprints_overlap(dx, dy, u, v, a, b, box)
         if not hit.any():
-            return float('inf')
+            return turning
         i = int(np.argmax(hit))
         limit = (d[i] - 1.25) / (times[i] + 0.75)
         if opposing:
@@ -351,7 +392,7 @@ class ControlledPath(LaneRoute):
             overlap = np.abs(dx * b - dy * a) <= reach + box['width'] / 2
             edge = np.argmax(overlap)
             limit = min(limit, 0.82 * (d[edge] - 1.25))
-        return max(0.0, limit)
+        return min(turning, max(0.0, limit))
 
     def rear_merge_speed(self, other, s, v, lateral, box):
         """Make room for an overtaking vehicle before leaving our lane.

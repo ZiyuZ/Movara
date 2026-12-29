@@ -67,6 +67,20 @@ class CrossingTests(unittest.TestCase):
     def allowed(self, other, speed=5):
         return self.path.controls(0, 0, 0, speed, pi / 2, 15, [other])[2]
 
+    def test_bus_leaves_room_for_a_committed_oncoming_turn(self):
+        # The front corner of a left-turning car reaches the bus lane well
+        # before its linear velocity alone would predict a crossing.
+        other = van(-6.9, 18.4, yaw=-pi / 2 + 0.025, speed=3.55)
+        other.update(left_blinker=True, angular_velocity={"z": 0.25})
+        self.assertLess(self.allowed(other, 6.1), 1)
+        # Neither a parked car, a blinker alone, nor a turn away should block it.
+        self.assertEqual(self.allowed(dict(other, speed=0)), 5)
+        self.assertEqual(self.allowed(dict(other, angular_velocity={"z": 0})), 5)
+        self.assertEqual(self.allowed(dict(other, left_blinker=False)), 5)
+        self.assertEqual(self.allowed(dict(other, angular_velocity={"z": -0.25})), 5)
+        other["pose"]["position"]["x"] = -16
+        self.assertEqual(self.allowed(other), 5)
+
     def test_brakes_before_vehicle_enters_our_lane(self):
         self.assertLess(self.allowed(van(-8, 11)), 4)
         self.assertLess(self.allowed(van(8, 11, yaw=pi)), 4)
