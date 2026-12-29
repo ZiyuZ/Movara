@@ -122,7 +122,9 @@ class LaneRoute:
             if entry not in lanes:
                 raise ValueError(f'Unknown driving lane {entry}')
             if change and (
-                len(change) != 1 or int(lane) * int(change[0]) <= 0 or axis + ':' + change[0] not in lanes
+                len(change) != 1
+                or int(lane) * int(change[0]) <= 0
+                or axis + ':' + change[0] not in lanes
             ):
                 raise ValueError(f'Invalid lane change {token}')
             if previous:
@@ -299,7 +301,7 @@ class ControlledPath(LaneRoute):
         times = np.arange(0.1, min(3.3, 1.5 + speed / 3.5), 0.1)
         # A stopped driver should still check the first few metres of
         # a restart. Do not assume a crawling vehicle is already at speed.
-        d = times * speed + np.minimum(0.85 * times**2, max(0., 3.0 - speed) * times)
+        d = times * speed + np.minimum(0.85 * times**2, max(0.0, 3.0 - speed) * times)
         at = s + d
         tail = at - 0.5 * self.wheelbase
         # Restrict interpolation to the swept section, even on very long routes.
@@ -307,7 +309,7 @@ class ControlledPath(LaneRoute):
         window = slice(max(0, lo - 1), hi + 1)
         samples = self.samples[window]
         road_x, road_y = self.coords[window].T
-        residual = np.maximum(0., 1. - d / max(1., self.wheelbase))
+        residual = np.maximum(0.0, 1.0 - d / max(1.0, self.wheelbase))
         px = np.interp(at, samples, road_x) + residual * (x - np.interp(s, samples, road_x))
         py = np.interp(at, samples, road_y) + residual * (y - np.interp(s, samples, road_y))
         u = np.interp(tail, samples, self.unit[window, 0])
@@ -322,7 +324,44 @@ class ControlledPath(LaneRoute):
             return float('inf')
         i = int(np.argmax(hit))
         # Preserve a braking reserve before the first predicted contact.
-        return max(0., (d[i] - 1.25) / (times[i] + 0.75))
+        return max(0.0, (d[i] - 1.25) / (times[i] + 0.75))
+
+    def rear_merge_speed(self, other, s, v, lateral, box):
+        """Make room for an overtaking vehicle before leaving our lane.
+
+        On a long bus the outside front corner reaches the next lane well
+        before the centre. In particular a second car may be catching us
+        while we slow to let the first one pass.
+        """
+        closing = other['speed'] - v
+        h = other['pose']['yaw']
+        a, b = cos(h), sin(h)
+        horizon = max(8.0, 4.0 * v, v * v / 6.0 + 3.0)
+        i, j = np.searchsorted(self.samples, [s, s + horizon])
+        if i >= j:
+            return float('inf')
+        tx, ty = (self.coords[i:j] - xy(other['pose']['position'])).T
+        u, w = self.unit[i:j].T
+        run = tx * a + ty * b
+        side = tx * b - ty * a
+        corner = self.length * abs(u * b - w * a) + self.width * abs(u * a + w * b)
+        # Reject straight, parallel travel even on narrow streets.
+        crossing = np.flatnonzero(
+            (abs(side) < (corner + box['width']) * 0.5 + 0.15) & (abs(side) < abs(lateral) - 0.015)
+        )
+        if not crossing.size:
+            return float('inf')
+        k = crossing[0]
+        front = (self.length + box['length']) * 0.5
+        advance = self.samples[i + k] - s
+        # A gap is usable only if the following driver can match our
+        # speed after reacting, without an emergency brake.
+        reserve = front + 2.0 + 0.85 * closing + closing * closing / 5.0
+        if run[k] - other['speed'] * advance / max(0.5, v) > reserve:
+            return float('inf')
+        room = max(0.0, advance - 1.0)
+        clear_in = (run[k] + front + 1.0) / other['speed']
+        return min(sqrt(5.2 * room), room / max(0.5, clear_in))
 
     def merge_speed(self, other, s, v, yaw, dx, dy, box):
         """Look over the shoulder before entering an adjacent lane.
@@ -338,7 +377,11 @@ class ControlledPath(LaneRoute):
         gap = dx * c + dy * d
         lateral = dx * d - dy * c
         width = (self.width + box['width']) * 0.5
-        if abs(lateral) > 7 or gap > 35 or gap < -17:
+        if abs(lateral) > 7 or gap > 35 or gap < -55:
+            return float('inf')
+        if gap < 0 and abs(lateral) > width + 0.03 and other['speed'] > v + 0.2:
+            return self.rear_merge_speed(other, s, v, lateral, box)
+        if gap < -17:
             return float('inf')
         front = (self.length + box['length']) * 0.5
         at = other['pose']['position']
@@ -376,7 +419,7 @@ class ControlledPath(LaneRoute):
                 rectangle = other['footprint'].get('Rectangle')
                 if rectangle:
                     speed = min(speed, self.crossing_speed(other, x, y, v, yaw, s, rectangle))
-            if merging and car and -21 < gap < 39 and abs(dx * w - dy * u) < 8:
+            if merging and car and -57 < gap < 39 and abs(dx * w - dy * u) < 10:
                 rectangle = other['footprint'].get('Rectangle')
                 if rectangle:
                     speed = min(speed, self.merge_speed(other, s, v, yaw, dx, dy, rectangle))
@@ -401,6 +444,20 @@ class ControlledPath(LaneRoute):
                 continue
             at, deviation, _ = self.match(ox, oy, s)
             box = other['footprint'].get('Rectangle')
+            # A car which just finished overtaking us is still close to
+            # our future lane. Treating its present box as a stationary
+            # obstacle makes us brake right in front of the next overtaker.
+            # Until the normal headway opens, coast without accelerating.
+            if box and merging:
+                angle = other['pose']['yaw'] - yaw
+                alignment = cos(angle)
+                projected = alignment * other['speed']
+                rear = 0.5 * (alignment * box['length'] + abs(sin(angle)) * box['width'])
+                room = gap - self.length / 2 - rear
+                if alignment > 0.98 and projected > v + 0.5 and room > 0.5:
+                    if deviation < self.width * 0.5 + box['width'] * 0.5 + 0.4:
+                        speed = min(speed, max(v, (room - 2.2) * 0.71))
+                    continue
             if deviation > 2.32 or at < s:
                 if box and at >= s - 1 and deviation < 0.6 * (box['length'] + self.length):
                     speed = min(speed, max(0, (self.occupied(other, s, at, box) - 1.45) * 0.82))
@@ -427,9 +484,9 @@ def project(server, source=None, pid=None):
     if source is None:
         raise ValueError('Missing source or project')
     if source.suffix == '.xodr':
-        data = dict(xodr=source.read_text())
+        data = {'xodr': source.read_text()}
     elif source.suffix == '.json':
-        data = dict(project=loads(source.read_bytes()))
+        data = {'project': loads(source.read_bytes())}
     else:
         raise ValueError('Use .movara.json or .xodr, or open a ZIP once and pass --project')
     meta = loads(request(url, data))
@@ -503,7 +560,9 @@ def follow(driver, path, trip, verbose=False, service=Service()):
     contacts = set()
     stop_errors = []
     last_report = -30
-    for step in range(16000):
+    # Give long itineraries the same opportunity to clear queues as
+    # short ones. Controls are applied at 10 Hz, simulation steps at 20.
+    for step in range(max(16000, int(10 * path.line.length / 4))):
         e = next(a for a in snapshot['entities'] if a['id'] == driver.entity)
         if e.get('alighted') is not None and alighted is None:
             alighted = e['alighted']
@@ -547,21 +606,21 @@ def follow(driver, path, trip, verbose=False, service=Service()):
                 raise RuntimeError('missed the connecting passenger')
             if dropoff and alighted is None:
                 raise RuntimeError(f'{trip} missed its drop-off')
-            return dict(
-                trip=trip,
-                model=model,
-                seconds=round(now, 2),
-                metres=round(distance - initial, 2),
-                max_error_m=round(worst, 3),
-                signals=passed,
-                stops=dwells,
-                bay_errors_m=stop_errors,
-                boarded=boarded,
-                feeder=feeder,
-                alighted=alighted,
-                ego_contacts=0,
-                background_contacts=len(contacts),
-            )
+            return {
+                'trip': trip,
+                'model': model,
+                'seconds': round(now, 2),
+                'metres': round(float(distance - initial), 2),
+                'max_error_m': round(float(worst), 3),
+                'signals': passed,
+                'stops': dwells,
+                'bay_errors_m': stop_errors,
+                'boarded': boarded,
+                'feeder': feeder,
+                'alighted': alighted,
+                'ego_contacts': 0,
+                'background_contacts': len(contacts),
+            }
         steer, turn, target = path.controls(
             x, y, e['pose']['position']['z'], speed, e['pose']['yaw'], distance, snapshot['entities']
         )
@@ -575,7 +634,7 @@ def follow(driver, path, trip, verbose=False, service=Service()):
                 if gap < 0.24 and speed < 0.01:
                     if pause is None:
                         pause = now
-                        stop_errors.append(round(abs(gap), 3))
+                        stop_errors.append(round(abs(float(gap)), 3))
                         if abs(gap) > 0.36:
                             raise RuntimeError((trip, 'stopped beyond bay', gap, now))
                         for door in doors:
@@ -589,7 +648,10 @@ def follow(driver, path, trip, verbose=False, service=Service()):
                     elif transfer and dropoff and not alighted:
                         if now - pause > 30:
                             raise RuntimeError((trip, 'passenger did not alight', now, x, y))
-                    elif now - pause >= event - 2.0 and e.get('doors', {}).get('requested', [False] * 4)[3]:
+                    elif (
+                        now - pause >= event - 2.0
+                        and e.get('doors', {}).get('requested', [False] * 4)[3]
+                    ):
                         for door in doors:
                             assert e['doors']['fraction'][1 if door == 'FrontRight' else 3] > 0.99
                             driver.command('SetEgoDoor', door=door, open=False)
@@ -632,13 +694,13 @@ def follow(driver, path, trip, verbose=False, service=Service()):
             accel = min(accel, -bay_brake)
         driver.command(
             'SetEgoControl',
-            control=dict(
-                throttle=max(0.0, min(1.0, (accel + 0.0015 * speed * speed) / 3.8)),
-                brake=max(0.0, -accel / 9),
-                steer=steer,
-                reverse=False,
-                turn_signal=turn,
-            ),
+            control={
+                'throttle': max(0.0, min(1.0, (accel + 0.0015 * speed * speed) / 3.8)),
+                'brake': max(0.0, -accel / 9),
+                'steer': steer,
+                'reverse': False,
+                'turn_signal': turn,
+            },
         )
         for _ in range(2):
             snapshot = driver.call('Step')
@@ -660,13 +722,16 @@ def follow(driver, path, trip, verbose=False, service=Service()):
 
 def drive(server, pid, path, plan, trip, verbose=False, *, entity=1, service=Service()):
     url = server.rstrip('/') + '/api/sessions'
-    frame = loads(request(url, dict(project_id=pid, plan_index=plan, mode='lockstep', dt=0.05)))
+    frame = loads(request(url, {'project_id': pid, 'plan_index': plan, 'mode': 'lockstep', 'dt': 0.05}))
     url += '/' + frame['session_id']
     if verbose:
         print(trip, frame['session_id'], flush=True)
     try:
+        # Keep the full roster until this driver has selected an ego. All
+        # controller queries (including oncoming traffic) fit within 200 m.
+        scope = '&ego_radius_m=200' if frame.get('ego_entity_id') in (entity, None) else ''
         with connect(
-            url.replace('http', 'ws', 1) + '/ws?role=controller',
+            url.replace('http', 'ws', 1) + '/ws?role=controller' + scope,
             max_size=None,
             compression=None,
             proxy=None,
@@ -703,7 +768,9 @@ if __name__ == '__main__':
     group.add_argument('--project', type=UUID, help='existing server project, preserved after the run')
     parser.add_argument('--plan', type=int, default=0)
     parser.add_argument('--entity', type=int, default=1, help='vehicle present in the first snapshot')
-    parser.add_argument('--lanes', required=True, help='ordered driving lanes, e.g. "1:-1 1@1:-1/-2 2:-2"')
+    parser.add_argument(
+        '--lanes', required=True, help='ordered driving lanes, e.g. "1:-1 1@1:-1/-2 2:-2"'
+    )
     parser.add_argument('--speed-kmh', type=float, default=30, help='cruise ceiling, default 30')
     parser.add_argument('--stop', action='append', default=[], type=stop, metavar='X,Y,SECONDS')
     parser.add_argument('--verbose', action='store_true')

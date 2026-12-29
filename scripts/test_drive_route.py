@@ -31,6 +31,35 @@ def van(x, y, z=0, yaw=0, speed=4.167):
     }
 
 
+class MergingTests(unittest.TestCase):
+    def setUp(self):
+        points = []
+        for x in range(121):
+            f = min(1, x / 86)
+            points.append((x, -3.3 * f * f * (3 - 2 * f)))
+        self.path = bus(points)
+        self.path.merges.append((0, 86))
+
+    def allowed(self, dx, y, speed):
+        car = van(18 + dx, y, speed=speed)
+        return self.path.controls(18, -0.37, 0, 4.5, -0.038, 18, [car])[2]
+
+    def test_waits_for_second_faster_vehicle_behind(self):
+        self.assertLess(self.allowed(-27, -3.3, 13), 3)
+        self.assertLess(self.allowed(-2, -3.3, 4.5), 3)
+
+    def test_does_not_yield_to_traffic_in_unaffected_lanes(self):
+        self.assertEqual(self.allowed(-27, 3.3, 13), 5)
+        self.assertEqual(self.allowed(-27, -6.6, 13), 5)
+        self.assertEqual(self.allowed(-36, -3.3, 5), 5)
+        self.assertEqual(self.allowed(-27, -3.3, 2.5), 5)
+
+    def test_overtaker_ahead_is_not_a_stationary_obstacle(self):
+        self.assertGreaterEqual(self.allowed(10, -3.3, 13), 4.5)
+        self.assertLess(self.allowed(10, -3.3, 0), 4.5)
+        self.assertLess(self.allowed(8, -1.0, 1.5), 4.5)
+
+
 class CrossingTests(unittest.TestCase):
     def setUp(self):
         self.path = bus([(0, -15), (0, 60)])
