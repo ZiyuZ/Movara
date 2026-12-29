@@ -210,7 +210,7 @@ export function RoadBar({ data }: Props) {
                             label={t('Median')}
                             unit="m"
                             min={1.5}
-                            max={30}
+                            max={60}
                             step={0.1}
                             value={o.median}
                             set={(median) => configure({ ...o, median })}

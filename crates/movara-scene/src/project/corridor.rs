@@ -4,6 +4,11 @@ use super::*;
 use crate::model::DividedRoad;
 use movara_core::road_layout::PlanGeometryKind;
 
+// Explicitly paired frontage roads can enclose a whole viaduct and
+// several ramps. Keep automatic inference conservative on imported maps.
+pub(super) const MAX_MEDIAN_M: f64 = 60.;
+const AUTO_MEDIAN_M: f64 = 30.;
+
 fn carriageway(r: &AuthoredRoad) -> bool {
     r.junction_id.is_none()
         && r.right_hand_traffic
@@ -20,6 +25,11 @@ fn carriageway(r: &AuthoredRoad) -> bool {
 }
 
 fn candidates(layout: &ProjectLayout, automatic: bool) -> Vec<DividedRoad> {
+    let limit = if automatic {
+        AUTO_MEDIAN_M
+    } else {
+        MAX_MEDIAN_M
+    };
     let used: BTreeSet<_> = layout
         .divided_roads
         .iter()
@@ -50,7 +60,7 @@ fn candidates(layout: &ProjectLayout, automatic: bool) -> Vec<DividedRoad> {
             let (dx, dy) = (h.x - g.x, h.y - g.y);
             let median = dy * cs - dx * sn;
             if (dx * cs + dy * sn - g.length).abs() > 0.01
-                || !(1.5 - 1e-6..=30. + 1e-6).contains(&median)
+                || !(1.5 - 1e-6..=limit + 1e-6).contains(&median)
             {
                 continue;
             }
@@ -129,7 +139,7 @@ pub(super) fn validate(layout: &ProjectLayout) -> Result<(), CoreError> {
         .map(|r| &r.id)
         .collect();
     for group in &layout.divided_roads {
-        if !(1.5 - 1e-6..=30. + 1e-6).contains(&group.median)
+        if !(1.5 - 1e-6..=MAX_MEDIAN_M + 1e-6).contains(&group.median)
             || [&group.forward, &group.reverse]
                 .into_iter()
                 .any(|id| !roads.contains(id) || !seen.insert(id))

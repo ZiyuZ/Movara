@@ -48,7 +48,7 @@ pub(super) fn divided(
     if !(1. ..=5000.).contains(&length)
         || !(1..=6).contains(&lanes)
         || !(2.5..=5.).contains(&width)
-        || !(1.5..=30.).contains(&median)
+        || !(1.5..=super::corridor::MAX_MEDIAN_M).contains(&median)
         || match edge {
             Edge::Shoulder(w) => !(0.25..=6.).contains(&w),
             Edge::Street { sidewalk, cycleway } => {
@@ -404,6 +404,24 @@ pub(super) fn join_destination(
         link(road, front, target, other);
     }
     Ok(())
+}
+
+#[test]
+fn wide_frontage_roads_pair_explicitly_only() {
+    let roads = divided(1, [-200., 0.], [200., 0.], 3, 3.5, 38., Edge::Shoulder(1.)).unwrap();
+    let mut layout = ProjectLayout {
+        roads,
+        ..Default::default()
+    };
+    assert!(super::corridor::recognize(&layout).is_empty());
+    layout.divided_roads.push(crate::model::DividedRoad {
+        forward: "1".into(),
+        reverse: "2".into(),
+        median: 38.,
+    });
+    super::corridor::validate(&layout).unwrap();
+    layout.divided_roads[0].median = f64::NAN;
+    assert!(super::corridor::validate(&layout).is_err());
 }
 
 #[test]
