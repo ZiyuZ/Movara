@@ -117,6 +117,14 @@ pub(super) struct Frame {
 }
 
 impl Frame {
+    pub(super) fn follower(&self, index: usize, station: f64) -> Option<Occupant> {
+        self.cars
+            .iter()
+            .filter(|(lane, (_, at, _))| *lane == index && *at < station)
+            .map(|(_, other)| *other)
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+    }
+
     /// Vehicles in a sampled queue can have very different wheelbases.
     /// Only use dimensions that were visible at sampling time.
     pub(super) fn observed_length(&self, id: u64) -> Option<f64> {
@@ -522,12 +530,7 @@ impl Driver {
             }
         }
         if sampling {
-            frame.lane_views = world.sample_lane_views(
-                car,
-                config,
-                &vision,
-                !frame.crashes.is_empty() || !frame.hazards.is_empty(),
-            )?;
+            frame.lane_views = world.sample_lane_views(car, config, &vision, &frame)?;
             let lane = &world.map.network.driving_lanes[car.lane_index];
             let lanes = [
                 Some(lane.index),

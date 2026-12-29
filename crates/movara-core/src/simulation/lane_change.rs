@@ -105,8 +105,9 @@ impl World {
         car: &Vehicle,
         config: super::PerceptionConfig,
         vision: &super::visibility::Vision<'_>,
-        obstruction: bool,
+        frame: &super::native::Frame,
     ) -> Result<Vec<LaneView>, CoreError> {
+        let obstruction = !frame.crashes.is_empty() || !frame.hazards.is_empty();
         let lane = &self.map.network.driving_lanes[car.lane_index];
         let mut views = Vec::new();
         if car.lane_change.is_some() || car.lane_change_cooldown_s > MAX_VIEW_AGE_S {
@@ -151,9 +152,25 @@ impl World {
                 }
                 Ok(false)
             };
-            if !visible(index, station)? {
-                continue;
-            }
+            // The first sight sample can be *inside* a van waiting
+            // alongside. Bound the visible interval by its observed nose.
+            // Never count any blind space behind that point as clear.
+            let first = if visible(index, station)? {
+                station
+            } else {
+                let Some(behind) = frame.follower(index, station) else {
+                    continue;
+                };
+                let Some(body) = self.yielding_neighbour(car, index, Some(behind), frame) else {
+                    continue;
+                };
+                let nose = behind.1 + body.length * 0.5;
+                let next = nose + 0.5 * PROBE_STEP_M;
+                if nose < station || next >= target.length || !visible(index, next)? {
+                    continue;
+                }
+                next
+            };
             // Bound the scan by the maneuver envelope. A reused frame must
             // also cover travel between sensing and the decision.
             let params = driver_parameters(self.traffic_model_params(), car.driver_profile);
@@ -174,10 +191,10 @@ impl World {
                 );
             let front = margin + top * (age + horizon);
             let scan = |direction: f64, distance: f64| -> Result<f64, CoreError> {
-                let mut end = station;
+                let mut end = first;
                 let steps = (distance / PROBE_STEP_M).ceil().min(60.) as u32;
                 for step in 1..=steps {
-                    let s = (station + direction * PROBE_STEP_M * f64::from(step))
+                    let s = (first + direction * PROBE_STEP_M * f64::from(step))
                         .clamp(0., target.length);
                     if s == end || !visible(index, s)? {
                         break;
@@ -186,7 +203,11 @@ impl World {
                 }
                 Ok(end)
             };
-            let mut behind = scan(-1., rear)?;
+            let mut behind = if first > station {
+                first
+            } else {
+                scan(-1., rear)?
+            };
             if !target.predecessors.is_empty()
                 && behind == 0.
                 && (obstruction || planned == Some(index))
@@ -843,6 +864,8 @@ impl World {
             })
     }
 
+    /// Report the stationary body whose clearance was checked along the
+    /// entire sweep so the live reservation can verify the same observation.
     pub(super) fn plan_lane_change(
         &self,
         vehicle: &mut Vehicle,
@@ -851,7 +874,7 @@ impl World {
         view: Option<&super::native::Frame>,
         dt: f64,
         requested: Option<usize>,
-    ) -> Result<(), CoreError> {
+    ) -> Result<Option<super::lateral::Body>, CoreError> {
         let params = driver_parameters(self.traffic_model_params(), vehicle.driver_profile);
         let grip = self.effective_friction_at(vehicle.pose.position);
         let sumo = self.traffic_model().sumo_driver(params, grip);
@@ -866,7 +889,7 @@ impl World {
             vehicle.lc2013.approach(vehicle.speed, dt);
         }
         if vehicle.is_cyclist() || vehicle.lane_change.is_some() || vehicle.lateral.is_some() {
-            return Ok(());
+            return Ok(None);
         }
         let adjacent = [lane.left_adjacent_lane, lane.right_adjacent_lane];
         let adjacent = adjacent
@@ -940,13 +963,13 @@ impl World {
             || vehicle.departure_delay_s.is_some()
             || remaining < MIN_CHANGE_ROOM_M
         {
-            return Ok(());
+            return Ok(None);
         }
         if view.is_some()
             && let Some(target) = vehicle.planned_change(&self.map.network)
             && !self.prepare_trip_change(vehicle, occupants, target, horizon)
         {
-            return Ok(());
+            return Ok(None);
         }
         let carla_tm = self.traffic_model() == crate::TrafficModelPreset::CarlaTm;
         let (politeness_scale, threshold_scale) = if carla_tm {
@@ -963,7 +986,7 @@ impl World {
             && vehicle.planned_change(&self.map.network).is_none()
             && remaining < speed * horizon + 7.0
         {
-            return Ok(());
+            return Ok(None);
         }
         let here = Neighbors::at(&occupants[lane.index], vehicle.id, station);
         let dimensions = vehicle.dimensions(self.config);
@@ -1084,7 +1107,7 @@ impl World {
             && (hazard_gap < speed * signal_lead_s + 0.75 * MIN_SWEEP_M
                 || speed.powi(2) >= 3. * params.comfort_decel * grip * hazard_gap)
         {
-            return Ok(());
+            return Ok(None);
         }
         let current_red = color_stop(lane);
         let lookahead =
@@ -1247,17 +1270,21 @@ impl World {
             }
             let neighbors =
                 Neighbors::target_gap(target, &self.map.network, occupants, vehicle.id, target_s);
-            let queued = required
-                && view.is_some_and(|frame| {
-                    neighbors.shared_queue(
-                        &here,
-                        frame,
-                        vehicle,
-                        (lane, target),
-                        length,
-                        params.min_gap_m,
-                    )
-                });
+            let yielding = view.and_then(|frame| {
+                self.yielding_neighbour(vehicle, target.index, neighbors.behind, frame)
+            });
+            let queued = yielding.is_some()
+                || required
+                    && view.is_some_and(|frame| {
+                        neighbors.shared_queue(
+                            &here,
+                            frame,
+                            vehicle,
+                            (lane, target),
+                            length,
+                            params.min_gap_m,
+                        )
+                    });
             if let Some(frame) = view
                 && !neighbors.observed_gap_safe(target, vehicle, frame, self, horizon, queued)
             {
@@ -1387,14 +1414,14 @@ impl World {
                 continue;
             }
             if (priority > 0 || keep_right || incentive > threshold)
-                && best.is_none_or(|(old_priority, old_score, _)| {
+                && best.is_none_or(|(old_priority, old_score, _, _)| {
                     priority > old_priority || (priority == old_priority && incentive > old_score)
                 })
             {
-                best = Some((priority, incentive, target.index));
+                best = Some((priority, incentive, target.index, yielding));
             }
         }
-        if let Some((_, _, target_lane)) = best {
+        if let Some((_, _, target_lane, yielding)) = best {
             // On a slow start, allow the rear axle to follow a shallow
             // arc so the outside corners stay clear of roadside objects.
             let length = vehicle.dimensions(self.config).0;
@@ -1443,16 +1470,17 @@ impl World {
                 steering_bias: 0.,
             };
             if let Some(frame) = view {
-                if !change.plan_steering(self, vehicle, runout)?
+                if !change.plan_steering(self, vehicle, runout, yielding)?
                     || self.pedestrian_blocks_change(vehicle, change, frame, params.max_accel)?
                 {
-                    return Ok(());
+                    return Ok(None);
                 }
             }
             vehicle.lc2013 = LaneChangeMemory::default();
             vehicle.lane_change = Some(change);
+            return Ok(yielding);
         }
-        Ok(())
+        Ok(None)
     }
 
     pub(super) fn vehicle_by_id(&self, id: u64) -> Option<&Vehicle> {
@@ -1503,6 +1531,7 @@ impl LaneChange {
         world: &World,
         car: &Vehicle,
         runout: f64,
+        yielding: Option<super::lateral::Body>,
     ) -> Result<bool, CoreError> {
         let (length, width, height) = car.dimensions(world.config);
         let footprint = crate::Footprint::Rectangle {
@@ -1540,7 +1569,21 @@ impl LaneChange {
                     let station = start + sweep * candidate.progress;
                     let mut pose = candidate.pose(road, station, 0., true)?;
                     pose.yaw = super::steering::rolling_yaw(prev, pose, wheelbase);
-                    if world.map.static_overlap(pose, footprint, height).is_some() {
+                    if world.map.static_overlap(pose, footprint, height).is_some()
+                        || yielding.is_some_and(|body| {
+                            // Include a lateral margin even at the instant
+                            // the front corner first enters the other lane.
+                            crate::contact::footprints_overlap(
+                                footprint,
+                                pose,
+                                crate::Footprint::Rectangle {
+                                    length: body.length + 0.8,
+                                    width: body.width + 0.5,
+                                },
+                                body.pose,
+                            )
+                        })
+                    {
                         continue 'profile;
                     }
                     prev = pose;
@@ -1845,7 +1888,7 @@ mod tests {
             progress: 0.,
             steering_bias: 0.,
         };
-        assert!(change.plan_steering(&world, car, 9.).unwrap());
+        assert!(change.plan_steering(&world, car, 9., None).unwrap());
         assert!(change.steering_bias > 0.);
         let (length, width, height) = car.dimensions(world.config);
         let mut pose = car.pose;
@@ -1893,9 +1936,9 @@ mod tests {
             steering_bias: 0.,
         };
         let initial = change;
-        assert!(!change.plan_steering(&world, car, 9.).unwrap());
+        assert!(!change.plan_steering(&world, car, 9., None).unwrap());
         assert_eq!(initial, change);
-        assert!(change.plan_steering(&world, car, 22.).unwrap());
+        assert!(change.plan_steering(&world, car, 22., None).unwrap());
         assert!(change.sweep() > 9.);
     }
 
@@ -1997,6 +2040,118 @@ mod tests {
             ..Default::default()
         };
         World::new_with_population(net, cfg, 11, vec![], &pop, (vec![], 20)).unwrap()
+    }
+
+    #[test]
+    fn a_yielding_bus_still_blocks_the_first_half_of_a_crossing_sweep() {
+        let world = merge_queue(
+            2,
+            3.35,
+            &[
+                (VehicleModel::Passat, -2, 48., -1, None),
+                (VehicleModel::HigerA10, -1, 46.5, -2, None),
+            ],
+        );
+        let car = &world.vehicles()[0];
+        let bus = &world.vehicles()[1];
+        let observed = super::super::lateral::Body::observed(bus, world.config);
+        let mut change = LaneChange {
+            source_lane: car.lane_index,
+            target_lane: bus.lane_index,
+            progress: 0.,
+            duration_s: 3.6,
+            signal_lead_s: 0.,
+            sweep_m: 9.,
+            steering_bias: 0.,
+        };
+        // Both endpoints clear the bus, but the inside rear corner
+        // passes through its nose. There is no room for a longer arc.
+        let initial = change;
+        assert!(
+            !change
+                .plan_steering(&world, car, 9., Some(observed))
+                .unwrap()
+        );
+        assert_eq!(change, initial);
+        assert!(change.plan_steering(&world, car, 9., None).unwrap());
+    }
+
+    #[test]
+    fn stopped_drivers_can_exchange_lanes_with_a_partial_longitudinal_overlap() {
+        // Two queues each need the opposite lane. Both leading cars
+        // stopped near the last dashed stripe, 2.5 m apart lengthwise.
+        for van in [false, true] {
+            assert_stopped_exchange(van);
+        }
+    }
+
+    fn assert_stopped_exchange(van: bool) {
+        let mut world = merge_queue(
+            3,
+            3.35,
+            &[
+                (VehicleModel::QinPlusEV, -2, 88., -3, None),
+                (VehicleModel::CaoCao60, -3, 85.5, -2, None),
+                (VehicleModel::ModelY, -2, 80.8, -3, None),
+                (VehicleModel::Passat, -3, 78.3, -2, None),
+            ],
+        );
+        if van {
+            // The tall body covers the target-lane sample alongside
+            // the front car. Only the lane beyond the nose is visible.
+            let cars = &mut world.traffic.vehicles;
+            cars[0].vehicle_model = Some(VehicleModel::Passat);
+            cars[1].vehicle_model = None;
+            cars[1].vehicle_body = Some(crate::VehicleBody::DeliveryVan);
+            cars[2].vehicle_model = Some(VehicleModel::QinPlusEV);
+            cars[3].vehicle_model = Some(VehicleModel::D1);
+        }
+        let lane = world.traffic.vehicles[0].lane_index;
+        let target = world.traffic.vehicles[1].lane_index;
+        let at = world
+            .map
+            .lane_permissions
+            .openings(lane, target)
+            .next()
+            .unwrap()
+            .wait_at();
+        let length = |i: usize| world.traffic.vehicles[i].dimensions(world.config).0;
+        let spacing = |i| 2. + 0.5 * (length(i) + length(i + 2));
+        let offsets = [0., 2.5, spacing(0), 2.5 + spacing(1)];
+        for (v, back) in world.traffic.vehicles.iter_mut().zip(offsets) {
+            v.s_along_lane = at - back;
+            v.pose = world
+                .map
+                .network
+                .sample_lane_pose(v.lane_index, v.s_along_lane)
+                .unwrap();
+        }
+        for dt in [0.05, 0.025, 0.1] {
+            let mut trial = world.clone();
+            for _ in 0..(50. / dt) as usize {
+                trial.step(dt).unwrap();
+                assert!(
+                    trial.impacts().is_empty(),
+                    "contact at {dt}: {:?}",
+                    trial.impacts()
+                );
+                assert!(
+                    trial
+                        .vehicles()
+                        .iter()
+                        .all(|v| v.s_along_lane < 128.8 || v.lane_change.is_none())
+                );
+            }
+            assert!(
+                trial.vehicles().is_empty(),
+                "exchange stalled at {dt}, van={van}: {:?}",
+                trial
+                    .vehicles()
+                    .iter()
+                    .map(|v| (v.id, v.lane_index, v.s_along_lane, v.speed, v.lane_change))
+                    .collect::<Vec<_>>()
+            );
+        }
     }
 
     #[test]

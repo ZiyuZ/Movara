@@ -11,6 +11,41 @@ pub(in crate::simulation) struct MergeRequest {
 }
 
 impl World {
+    /// The two heads of opposing queues may both be out of spare room
+    /// before a solid line. Only the car already ahead may go first, and
+    /// only when the other driver is visibly requesting the reverse shift.
+    /// Retain the observed body for the swept-envelope test at launch.
+    pub(super) fn yielding_neighbour(
+        &self,
+        car: &Vehicle,
+        target: usize,
+        behind: Option<Occupant>,
+        frame: &Frame,
+    ) -> Option<super::super::lateral::Body> {
+        if car.stopped_s < STOPPED_S || car.speed > 0.01 {
+            return None;
+        }
+        let (id, _, speed) = behind?;
+        if speed > 0.01 || frame.remembered.contains_key(&id) {
+            return None;
+        }
+        let r = frame
+            .merge_requests
+            .iter()
+            .find(|r| r.target == car.lane_index && r.vehicle == id)?;
+        let lead = car.s_along_lane - r.station;
+        let length = car.dimensions(self.config).0;
+        if lead < MERGE_BUFFER_M || lead + 0.5 * (length - r.length) < MERGE_BUFFER_M {
+            return None;
+        }
+        self.merge_request(car, target)?;
+        frame
+            .nearby
+            .iter()
+            .find(|b| b.id == id && b.speed <= 0.01)
+            .copied()
+    }
+
     /// Two vehicles can have different lane-change deadlines (a curb
     /// call and a multi-lane turn) but the same waiting point. When the
     /// driver alongside is signalling for our lane, open a gap ahead

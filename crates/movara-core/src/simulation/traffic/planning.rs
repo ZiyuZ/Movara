@@ -242,6 +242,7 @@ impl World {
                 let perceived = view.map(|f| scratch.project(f, self));
                 let observed = perceived.unwrap_or(&occupants);
                 let mut proposal = alternative;
+                let mut yielding = None;
                 let requested = required.or_else(|| proposal.as_ref().map(|(r, _)| r.lanes[0]));
                 if let Some(block) = blockage.filter(|_| bypass) {
                     for index in [lane.left_adjacent_lane, lane.right_adjacent_lane]
@@ -264,7 +265,7 @@ impl World {
                         {
                             continue;
                         }
-                        self.plan_lane_change(
+                        yielding = self.plan_lane_change(
                             &mut vehicle,
                             observed,
                             signals,
@@ -286,7 +287,14 @@ impl World {
                         break;
                     }
                 } else {
-                    self.plan_lane_change(&mut vehicle, observed, signals, view, dt, requested)?;
+                    yielding = self.plan_lane_change(
+                        &mut vehicle,
+                        observed,
+                        signals,
+                        view,
+                        dt,
+                        requested,
+                    )?;
                 }
                 // Drivers decide from delayed observations. Commit against
                 // the live target lane in stable order so concurrent proposals
@@ -304,6 +312,23 @@ impl World {
                     let margin = length + min_gap;
                     let unsafe_gap = |id: u64, s: f64, v: f64| {
                         let gap = s - station;
+                        // Only the stopped neighbour explicitly checked
+                        // against the turning body may remain alongside at
+                        // launch. Reject a stale request or a new reservation.
+                        if gap < 0.
+                            && v < 0.01
+                            && let Some(seen) = yielding.filter(|body| body.id == id)
+                            && let Some(other) = self.vehicle_by_id(id)
+                            && other.lane_index == change.target_lane
+                            && (other.left_blinker || other.right_blinker)
+                            && self.merge_request(other, lane.index).is_some()
+                            && (other.pose.position.x - seen.pose.position.x)
+                                .hypot(other.pose.position.y - seen.pose.position.y)
+                                < 0.01
+                            && (other.pose.yaw - seen.pose.yaw).abs() < 0.001
+                        {
+                            return false;
+                        }
                         let projected = gap + (v - vehicle.speed) * horizon;
                         let body = self.center_clearance(length, id);
                         let required = if gap < 0.
