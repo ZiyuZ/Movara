@@ -31,6 +31,10 @@ pub enum WaitCause {
     Contact {
         contact: u64,
     },
+    StaticContact {
+        object: crate::StaticKind,
+        object_index: usize,
+    },
     Following {
         vehicle: u64,
         gap_m: f64,
@@ -100,6 +104,12 @@ impl World {
         }
         if car.speed >= 0.15 {
             return WaitCause::Moving;
+        }
+        if let Some(hit) = self.static_stops().get(&car.id) {
+            return WaitCause::StaticContact {
+                object: hit.kind,
+                object_index: hit.object_index,
+            };
         }
         let Some(step) = car.longitudinal_step.as_ref() else {
             return WaitCause::Unresolved;

@@ -1398,7 +1398,7 @@ impl World {
             // On a slow start, allow the rear axle to follow a shallow
             // arc so the outside corners stay clear of roadside objects.
             let length = vehicle.dimensions(self.config).0;
-            let sweep_m = if view.is_some() {
+            let (sweep_m, runout) = if view.is_some() {
                 let permissions = &self.map.lane_permissions;
                 let end = permissions
                     .openings(lane.index, target_lane)
@@ -1428,9 +1428,10 @@ impl World {
                 let preferred = (length * 3.5).min(room);
                 let surplus =
                     (speed - preferred / duration).max(0.).powi(2) / (2. * params.comfort_decel);
-                preferred.min(room - surplus).max(MIN_SWEEP_M)
+                let available = (room - surplus).max(MIN_SWEEP_M);
+                (preferred.min(available).max(MIN_SWEEP_M), available)
             } else {
-                MIN_SWEEP_M
+                (MIN_SWEEP_M, MIN_SWEEP_M)
             };
             let mut change = LaneChange {
                 source_lane: lane.index,
@@ -1442,8 +1443,9 @@ impl World {
                 steering_bias: 0.,
             };
             if let Some(frame) = view {
-                change.plan_steering(self, vehicle)?;
-                if self.pedestrian_blocks_change(vehicle, change, frame, params.max_accel)? {
+                if !change.plan_steering(self, vehicle, runout)?
+                    || self.pedestrian_blocks_change(vehicle, change, frame, params.max_accel)?
+                {
                     return Ok(());
                 }
             }
@@ -1496,48 +1498,59 @@ impl LaneChange {
     /// short opening the outside front corner can sweep across a median
     /// even if both lane centres have ample clearance. Check that envelope
     /// before signalling. Prefer the symmetric path whenever it fits.
-    fn plan_steering(&mut self, world: &World, car: &Vehicle) -> Result<(), CoreError> {
+    fn plan_steering(
+        &mut self,
+        world: &World,
+        car: &Vehicle,
+        runout: f64,
+    ) -> Result<bool, CoreError> {
         let (length, width, height) = car.dimensions(world.config);
         let footprint = crate::Footprint::Rectangle {
-            length: length + 0.12,
-            width: width + 0.12,
+            length: length + 0.10,
+            width: width + 0.10,
         };
         let start = car.s_along_lane + car.speed * self.signal_lead_s;
         let road = world.network();
-        let room = road.driving_lanes[self.source_lane].length - start;
-        if room < self.sweep() {
-            return Ok(());
+        let room = (road.driving_lanes[self.source_lane].length - start).min(runout);
+        let first = self.sweep();
+        if room + 1e-7 < first {
+            return Ok(false);
         }
         let wheelbase = car.wheelbase(length);
-        let mut best = f64::INFINITY;
-        for bias in [0., 0.45, 0.62] {
-            let mut worst: f64 = 0.;
-            let mut prev = car.pose;
-            // This preview uses the minimum runout, so late braking still
-            // leaves the chosen profile. Contact resolution uses actual motion.
-            for i in 0..=20 {
-                let progress = i as f64 / 20.;
-                let change = Self {
-                    steering_bias: bias,
-                    progress,
-                    ..*self
-                };
-                let mut pose = change.pose(road, start + self.sweep() * progress, 0., true)?;
-                pose.yaw = super::steering::rolling_yaw(prev, pose, wheelbase);
-                if let Some((_, _, depth)) = world.map.static_overlap(pose, footprint, height) {
-                    worst = worst.max(depth);
-                }
-                prev = pose;
-            }
-            if worst < best {
-                best = worst;
-                self.steering_bias = bias;
-            }
-            if best == 0. {
+        // A compact weave may be infeasible for a long body even with
+        // early steering. Use spare travel before the next solid line or
+        // route deadline. Never start the least bad colliding trajectory.
+        let mut previous = 0.;
+        for scale in [1., 1.25, 1.6] {
+            let sweep = (first * scale).min(room);
+            if sweep <= previous + 1e-7 {
                 break;
             }
+            previous = sweep;
+            let steps = (sweep / 0.5).ceil().max(20.) as usize;
+            'profile: for bias in [0., 0.45, 0.62] {
+                let mut prev = car.pose;
+                let mut candidate = Self {
+                    steering_bias: bias,
+                    sweep_m: sweep,
+                    ..*self
+                };
+                for i in 0..=steps {
+                    candidate.progress = i as f64 / steps as f64;
+                    let station = start + sweep * candidate.progress;
+                    let mut pose = candidate.pose(road, station, 0., true)?;
+                    pose.yaw = super::steering::rolling_yaw(prev, pose, wheelbase);
+                    if world.map.static_overlap(pose, footprint, height).is_some() {
+                        continue 'profile;
+                    }
+                    prev = pose;
+                }
+                self.steering_bias = bias;
+                self.sweep_m = sweep;
+                return Ok(true);
+            }
         }
-        Ok(())
+        Ok(false)
     }
 
     // Progress is bounded by both time and distance. Accelerating faster
@@ -1832,7 +1845,7 @@ mod tests {
             progress: 0.,
             steering_bias: 0.,
         };
-        change.plan_steering(&world, car).unwrap();
+        assert!(change.plan_steering(&world, car, 9.).unwrap());
         assert!(change.steering_bias > 0.);
         let (length, width, height) = car.dimensions(world.config);
         let mut pose = car.pose;
@@ -1850,6 +1863,40 @@ mod tests {
             );
             pose = p;
         }
+    }
+
+    #[test]
+    fn a_lane_change_never_commits_to_the_least_intrusive_collision() {
+        // A fixed barrier separates two traffic lanes with a break at
+        // the far end. The shortest path still crosses the barrier.
+        let mut world = merge_queue(2, 3.4, &[(VehicleModel::ModelY, -2, 48., -1, None)]);
+        let mut net = world.network().clone();
+        net.static_objects.push(crate::StaticObject {
+            kind: crate::StaticKind::Barrier,
+            start: [42., -3.4, 0.],
+            end: Some([51.4, -3.4, 0.]),
+            width: 0.18,
+            height: 1.,
+        });
+        world.map = std::sync::Arc::new(crate::CompiledMap::new(net).unwrap());
+        let car = &world.vehicles()[0];
+        let source_lane = car.lane_index;
+        let mut change = LaneChange {
+            source_lane,
+            target_lane: world.network().driving_lanes[source_lane]
+                .left_adjacent_lane
+                .unwrap(),
+            duration_s: 3.,
+            signal_lead_s: 0.,
+            sweep_m: 9.,
+            progress: 0.,
+            steering_bias: 0.,
+        };
+        let initial = change;
+        assert!(!change.plan_steering(&world, car, 9.).unwrap());
+        assert_eq!(initial, change);
+        assert!(change.plan_steering(&world, car, 22.).unwrap());
+        assert!(change.sweep() > 9.);
     }
 
     fn merge_queue(

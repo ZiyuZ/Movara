@@ -32,6 +32,8 @@ function Cause({ cause }: { cause: WaitCause }) {
             return t('No confirmed blocker')
         case 'contact':
             return t('Contact') + ' #' + cause.contact
+        case 'static_contact':
+            return t(`Contact with ${cause.object}`) + ' #' + cause.object_index
         case 'following':
             return t('Following') + ' #' + cause.vehicle + ' · ' + cause.gap_m.toFixed(1) + ' m'
         case 'constraint':

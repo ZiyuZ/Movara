@@ -180,6 +180,13 @@ fn unattended_traffic_cannot_cross_a_wall() {
             assert!(w.impacts().is_empty());
             if let Some(hit) = w.static_stops().get(&1) {
                 assert_eq!(hit.kind, StaticKind::Building);
+                assert_eq!(
+                    w.wait_trace(1).unwrap().vehicles[0].cause,
+                    movara_core::simulation::WaitCause::StaticContact {
+                        object: StaticKind::Building,
+                        object_index: hit.object_index,
+                    }
+                );
                 seen = true;
             }
             let car = &w.vehicles()[0];
