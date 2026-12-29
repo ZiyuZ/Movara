@@ -105,15 +105,17 @@ export async function load(path: string, signal: AbortSignal, file?: File | Arra
     await yieldFrame()
     signal.throwIfAborted()
     const loader = new GLTFLoader(manager)
-    if (packaged(path) || path.startsWith('packages/')) {
+    // A local folder and its exported ZIP must accept the same GLB
+    // extensions. Decode by file contents, independent of its path.
+    if (!decoder) {
         const { MeshoptDecoder } = await import('three/addons/libs/meshopt_decoder.module.js')
         signal.throwIfAborted()
         if (!decoder) {
             MeshoptDecoder.useWorkers(1)
             decoder = MeshoptDecoder
         }
-        loader.setMeshoptDecoder(decoder)
     }
+    loader.setMeshoptDecoder(decoder)
     return parseModel(loader, bytes, signal)
 }
 

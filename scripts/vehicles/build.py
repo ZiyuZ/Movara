@@ -28,7 +28,8 @@ if __name__ == '__main__':
         subprocess.run(
             [
                 'bun',
-                Path(__file__).with_name('compress.mjs'),
+                Path(__file__).resolve().parents[1] / 'compress_models.mjs',
+                '--round-mesh',
                 *[OUT / 'detail' / (name + '.glb') for name in args.names or MODELS],
             ],
             check=True,
