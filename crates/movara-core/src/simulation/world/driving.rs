@@ -25,6 +25,14 @@ impl World {
         };
         let input = state.control;
         let old_velocity = state.velocity;
+        let start_speed = car.speed;
+        let brakes = (self.traffic_model() == crate::TrafficModelPreset::MovaraNative).then(|| {
+            self.traffic
+                .native_drivers
+                .get(&car.id)
+                .map_or(self.config.native_driver, |driver| driver.config(self))
+                .braking
+        });
         let (length, width, height) = car.dimensions(self.config);
         let wheelbase = car.wheelbase(length);
         let door_interlock = car.drive_doors(dt, 0.);
@@ -47,6 +55,7 @@ impl World {
             state.velocity = Vec3::ZERO;
             state.angular_velocity = Vec3::ZERO;
             car.speed = 0.;
+            car.positive_accel = 0.;
             car.realized_acceleration = Vec3::ZERO;
             car.brake_light = true;
             samples.push(PoseSample {
@@ -71,13 +80,31 @@ impl World {
             let direction = if input.reverse { -1. } else { 1. };
             let reversing = direction * old_speed < 0.;
             let slope = GRAVITY * car.pose.pitch.sin();
-            let acceleration = if input.brake > 0. || reversing {
-                let brake = if reversing {
-                    input.brake.max(input.throttle)
+            let pedal = if reversing {
+                input.brake.max(input.throttle)
+            } else {
+                input.brake
+            };
+            let acceleration = if pedal > 0. || car.brake_fraction > 0. {
+                // Hold off propulsion until the previous controller's brake
+                // pressure has drained. Signed speed and grade belong to the
+                // bicycle model, while pedal travel and grip are shared.
+                let decel = if let Some(config) = brakes {
+                    let sample = crate::simulation::braking::integrate(
+                        config,
+                        grip,
+                        old_speed.abs(),
+                        car.brake_fraction,
+                        -pedal * config.emergency_decel,
+                        h,
+                    )
+                    .at(h);
+                    car.brake_fraction = sample.brake_fraction;
+                    (old_speed.abs() - sample.speed) / h
                 } else {
-                    input.brake
+                    pedal * 9. * grip
                 };
-                -old_speed.signum() * (brake * 9. * grip - old_speed.signum() * slope).max(0.)
+                -old_speed.signum() * (decel - old_speed.signum() * slope).max(0.)
             } else {
                 let power = if input.reverse { 2. } else { 3.8 };
                 direction * (power * input.throttle * grip + direction * slope).max(0.)
@@ -181,7 +208,8 @@ impl World {
             (state.velocity.y - old_velocity.y) / dt,
             (state.velocity.z - old_velocity.z) / dt,
         );
-        car.brake_light = input.brake > 0. || state.blocked.is_some();
+        car.positive_accel = ((car.speed - start_speed) / dt).max(0.);
+        car.brake_light = input.brake > 0. || car.brake_fraction > 0. || state.blocked.is_some();
         car.signal(input.turn_signal);
         Ok((state, samples))
     }

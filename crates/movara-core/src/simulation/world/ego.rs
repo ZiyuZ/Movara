@@ -372,7 +372,6 @@ impl World {
             }
             ego.held_accel = 0.0;
             ego.perceived_accel_timer = 0.0;
-            ego.positive_accel = 0.0;
             ego.yielding_time = 0.0;
             ego.stopped_s = 0.0;
             ego.queue_time_s = 0.0;
@@ -390,18 +389,26 @@ impl World {
             ego.junction_grant = None;
             ego.request_since = None;
             ego.lane_change = None;
-            ego.brake_light = false;
             ego.left_blinker = false;
             ego.right_blinker = false;
         }
         if self.ego.mode != mode {
-            ego.brake_fraction = 0.0;
+            // An internal controller change invalidates observations and
+            // decisions, not the state of the chassis. External physics
+            // supplies velocity only and owns its own actuator state.
+            if self.config.traffic_model != crate::TrafficModelPreset::MovaraNative
+                || [self.ego.mode, mode].contains(&ControlMode::ExternalPhysics)
+            {
+                ego.brake_fraction = 0.0;
+                ego.brake_light = false;
+                ego.positive_accel = 0.0;
+                ego.realized_acceleration = Vec3::ZERO;
+            }
             if let Some(driver) = self.traffic.native_drivers.get_mut(&ego.id) {
                 driver.reset();
             }
             ego.carla_tm = None;
             ego.lc2013 = Default::default();
-            ego.realized_acceleration = Vec3::ZERO;
             ego.longitudinal_step = None;
         }
         if let Some(trip) = resume {

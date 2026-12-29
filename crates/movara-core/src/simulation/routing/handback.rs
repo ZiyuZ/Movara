@@ -87,26 +87,22 @@ impl World {
         let start = car.lateral.map_or(car.s_along_lane, |path| {
             path.effective_end().min(lane.length)
         });
-        if let Some(i) = trip.remaining().iter().position(|&id| id == car.lane_index) {
-            trip.advance_to(trip.cursor + i, car.s_along_lane);
-            let stop = trip.calls.get(trip.served).map(|c| (c.lane, c.align_at));
-            let feasible = trip.next().is_none_or(|to| {
-                net.motor_successors_from(lane, car.approach)
-                    .any(|id| id == to)
-                    || (permissions
-                        .openings(car.lane_index, to)
-                        .any(|w| w.arrival(net, car.lane_index, start).is_some())
-                        && self.missed_launch(car, trip.remaining(), stop).is_none())
-            });
-            if feasible {
-                return Some(trip);
-            }
-        }
-
         // Find a legal approach to the old suffix before its next required
         // stop. A missed turn may put that stop behind a one-way boundary.
         // Only then try the following leg, ending at the original exit.
         let mut first = trip.cursor;
+        // The manual driver may already have crossed onto the lane used
+        // *after* the next pickup. Keep that pickup if we can still change
+        // back legally before its alignment point.
+        if let Some(call) = trip.calls.get(trip.served)
+            && call.visit + 1 == trip.cursor
+            && permissions.openings(car.lane_index, call.lane).any(|w| {
+                w.arrival(net, car.lane_index, start)
+                    .is_some_and(|s| s <= call.align_at)
+            })
+        {
+            first = call.visit;
+        }
         for last in trip.calls[trip.served..]
             .iter()
             .map(|c| c.visit)
@@ -114,6 +110,30 @@ impl World {
         {
             if first > last {
                 continue;
+            }
+            // Try a direct match within this leg only. Matching a later
+            // occurrence first could silently consume an unserved stop.
+            if let Some(i) = trip.path[first..=last]
+                .iter()
+                .position(|&id| id == car.lane_index)
+            {
+                let mut direct = trip.clone();
+                direct.advance_to(first + i, car.s_along_lane);
+                let stop = direct
+                    .calls
+                    .get(direct.served)
+                    .map(|c| (c.lane, c.align_at));
+                let feasible = direct.next().is_none_or(|to| {
+                    net.motor_successors_from(lane, car.approach)
+                        .any(|id| id == to)
+                        || (permissions
+                            .openings(car.lane_index, to)
+                            .any(|w| w.arrival(net, car.lane_index, start).is_some())
+                            && self.missed_launch(car, direct.remaining(), stop).is_none())
+                });
+                if feasible {
+                    return Some(direct);
+                }
             }
             let mut goals = Vec::new();
             for index in first..=last {
@@ -210,6 +230,53 @@ mod tests {
     }
 
     #[test]
+    fn native_handover_preserves_motion_in_both_directions() {
+        let (mut world, id, lane, _) = fixture();
+        world
+            .set_traffic_model(crate::TrafficModelPreset::MovaraNative)
+            .unwrap();
+        world.traffic.vehicles[0].speed = 8.;
+        world.set_ego_control_mode(id, ExternalControl).unwrap();
+        world
+            .set_ego_control(crate::EgoControl {
+                brake: 0.2,
+                ..Default::default()
+            })
+            .unwrap();
+        world.step(0.1).unwrap();
+        let before = world.vehicles()[0].clone();
+        assert!(before.brake_fraction > 0. && before.brake_light && before.speed < 8.);
+        world.set_ego_control_mode(id, CoreRuleCruise).unwrap();
+        let at = &world.vehicles()[0];
+        assert_eq!(at.upcoming_stop(), Some((lane, 60.)));
+        assert_eq!(at.brake_fraction, before.brake_fraction);
+        assert_eq!(at.realized_acceleration, before.realized_acceleration);
+        assert_eq!(at.speed, before.speed);
+        assert!(at.brake_light && at.longitudinal_step.is_none());
+        world.step(0.05).unwrap();
+        let after = world.vehicles()[0].clone();
+        assert!(after.speed < before.speed && after.brake_fraction > 0.);
+        assert!(after.brake_fraction < before.brake_fraction);
+        world.set_ego_control_mode(id, ExternalControl).unwrap();
+        assert_eq!(world.vehicles()[0].brake_fraction, after.brake_fraction);
+        world
+            .set_ego_control(crate::EgoControl {
+                throttle: 0.25,
+                ..Default::default()
+            })
+            .unwrap();
+        world.step(0.01).unwrap();
+        let car = &world.vehicles()[0];
+        assert!(car.speed < after.speed && car.brake_fraction < after.brake_fraction);
+        world.step(0.1).unwrap();
+        let accel = world.vehicles()[0].positive_accel;
+        assert!(accel > 0.);
+        world.set_ego_control_mode(id, CoreRuleCruise).unwrap();
+        assert_eq!(world.vehicles()[0].positive_accel, accel);
+        assert_eq!(world.vehicles()[0].upcoming_stop(), Some((lane, 60.)));
+    }
+
+    #[test]
     fn handback_keeps_stops_through_controller_changes_but_not_after_passing_them() {
         let (mut world, id, lane, _) = fixture();
         for mode in [ExternalControl, ExternalPhysics, CoreRuleCruise] {
@@ -243,6 +310,24 @@ mod tests {
         assert_eq!(car.upcoming_stop(), Some((lane, 60.)));
         assert_eq!(car.motor_trip().unwrap().calls[0].visit, 1);
         assert_eq!(car.pose.position, pose.position);
+    }
+
+    #[test]
+    fn a_lane_used_after_pickup_is_not_proof_of_boarding() {
+        for observed in [false, true] {
+            let (mut world, id, lane, side) = fixture();
+            world.traffic.vehicles[0].motor_trip_mut().unwrap().path = [lane, side].into();
+            if observed {
+                MotorTrip::follow_manual(world.traffic.vehicles[0].trip.as_mut().unwrap(), side);
+            }
+            world.set_ego_control_mode(id, ExternalPhysics).unwrap();
+            let pose = world.network().sample_lane_pose(side, 13.).unwrap();
+            world.sync_ego_pose(pose, Vec3::ZERO).unwrap();
+            world.set_ego_control_mode(id, CoreRuleCruise).unwrap();
+            let car = &world.vehicles()[0];
+            assert_eq!(car.motor_trip().unwrap().remaining(), &[side, lane, side]);
+            assert_eq!(car.upcoming_stop(), Some((lane, 60.)));
+        }
     }
 
     #[test]
