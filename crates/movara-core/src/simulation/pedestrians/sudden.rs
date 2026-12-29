@@ -242,8 +242,12 @@ impl World {
         user: &Pedestrian,
         pose: Pose3,
     ) -> bool {
-        self.road_users()
-            .any(|vehicle| user.overlaps_vehicle(pose, vehicle, self.config))
+        self.map
+            .static_overlap(pose, user.footprint(), user.height())
+            .is_some()
+            || self
+                .road_users()
+                .any(|vehicle| user.overlaps_vehicle(pose, vehicle, self.config))
             || self.environment.hazards.iter().any(|hazard| {
                 hazard.kind.is_blocking() && hazard.overlaps(pose, user.footprint(), user.height())
             })

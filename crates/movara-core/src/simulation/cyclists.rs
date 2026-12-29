@@ -315,10 +315,6 @@ impl World {
                     walk: Default::default(),
                 };
                 if self.crossing_body_blocked(&bike, pose)
-                    || self
-                        .map
-                        .static_overlap(pose, bike.footprint(), bike.height())
-                        .is_some()
                     || self.pedestrians.walkers.iter().chain(&bikes).any(|other| {
                         bike.overlaps_user(pose, other)
                             || (other.sidewalk_index == index
@@ -390,6 +386,33 @@ impl World {
             let inset = pivot_inset(path.length(), landings[usize::from(direction > 0.)]);
             let departure = pivot_inset(path.length(), landings[usize::from(direction < 0.)]);
             let end = (remaining - inset).max(0.);
+            // A narrow post beside the path can clear both handlebars
+            // going straight and still be inside the front wheel's sweep
+            // during a U-turn. Choose a reachable earlier pivot before
+            // braking. Probe from the original landing so it stays put.
+            let pivot_room = |room: f64| -> Result<f64, CoreError> {
+                if room >= 12. {
+                    return Ok(room);
+                }
+                let sweep = Footprint::Circle {
+                    radius: LENGTH.hypot(WIDTH) * 0.5 + 0.055,
+                };
+                for i in 0..=16 {
+                    let gap = (room - i as f64 * 0.25).max(0.);
+                    let mut pose = path.pose(station + gap * direction, direction)?;
+                    let mut predicted = rider;
+                    predicted.advance_offset(gap);
+                    predicted.apply(&mut pose);
+                    if self.map.static_overlap(pose, sweep, HEIGHT).is_none() {
+                        return Ok(gap);
+                    }
+                    if gap <= 0. {
+                        break;
+                    }
+                }
+                Ok(room)
+            };
+            let mut end = pivot_room(end)?;
             // For oncoming users reserve their travel during braking,
             // the half turn at 2 rad/s, and the first second of restart.
             let safe_speed = |room: f64, closing: f64| {
@@ -419,9 +442,21 @@ impl World {
                 let closing = if opposing { other.speed } else { 0. };
                 let room = gap - 2. - closing * (std::f64::consts::FRAC_PI_2 + 1.);
                 // Don't turn back into the same dead end on every encounter.
-                oncoming |=
-                    opposing && room < 0.25 && path.length() - remaining > departure + LENGTH;
-                safe = safe.min(safe_speed(room, closing));
+                let speed = safe_speed(room, closing);
+                if opposing && path.length() - remaining > departure + LENGTH {
+                    oncoming |= room < 0.25;
+                    // While we brake the oncoming user also advances. Check
+                    // the point where we'd stop, not their current position.
+                    let stop = (room - closing * speed / COMFORT_DECEL).max(0.);
+                    if stop < end {
+                        let clear = pivot_room(stop)?;
+                        if clear < stop {
+                            end = clear;
+                            safe = safe.min(safe_speed(end, 0.));
+                        }
+                    }
+                }
+                safe = safe.min(speed);
             }
             // Brake before the end of a path. If two users cannot pass,
             // the rider can put a foot down and turn the bicycle around.
@@ -622,6 +657,79 @@ impl World {
 mod tests {
     use super::*;
     use crate::{WorldConfig, parse_xodr};
+
+    fn path_with_pole(pole: f64) -> World {
+        let doc = parse_xodr(
+            r#"<OpenDRIVE><header revMajor="1" revMinor="8"/>
+            <road id="a" length="60" junction="-1">
+            <planView><geometry s="0" x="0" y="0" hdg="0" length="60"><line/></geometry></planView>
+            <lanes><laneSection s="0"><right>
+              <lane id="-1" type="driving"><width sOffset="0" a="3.5" b="0" c="0" d="0"/></lane>
+              <lane id="-2" type="sidewalk"><width sOffset="0" a="3" b="0" c="0" d="0"/></lane>
+            </right></laneSection></lanes></road></OpenDRIVE>"#,
+        )
+        .unwrap();
+        let mut net = RoadNetwork::from_xodr(&doc, 1.).unwrap();
+        net.static_objects.push(crate::StaticObject {
+            kind: crate::StaticKind::Pole,
+            start: [pole, -4.18, 0.],
+            end: None,
+            width: 0.16,
+            height: 3.2,
+        });
+        let mut config = WorldConfig {
+            target_vehicle_count: 0,
+            target_pedestrian_count: Some(0),
+            target_cyclist_count: Some(1),
+            ..Default::default()
+        };
+        config.cycling_policy.sidewalk = 1.;
+        let mut w = World::new(net, config, 124).unwrap();
+        let pose = w.map.sidewalks[0].pose(48., 1.).unwrap();
+        let v = &mut w.traffic.cyclists[0];
+        v.pose = pose;
+        v.ride_sidewalk(0, 48., pose);
+        v.speed = 3.5;
+        w
+    }
+
+    #[test]
+    fn a_rider_avoiding_an_oncoming_walker_can_finish_turning_by_a_post() {
+        let mut w = path_with_pole(54.);
+        let mut walker = w.path_riders().next().unwrap();
+        walker.cyclist = false;
+        walker.id = 9999;
+        walker.speed = 0.;
+        walker.s_along_path = 56.;
+        walker.direction = -1.;
+        walker.pose = w.map.sidewalks[0].pose(56., -1.).unwrap();
+        walker.behavior = PedestrianBehaviorState::SidewalkWalk { waypoint_index: 0 };
+        let mut furthest = 0_f64;
+        for _ in 0..180 {
+            let p = &w
+                .advance_sidewalk_cyclists(std::slice::from_ref(&walker), 0.05)
+                .unwrap()[0];
+            w.traffic.cyclists[0].follow_path(p);
+            furthest = furthest.max(p.s_along_path);
+        }
+        assert!((51.0..53.6).contains(&furthest), "{furthest}");
+        assert!(w.cyclists()[0].s_along_lane < 48.);
+    }
+
+    #[test]
+    fn sidewalk_rider_turns_short_of_a_pole_beside_the_landing() {
+        let landing = 60. - pivot_inset(60., 0.);
+        let mut w = path_with_pole(landing);
+        let mut furthest = 0_f64;
+        for _ in 0..240 {
+            w.step(0.05).unwrap();
+            let b = &w.cyclists()[0];
+            assert!(w.static_stops().is_empty());
+            furthest = furthest.max(b.s_along_lane);
+        }
+        assert!((54.0..landing - 0.4).contains(&furthest), "{furthest}");
+        assert!(w.cyclists()[0].s_along_lane < 53.);
+    }
 
     #[test]
     fn a_replacement_bike_does_not_appear_on_the_walkers_path() {
