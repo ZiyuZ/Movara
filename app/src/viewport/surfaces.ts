@@ -5,17 +5,16 @@ import type { NetworkView, PavementMark, RoadSurface, RoadMarking, Vec3 } from '
 import { toThree } from '@/lib/coords'
 
 const asphalt = '#464e59',
-    shoulder = '#596470',
     concrete = '#b4b9b7'
 export const curbHeight = 0.13
 const paint = '#d0d6dc',
     yellow = '#ffc146'
 const materials: Record<string, string> = {
     sidewalk: concrete,
-    shoulder,
-    border: '#68737c',
-    biking: asphalt,
-    bicycle: asphalt,
+    // A change in permitted traffic does not imply a paving seam.
+    // Keep the asphalt scan continuous under edge lines and separators.
+    shoulder: asphalt,
+    border: asphalt,
     median: '#889b75',
     restricted: asphalt,
     parking: '#59646f',
@@ -120,7 +119,7 @@ class Batch {
             const t = Math.min(0.18, 0.26 / Math.max(0.01, Math.hypot(x, y)))
             return { x: p.x + x * t, y: p.y + y * t, z: p.z + (a[i].z - p.z) * t }
         })
-        this.strip(a, seam, s.cycle_shoulder ? '#535e68' : '#4e5963')
+        this.strip(a, seam, asphalt)
         this.strip(seam, b, '#747d82')
     }
     driving(s: RoadSurface, stops: PavementMark[]) {
@@ -448,7 +447,7 @@ export function surfaces(view: NetworkView, center: Vector3) {
             asphalt,
         )
         for (const c of corners) {
-            ground.strip(c.edge, c.shoulder, shoulder)
+            ground.strip(c.edge, c.shoulder, asphalt)
             if (c.edge_line) markings.stripe(c.edge, c.edge_line, paint)
         }
     }

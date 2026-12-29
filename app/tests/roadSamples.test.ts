@@ -5,6 +5,30 @@ import type { NetworkView, Vec3 } from '../src/generated'
 
 const straight = (y: number) => Array.from({ length: 33 }, (_, x) => ({ x, y, z: 0.02 * x }))
 
+test('continuous paving shares asphalt through shoulders, dividers, cycle strips and junction corners', () => {
+    const a = straight(0)
+    const lane = (kind: string, cycle_shoulder = false) => ({
+        key: { road_id: '1', lane_id: -1 }, kind, cycle_shoulder,
+        inner_boundary: a, outer_boundary: straight(-1.5), stations: a.map((p) => p.x),
+    })
+    const draw = (parts: ReturnType<typeof lane>[], corners = {}) => surfaces({
+        pavement_marks: [], sidewalks: [], road_surfaces: parts, road_markings: [], junction_corners: corners,
+    } as unknown as NetworkView, new Vector3())[0]
+    const asphalt = draw([lane('driving')]).colors.slice(0, 3)
+    const uniform = (colors: Float32Array) => {
+        expect(colors.length).toBeGreaterThan(0)
+        expect(colors.every((c, i) => c === asphalt[i % 3])).toBe(true)
+    }
+    for (const kind of ['shoulder', 'border']) uniform(draw([lane(kind)]).colors)
+    for (const automatic of [true, false]) {
+        const { colors } = draw([lane('biking', automatic)])
+        // The narrow concrete gutter retains its own material.
+        uniform(colors.slice(0, colors.length / 2))
+        expect(colors.slice(-3)).not.toEqual(asphalt)
+    }
+    uniform(draw([], { crossing: [{ edge: a, shoulder: straight(0.5) }] }).colors)
+})
+
 test('an inner junction guide keeps the reference station pattern across offset changes', () => {
     const polyline = Array.from({ length: 9 }, (_, x) => ({ x, y: 0, z: 0 }))
     const draw = (stations: number[]) =>
