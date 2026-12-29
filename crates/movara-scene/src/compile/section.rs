@@ -315,6 +315,12 @@ pub(crate) fn resize(road: &mut AuthoredRoad, [forward, reverse]: [usize; 2]) {
         }
         for mut lane in outer {
             lane.id = sign * (lanes.len() + 1) as i32;
+            // Preserve physical widths on resize. An automatic edge can
+            // carry riders only beside a lane travelling in that direction.
+            if lane.automatic_shoulder() {
+                let cycle = n > 0 && lane.widths.first().is_some_and(|w| w.a >= 1.);
+                lane.lane_type = if cycle { "biking" } else { "shoulder" }.into();
+            }
             lanes.push(lane);
         }
     }

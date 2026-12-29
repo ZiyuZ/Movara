@@ -222,6 +222,11 @@ pub enum LayoutEdit {
         id: String,
         left: Option<f64>,
         right: Option<f64>,
+        /// Templates distinguish a safety strip from a dedicated bike lane.
+        /// Without a template keep the current treatment of each side.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts-export", ts(optional))]
+        automatic: Option<[bool; 2]>,
         median_guardrail: bool,
         bike_guardrail: bool,
     },

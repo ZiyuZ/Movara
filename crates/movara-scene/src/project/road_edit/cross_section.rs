@@ -58,7 +58,7 @@ fn chain(layout: &ProjectLayout, start: usize) -> Result<BTreeMap<usize, bool>, 
 // carry a bicycle. The compiler can also close a wider strip by road type.
 fn edge_strip(id: i32, width: f64, automatic: bool) -> crate::model::AuthoredLane {
     let mut lane = crate::compile::construction::lane(id, true);
-    lane.lane_type = if automatic && width < 1. {
+    lane.lane_type = if automatic && (width < 1. || id.abs() == 1) {
         "shoulder"
     } else {
         "biking"
@@ -143,6 +143,7 @@ pub(in crate::project) fn cycleways(
     undo: &mut Inverse,
     start: usize,
     widths: [Option<f64>; 2],
+    template: Option<[bool; 2]>,
     median: bool,
     barrier: bool,
 ) -> Result<(), CoreError> {
@@ -178,12 +179,19 @@ pub(in crate::project) fn cycleways(
             widths.reverse();
         }
         let s = &mut road.lane_sections[0];
-        for ((side, sign), width) in [(&mut s.left, 1), (&mut s.right, -1)]
+        for (k, ((side, sign), width)) in [(&mut s.left, 1), (&mut s.right, -1)]
             .into_iter()
             .zip(widths)
+            .enumerate()
         {
             // Removing the protected lane also removes its separator.
-            let automatic = side.iter().any(|l| l.automatic_shoulder());
+            let automatic = template.map_or_else(
+                || {
+                    side.iter().any(|l| l.automatic_shoulder())
+                        && (!barrier || width.is_some_and(|w| w < 1.))
+                },
+                |flags| flags[k ^ usize::from(flip)],
+            );
             if !automatic && width.is_some_and(|w| w < 1.) {
                 return Err(invalid("Use cycle lane widths of 1 to 4 m"));
             }
@@ -195,11 +203,7 @@ pub(in crate::project) fn cycleways(
             });
             let n = side.len() - usize::from(section::has_walk(side));
             if let Some(width) = width {
-                let lane = edge_strip(
-                    sign * (n as i32 + 1),
-                    width,
-                    automatic && (!barrier || width < 1.),
-                );
+                let lane = edge_strip(sign * (n as i32 + 1), width, automatic);
                 side.insert(n, lane);
             }
             if let Some(walk) = side.last_mut().filter(|l| l.lane_type == "sidewalk") {
@@ -518,10 +522,45 @@ mod shoulder_tests {
     }
 
     #[test]
+    fn asymmetric_template_and_lane_resize_preserve_width_without_accidental_contraflow() {
+        let mut p = RoadProject::blank("Side street".into());
+        let items = vec![
+            street([0., 0.], [120., 0.]),
+            LayoutEdit::RoadCycleways {
+                id: "1".into(),
+                left: Some(1.6),
+                right: Some(0.65),
+                automatic: Some([true, true]),
+                median_guardrail: false,
+                bike_guardrail: false,
+            },
+        ];
+        p.transact(p.base(), ProjectAction::Apply(items)).unwrap();
+        for reverse in [0, 1] {
+            let edit = LayoutEdit::RoadLanes {
+                id: "1".into(),
+                forward: 1,
+                reverse,
+            };
+            p.transact(p.base(), ProjectAction::Apply(vec![edit]))
+                .unwrap();
+            let sec = &p.layout().roads[0].lane_sections[0];
+            assert_eq!(sec.left[reverse].widths[0].a, 1.6);
+            assert_eq!(
+                sec.left[reverse].lane_type,
+                if reverse > 0 { "biking" } else { "shoulder" }
+            );
+            assert_eq!(sec.right[1].widths[0].a, 0.65);
+            assert_eq!(sec.right[1].lane_type, "shoulder");
+        }
+    }
+
+    #[test]
     fn narrow_automatic_strips_only_open_for_cycling_after_widening() {
         let mut p = RoadProject::blank("Drainage".into());
         let edit = |width| LayoutEdit::RoadCycleways {
             id: "1".into(),
+            automatic: None,
             left: Some(width),
             right: Some(0.25),
             median_guardrail: false,
@@ -660,6 +699,7 @@ mod shoulder_tests {
             street([0., 0.], [120., 0.]),
             LayoutEdit::RoadCycleways {
                 id: "1".into(),
+                automatic: None,
                 left: Some(2.4),
                 right: None,
                 median_guardrail: true,

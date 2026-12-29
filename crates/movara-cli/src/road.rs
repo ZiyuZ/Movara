@@ -363,6 +363,7 @@ impl Road {
                     .ok_or("Unknown road")?;
                 edits.push(Edit::RoadCycleways {
                     id: road,
+                    automatic: None,
                     left: cycle(left, &old["cycleways"][0])?,
                     right: cycle(right, &old["cycleways"][1])?,
                     median_guardrail: median_guardrail.unwrap_or(old["median_guardrail"] == true),

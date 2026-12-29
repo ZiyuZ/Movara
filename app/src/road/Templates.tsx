@@ -21,7 +21,7 @@ export type Section = Pick<
     | 'crossing'
 > & {
     name: string
-    autoShoulder?: number
+    automatic?: [boolean, boolean]
     widths: number[]
     center?: Pick<RoadSummary['markings'][number], 'pattern' | 'color' | 'width'>
 }
@@ -50,12 +50,16 @@ function section(
     }
 }
 const presets = [
-    { ...section('Local street', 1, 3, 2, 1.8), autoShoulder: 1.8 },
+    { ...section('Local street', 1, 3, 2, 1.8), automatic: [true, true] },
     section('Collector', 2, 3.25, 2.5, 1.8),
     section('Urban arterial', 3, 3.5, 3, 2.2, true),
-    section('One-way street', 2, 3.25, 2, 1.8, false, true),
-    section('Rural road', 1, 3.5, 0, null),
-]
+    {
+        ...section('One-way street', 2, 3.25, 2, 1.8, false, true),
+        cycleways: [0.75, 1.8],
+        automatic: [true, true],
+    },
+    { ...section('Rural road', 1, 3.5, 0, 0.85), automatic: [true, true] },
+] satisfies Section[]
 const useSections = create<{ items: Section[] }>()(
     persist<{ items: Section[] }>(() => ({ items: [] }), { name: 'movara.road-sections' }),
 )
@@ -77,6 +81,7 @@ function capture(r: RoadSummary, name: string): Section {
         right,
         walk_widths,
         cycleways,
+        automatic: [r.automatic_shoulders?.[0] != null, r.automatic_shoulders?.[1] != null],
         median_guardrail,
         bike_guardrail,
         crossing,
@@ -89,16 +94,20 @@ export function sectionEdits(s: Section, id: string): LayoutEdit[] {
     const edits: LayoutEdit[] = [
         { kind: 'road_lanes', id, forward: s.right, reverse: s.left },
         { kind: 'road_walks', id, left: l > 0, right: r > 0 },
-        s.autoShoulder
-            ? { kind: 'auto_shoulders', id, width: s.autoShoulder }
-            : {
-                  kind: 'road_cycleways',
-                  id,
-                  left: s.cycleways[0],
-                  right: s.cycleways[1],
-                  median_guardrail: s.median_guardrail,
-                  bike_guardrail: s.bike_guardrail,
-              },
+        {
+            kind: 'road_cycleways',
+            id,
+            left: s.cycleways[0],
+            right: s.cycleways[1],
+            // Older saved sections predate the automatic flags. A narrow
+            // strip cannot be a dedicated bike lane.
+            automatic: s.automatic ?? [
+                (s.cycleways[0] ?? 1) < 1,
+                (s.cycleways[1] ?? 1) < 1,
+            ],
+            median_guardrail: s.median_guardrail,
+            bike_guardrail: s.bike_guardrail,
+        },
         { kind: 'road_crossing', id, crossing: s.crossing },
     ]
     if (l || r) edits.push({ kind: 'road_sidewalks', id, left: l || 2, right: r || 2 })
@@ -109,7 +118,12 @@ export function sectionEdits(s: Section, id: string): LayoutEdit[] {
     return edits
 }
 function Diagram({ s }: { s: Section }) {
-    const colors = ['#9dabb5', '#438784', '#475962']
+    const colors = ['#9dabb5', '#438784', '#475962', '#778490']
+    const edge = (i: number) => {
+        const width = s.cycleways[i]
+        const safety = s.automatic?.[i] && (!(i ? s.right : s.left) || (width ?? 0) < 1)
+        return strip(width, safety ? 3 : 1, '', -2 - i)
+    }
     const strip = (width: number | null, k: number, symbol: string, i: number) =>
         width ? (
             <span key={i} style={{ flex: width, background: colors[k] }} title={width + ' m'}>
@@ -119,9 +133,9 @@ function Diagram({ s }: { s: Section }) {
     return (
         <div className="section-diagram">
             {strip(s.walk_widths[0], 0, '', -1)}
-            {strip(s.cycleways[0], 1, '', -2)}
+            {edge(0)}
             {lanes(s).map((lane, i) => strip(s.widths[i], 2, lane > 0 ? '↓' : '↑', i))}
-            {strip(s.cycleways[1], 1, '', -3)}
+            {edge(1)}
             {strip(s.walk_widths[1], 0, '', -4)}
         </div>
     )
@@ -187,7 +201,7 @@ export function Templates({ editor, road }: { editor: RoadEditor; road: RoadSumm
                 <Transition key={road.id} road={road} editor={editor} section={s} />
                 <p className="field-note">
                     {s.left} + {s.right} · {Array.from(new Set(s.widths)).join(' / ')} m ·{' '}
-                    {t('Sidewalks')} {s.walk_widths.join(' / ')} m · {t('Cycle lanes')}{' '}
+                    {t('Sidewalks')} {s.walk_widths.join(' / ')} m · {t('Paved edges')}{' '}
                     {s.cycleways.map((w) => w ?? 0).join(' / ')} m
                 </p>
                 {candidates.length > 1 && (

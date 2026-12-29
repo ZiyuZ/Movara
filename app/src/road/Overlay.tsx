@@ -538,6 +538,32 @@ export function RoadOverlay({ editor, center }: { editor: RoadEditor; center: Ve
     const carriageway = o.median / 2 + o.highwayLanes * o.highwayWidth
     const streetEdge = o.cycleway || 0.85
     const verge = carriageway + (o.urban ? streetEdge + o.sidewalk : o.shoulder)
+    const section = extending && road ? road : o.template
+    const flipped = extending && tool !== 'extend'
+    // Draw the motor edge and the edge of its paving separately. A one-way
+    // road also has a strip on the empty side of the reference line.
+    function previewSide(side: 0 | 1) {
+        const i = flipped ? 1 - side : side
+        const n = i ? o.right : o.left
+        const width = section
+            ? section.cycleways[i] ?? 0
+            : o.autoShoulder ? (n ? 1.8 : 0.75) : 0
+        let travel = 3.5 * n
+        if (section) {
+            const count = i ? section.right : section.left
+            if ('widths' in section) {
+                const start = i ? section.left : 0
+                travel = section.widths.slice(start, start + count).reduce((a, b) => a + b, 0)
+            } else travel = section.width * count
+        }
+        const sign = side ? -1 : 1
+        return (
+            <group key={side}>
+                {draw(edge(sign * travel), width ? 1 : 2)}
+                {width > 0 && draw(edge(sign * (travel + width)), 2)}
+            </group>
+        )
+    }
     const draft = ghost.length === 3 ? arc(ghost) : ghost
     function draw(path: Vector3[], width = 2, color = '#009ba5') {
         return <DraftLine points={path} width={width} color={color} />
@@ -603,31 +629,16 @@ export function RoadOverlay({ editor, center }: { editor: RoadEditor; center: Ve
             )}
             {(tool === 'draw' || tool === 'highway' || extending) && draft.length > 1 && (
                 <>
-                    {draw(
-                        edge(
-                            extending && road
-                                ? road.width * (tool === 'extend' ? road.left : road.right)
-                                : tool === 'highway'
-                                  ? verge
-                                  : 3.5 * o.left,
-                        ),
-                    )}
-                    {draw(
-                        edge(
-                            extending && road
-                                ? -road.width * (tool === 'extend' ? road.right : road.left)
-                                : tool === 'highway'
-                                  ? -verge
-                                  : -3.5 * o.right,
-                        ),
-                    )}
+                    {tool !== 'highway' && previewSide(0)}
+                    {tool !== 'highway' && previewSide(1)}
                     {tool === 'highway' &&
                         [-1, 1].map((side) => (
                             <group key={side}>
                                 {draw(edge((side * o.median) / 2), 1, '#db9514')}
                                 {draw(edge(side * carriageway), 1)}
+                                {draw(edge(side * verge))}
                                 {o.urban &&
-                                    draw(edge(side * (carriageway + streetEdge)), 1, '#42ab72')}
+                                    draw(edge(side * (carriageway + streetEdge)), 1, o.cycleway ? '#42ab72' : '#009ba5')}
                             </group>
                         ))}
                     {tool !== 'highway' && draw(draft, 1, '#db9514')}

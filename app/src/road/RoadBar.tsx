@@ -217,15 +217,29 @@ export function RoadBar({ data }: Props) {
                         />
                         {o.urban ? (
                             <>
-                                <Numeric
-                                    label={t('Cycle lanes')}
-                                    unit="m"
-                                    min={1.2}
-                                    max={4.5}
-                                    step={0.1}
-                                    value={o.cycleway}
-                                    set={(cycleway) => configure({ ...o, cycleway })}
-                                />
+                                <label>
+                                    {t('Dedicated cycle lanes')}
+                                    <Switch
+                                        size="sm"
+                                        checked={o.cycleway > 0}
+                                        onCheckedChange={(on) =>
+                                            configure({ ...o, cycleway: on ? 2.5 : 0 })
+                                        }
+                                    />
+                                </label>
+                                {o.cycleway ? (
+                                    <Numeric
+                                        label={t('Cycle lanes')}
+                                        unit="m"
+                                        min={1.2}
+                                        max={4.5}
+                                        step={0.1}
+                                        value={o.cycleway}
+                                        set={(cycleway) => configure({ ...o, cycleway })}
+                                    />
+                                ) : (
+                                    <p className="field-note">{t('Outer safety strip')}</p>
+                                )}
                                 <Numeric
                                     label={t('Sidewalks')}
                                     unit="m"

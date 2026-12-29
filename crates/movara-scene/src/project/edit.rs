@@ -563,6 +563,7 @@ impl LayoutEdit {
                 id,
                 left,
                 right,
+                automatic,
                 median_guardrail,
                 bike_guardrail,
             } => {
@@ -572,6 +573,7 @@ impl LayoutEdit {
                     undo,
                     i,
                     [left, right],
+                    automatic,
                     median_guardrail,
                     bike_guardrail,
                 )?;
