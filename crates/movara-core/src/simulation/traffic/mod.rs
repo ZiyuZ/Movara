@@ -4,6 +4,11 @@ mod clearance;
 #[cfg(test)]
 mod countdown_tests;
 mod decision;
+mod following;
+mod preview;
+mod signal_approach;
+pub(super) use signal_approach::red_or_yellow;
+use signal_approach::{aspect, past_signal_line};
 mod diverge;
 pub(super) mod longitudinal;
 mod motion;
@@ -126,41 +131,6 @@ fn rtor_thresholds(config: SignalControllerConfig, profile: DriverProfile) -> Rt
         cross_traffic_lookback_m: CROSS_LANE_RANGE_M
             + (8.0 * profile.headway_scale).clamp(4.0, 16.0),
     }
-}
-
-impl World {
-    pub(super) fn signal_line(&self, lane: &DirectedLane, length: f64) -> f64 {
-        self.signals.lane_signs[lane.index]
-            .stop_edge
-            .unwrap_or(lane.length)
-            - length * 0.5
-    }
-
-    pub(super) fn signal_stop(&self, lane: &DirectedLane, length: f64) -> f64 {
-        match self.signals.lane_signs[lane.index].stop_edge {
-            Some(edge) => edge - length * 0.5 - super::signs::FRONT_CLEARANCE_M,
-            None => lane.length - length * 0.5 - SIGNAL_STOP_MARGIN,
-        }
-        .max(0.0)
-    }
-}
-
-fn aspect(lane: &DirectedLane, signals: &JunctionSignalController) -> Option<SignalColor> {
-    lane.signal_junction_id
-        .zip(lane.signal_group)
-        .map(|(id, group)| signals.lane_color(id, group, lane))
-}
-
-pub(super) fn red_or_yellow(lane: &DirectedLane, signals: &JunctionSignalController) -> bool {
-    aspect(lane, signals).is_some_and(|color| color != SignalColor::Green)
-}
-
-// The braking aim is behind the stripe. A bumper can overshoot the aim
-// while still waiting at red. On the first yellow tick a moving vehicle
-// may already be straddling the line after entering on green.
-fn past_signal_line(overhang: f64, advance: f64, color: Option<SignalColor>) -> bool {
-    overhang > 0.35
-        || (overhang > 0. && overhang + advance > 0.35 && color == Some(SignalColor::Yellow))
 }
 
 pub(super) type Occupant = (u64, f64, f64);

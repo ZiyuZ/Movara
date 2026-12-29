@@ -1,5 +1,6 @@
 //! Coordinate autonomous junction movements before the stop line.
 //! Grants constrain requests to the longitudinal controller, never physical motion.
+use super::signal_approach::committed_to_cross;
 use super::*;
 
 #[derive(Clone, Copy, Debug)]
@@ -20,29 +21,6 @@ struct Approach {
     yields: bool,
     since: f64,
     preview: bool,
-}
-
-fn committed_to_cross(
-    distance: f64,
-    overhang: f64,
-    speed: f64,
-    dt: f64,
-    color: Option<SignalColor>,
-    granted: bool,
-) -> bool {
-    // A vehicle placed just beyond its braking aim on a fresh green
-    // still has to give way to the previous phase. A car already
-    // admitted on green retains its reservation as it crosses the line.
-    if color == Some(SignalColor::Green) && !granted {
-        return false;
-    }
-    // Reserve conflicts for vehicles rolling beyond the braking aim and for
-    // anyone already in the intersection. A car stopped on its own red at
-    // the stripe must not consume the entire opposing protected phase.
-    distance < -0.3
-        && (speed > 0.15
-            || color.is_none_or(|c| c == SignalColor::Green)
-            || past_signal_line(overhang, speed * dt, color))
 }
 
 impl World {

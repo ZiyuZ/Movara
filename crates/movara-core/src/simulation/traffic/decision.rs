@@ -1,38 +1,12 @@
 //! Longitudinal and lateral decisions. Native drivers read only their own
 //! sensor frame and the junction assignments fixed before this phase.
+use super::following::Following;
+use super::preview::RoadPreview;
+use super::signal_approach::{ApproachSpeed, SignalDecision};
 use super::*;
-use crate::network::geometry::{SpeedEnvelope, curve_envelope};
 use crate::network::lane_permissions::MERGE_BUFFER_M;
 use crate::simulation::native::RoadPace;
 use crate::simulation::{braking::Motion, native::Driver};
-
-/// Estimate progress at normal launch power. Include a margin for reading the
-/// countdown and for queues that move off more slowly than a single car.
-pub(super) fn stopping_for_countdown(
-    left: f64,
-    distance: f64,
-    speed: f64,
-    cruise: f64,
-    acceleration: f64,
-    braking: f64,
-    dt: f64,
-) -> bool {
-    if distance <= 0. {
-        return false;
-    }
-    let t = (left - 0.8).max(0.);
-    let accel = 0.65 * acceleration;
-    let launch = t.min((cruise - speed).max(0.) / accel.max(1e-6));
-    let reach = speed * t + accel * launch * (t - 0.5 * launch);
-    if distance <= reach {
-        return false;
-    }
-    // Avoid reacting to the margin itself by emergency braking at the
-    // line if coasting will clear it before the displayed green ends.
-    let comfortable = speed * (0.35 + speed / (2. * braking.max(0.1)));
-    let coasting = speed.min(cruise) * (left - dt - 0.08);
-    !(distance < comfortable && coasting > distance + 0.35)
-}
 
 #[derive(Clone, Copy)]
 pub(super) struct DecisionInputs<'a> {
@@ -153,316 +127,32 @@ impl World {
                 d.config(self).braking,
             )
         });
-        let signs_profile = pace.map_or(SpeedEnvelope::constant(braking), |p| p.profile);
-        let preview_range = signs_profile.range_m;
+        let RoadPreview {
+            source_speed,
+            road_speed,
+            curve_speed,
+            sign_speed,
+            stop,
+        } = self.road_preview(&vehicle, cruise, braking, pace, parameters);
+        let sign_stop = vehicle.stop_distance(stop, dt);
         let station = vehicle.s_along_lane;
-        let signs = &lane_signs[lane.index];
-        let mut sign_speed = signs.approach(lane, station, signs_profile);
-        let curve_limit = |index, station, offset| {
-            if is_cyclist {
-                self.cyclist_curve_speed(index, station, offset)
-            } else if let Some(pace) = pace {
-                curve_envelope(
-                    &self.map.network.driving_lanes[index],
-                    &self.map.curve_limits[index],
-                    station,
-                    offset,
-                    pace.profile,
-                )
-            } else {
-                curve_approach_speed(
-                    &self.map.network.driving_lanes[index],
-                    &self.map.curve_limits[index],
-                    station,
-                    offset,
-                )
-            }
-        };
-        let mut curve_speed = curve_limit(lane.index, vehicle.s_along_lane, 0.0);
         let successors = self
             .map
             .network
             .usable_successors(lane, is_cyclist, vehicle.approach);
-        if remaining < preview_range {
-            // Before committing at a fork, allow for the tightest turn.
-            // Once a native driver has chosen a usable connector, a turn
-            // in a different direction must not slow the through movement.
-            // A short approach and another connector can both fit inside
-            // the braking distance. Anticipate bends across these seams.
-            let mut selected = false;
-            if view.is_some() && !is_cyclist {
-                for (next, station, offset) in
-                    self.driving_sections(&vehicle, preview_range).skip(1)
-                {
-                    selected = true;
-                    curve_speed = curve_speed.min(curve_limit(next.index, station, offset));
-                    sign_speed = sign_speed.min(lane_signs[next.index].approach(
-                        next,
-                        -offset,
-                        signs_profile,
-                    ));
-                }
-            }
-            if !selected {
-                for next in successors.clone() {
-                    curve_speed = curve_speed.min(curve_limit(next, 0.0, remaining));
-                }
-            }
-        }
-        if model == TrafficModelPreset::CarlaTm {
-            let target = cruise;
-            let mut preview = |index: usize, s: f64| {
-                cruise = cruise.min(lane_signs[index].carla_tm_target(
-                    &vehicle,
-                    s,
-                    target,
-                    parameters.speed_diff_pct,
-                ));
-            };
-            preview(lane.index, station);
-            if let Some(change) = vehicle.lane_change {
-                preview(
-                    change.target_lane,
-                    change.target_station(&self.map.network, station),
-                );
-            }
-            let mut distance = remaining;
-            for next in vehicle.carla_tm_route() {
-                if distance >= 3.5 * target {
-                    break;
-                }
-                preview(next, -distance);
-                distance += self.map.network.driving_lanes[next].length;
-            }
-        }
-        let mut stop = signs.stop(station, length * 0.5, None);
-        let mut consider = |index: usize, s: f64| {
-            let rules = &lane_signs[index];
-            sign_speed = sign_speed.min(rules.approach(
-                &self.map.network.driving_lanes[index],
-                s,
-                signs_profile,
-            ));
-            if let Some(candidate) = rules.stop(s, length * 0.5, None)
-                && stop.is_none_or(|(_, distance)| candidate.1 < distance)
-            {
-                stop = Some(candidate);
-            }
-        };
-        if let Some(change) = vehicle.lane_change {
-            consider(
-                change.target_lane,
-                change.target_station(&self.map.network, station),
-            );
-        }
-        if remaining < CURVE_LOOKAHEAD_M {
-            let mut options = successors.clone();
-            let next = vehicle
-                .planned_successor
-                .filter(|i| lane.successors.contains(i))
-                .or_else(|| options.next().filter(|_| options.next().is_none()));
-            if let Some(next) = next {
-                consider(next, -remaining);
-            }
-        }
-        let sign_stop = vehicle.stop_distance(stop, dt);
-        cruise = cruise.min(curve_speed).min(sign_speed);
         let observed = perceived.unwrap_or(occupants);
-        let light_stop = |lane: &DirectedLane| {
-            view.map_or_else(|| red_or_yellow(lane, signals), |v| v.red_or_yellow(lane))
-                .then(|| {
-                    (self.signal_stop(lane, length) - original.rider.map_or(0., |r| r.setback))
-                        .max(0.)
-                })
-        };
-        let apparent_decel = |id| {
-            if view.is_some() {
-                return braking;
-            }
-            self.vehicle_by_id(id)
-                .map_or(braking, |car| self.apparent_decel(car))
-        };
-        let leader = |index: usize, at: f64, cruise: f64| {
-            let ahead = if let Some(r) = vehicle.rider {
-                self.rider_leader(&vehicle, r, &leaders_at_start[index])
-            } else {
-                let ahead = Neighbors::at(&leaders_at_start[index], vehicle.id, at).ahead;
-                if view.is_none()
-                    && !self.traffic.cyclists.is_empty()
-                    && let Some(right) = self.network().driving_lanes[index].right_adjacent_lane
-                {
-                    leaders_at_start[right]
-                        .iter()
-                        .filter_map(|&(id, ..)| self.rider_encroachment(self.vehicle_by_id(id)?))
-                        .filter(|(target, (_, s, _))| *target == index && *s >= at)
-                        .map(|(_, occupant)| occupant)
-                        .chain(ahead)
-                        .min_by(|a, b| a.1.total_cmp(&b.1))
-                } else {
-                    ahead
-                }
-            };
-            ahead.map_or(
-                (f64::INFINITY, cruise, braking, 0),
-                |(id, station, speed)| {
-                    (
-                        station - at - self.center_clearance(length, id),
-                        speed,
-                        apparent_decel(id),
-                        id,
-                    )
-                },
-            )
-        };
-        let (mut gap, mut leader_speed, mut leader_decel, mut lead_id) =
-            leader(lane.index, station, cruise);
-        let target_leader = vehicle.lane_change.map(|change| {
-            let target = &self.map.network.driving_lanes[change.target_lane];
-            let at = change.target_station(&self.map.network, station);
-            curve_speed = curve_speed.min(curve_limit(target.index, at, 0.));
-            cruise = cruise
-                .min(lane_signs[target.index].limit_at(target, at))
-                .min(curve_speed);
-            leader(target.index, at, cruise)
-        });
-        // From here on, clearance, turn permissions and lane-change deadlines
-        // can impose stricter limits than the ordinary road speed regulator.
-        let road_speed = cruise;
-        // A long merge can have two distinct connector IDs over the same
-        // strip of pavement. Use the same observation time as normal following.
-        for zone in self.map.conflict_graph.lane_conflicts(lane.index) {
-            if zone.my_s_enter - station > CROSS_LANE_RANGE_M {
-                break;
-            }
-            if zone.kind != ConflictKind::Merging || zone.my_s_exit < lane.length {
-                continue;
-            }
-            let other = &self.map.network.driving_lanes[zone.other_lane];
-            for &(id, s, v) in &leaders_at_start[zone.other_lane] {
-                if id != vehicle.id
-                    && let Some(ahead) = merged_headway(lane, station, other, s, zone)
-                    && ahead > 0.0
-                {
-                    let mut distance = ahead - self.center_clearance(length, id);
-                    // A leader pulling away on the adjacent strip need not
-                    // trigger a bumper-to-bumper emergency stop. Count only
-                    // the room still available before the physical overlap.
-                    if model == TrafficModelPreset::MovaraNative
-                        && lane.taper_lane.is_some()
-                        && lane.taper_lane == other.taper_lane
-                        && station < zone.my_s_enter
-                        && v > vehicle.speed
-                    {
-                        let theirs = self
-                            .vehicle_by_id(id)
-                            .map_or(width, |v| v.dimensions(self.config).1);
-                        let room =
-                            taper::stopping_station(lane, zone.my_s_enter, length, width, theirs)
-                                - station;
-                        if room > 0. {
-                            distance = distance.max(room.min(v - vehicle.speed));
-                        }
-                    }
-                    if distance < gap {
-                        (gap, leader_speed, leader_decel, lead_id) =
-                            (distance, v, apparent_decel(id), id);
-                    }
-                }
-            }
-        }
-        // Projection may span several short sections. Use only leaders
-        // actually perceived by this driver and the selected path, never
-        // vehicles in another branch or across an unmade lane change.
-        let mut check_ahead = |next: usize, distance: f64, ordinary: bool| {
-            let leader = ordinary
-                .then(|| {
-                    leaders_at_start[next]
-                        .iter()
-                        .filter(|other| {
-                            other.0 != vehicle.id && !self.separate_strips(&vehicle, next, other.0)
-                        })
-                        .min_by(|a, b| a.1.total_cmp(&b.1))
-                        .copied()
-                })
-                .flatten();
-            let branch = if view.is_some() && !is_cyclist {
-                self.diverging_leader(
-                    &vehicle,
-                    &self.network().driving_lanes[next],
-                    -distance,
-                    leaders_at_start,
-                )
-            } else {
-                None
-            };
-            for (id, first, speed) in leader.into_iter().chain(branch) {
-                let distance = distance + first - self.center_clearance(length, id);
-                if distance < gap {
-                    (gap, leader_speed, leader_decel, lead_id) =
-                        (distance, speed, apparent_decel(id), id);
-                }
-            }
-        };
-        if view.is_some() && !is_cyclist {
-            let horizon = (2. * vehicle.speed + vehicle.speed.powi(2) / (2. * braking.max(0.1)))
-                .max(CURVE_LOOKAHEAD_M);
-            // Normal following on the current lane is already accounted for.
-            if lane.taper_lane.is_some() || lane.is_junction_lane {
-                check_ahead(lane.index, -station, false);
-            }
-            for (section, _, distance) in self.driving_sections(&vehicle, horizon).skip(1) {
-                check_ahead(section.index, distance, true);
-            }
-        } else if let Some(next) = vehicle
-            .planned_successor
-            .filter(|next| {
-                (vehicle.trip.is_some() || model == TrafficModelPreset::CarlaTm)
-                    && lane.successors.contains(next)
-            })
-            .or_else(|| {
-                (successors.clone().count() == 1)
-                    .then(|| successors.clone().next())
-                    .flatten()
-            })
-        {
-            check_ahead(next, lane.length - original.s_along_lane, true);
-        }
-        // The first metres of a turn still overlap the straight exit.
-        // On a mixed approach a rider must leave room for a peer already
-        // turning, even when they will take different connectors.
-        if is_cyclist && !lane.bicycle_only && remaining < 12. && !lane.is_junction_lane {
-            for next in successors.clone() {
-                if !self.network().driving_lanes[next].is_junction_lane {
-                    continue;
-                }
-                for &(id, at, speed) in &leaders_at_start[next] {
-                    if at < 4. && id != vehicle.id {
-                        let distance = remaining + at - self.center_clearance(length, id);
-                        if distance < gap {
-                            (gap, leader_speed, leader_decel, lead_id) =
-                                (distance, speed, apparent_decel(id), id);
-                        }
-                    }
-                }
-            }
-        }
-        if let Some(frame) = view
-            && (lane.is_junction_lane || remaining < 40.)
-        {
-            for body in &frame.nearby {
-                if !lane.is_junction_lane && remaining >= CROSS_LANE_RANGE_M && !body.tail_crosses {
-                    continue;
-                }
-                if let Some((distance, speed, id)) =
-                    body.following_gap(&vehicle, (length, width, height))
-                    && distance < gap
-                    && id != lead_id
-                {
-                    (gap, leader_speed, leader_decel, lead_id) =
-                        (distance, speed, apparent_decel(id), id);
-                }
-            }
-        }
+        let Following {
+            primary: (gap, leader_speed, leader_decel, lead_id),
+            adjacent: target_leader,
+        } = self.following(
+            &vehicle,
+            leaders_at_start,
+            view,
+            braking,
+            source_speed,
+            road_speed,
+        );
+        cruise = road_speed;
         let nearest = target_leader
             .filter(|(other, ..)| *other < gap)
             .map_or((gap, leader_speed, lead_id), |(g, v, _, id)| (g, v, id));
@@ -491,41 +181,23 @@ impl World {
             && red_or_yellow(lane, signals)
             && vehicle
                 .carla_tm_ignore_light(self.traffic.dawdle_seed, parameters.ignore_lights_ratio);
-        // Overshooting the clearance target is not permission to enter on red.
-        let overhang = station - self.signal_line(lane, length);
-        let past_line = past_signal_line(overhang, original.speed * dt, aspect(lane, signals));
-        let pass_signal =
-            (rtor_permitted && model != TrafficModelPreset::CarlaTm) || rush_light || past_line;
-        let approach_stop = |lane: &DirectedLane, offset: f64| {
-            light_stop(lane)
-                .or_else(|| {
-                    let left = view?.green_time(lane, self.scenario.event_time)?;
-                    let distance = offset + self.signal_line(lane, length) - station;
-                    stopping_for_countdown(
-                        left,
-                        distance,
-                        original.speed,
-                        cruise,
-                        parameters.max_accel,
-                        braking,
-                        dt,
-                    )
-                    .then(|| self.signal_stop(lane, length))
-                })
-                .map(|s| s + offset)
-        };
-        let mut stop_line = if pass_signal {
-            None
-        } else {
-            approach_stop(lane, 0.)
-        };
+        let SignalDecision {
+            pass_signal,
+            mut stop_line,
+            queued_at_signal,
+        } = self.signal_decision(
+            &vehicle,
+            signals,
+            view,
+            ApproachSpeed {
+                cruise,
+                acceleration: parameters.max_accel,
+                braking,
+                dt,
+            },
+            (rtor_permitted && model != TrafficModelPreset::CarlaTm) || rush_light,
+        );
         let mut line_reason = StopReason::Signal;
-        // Only react to a downstream signal observed by this driver.
-        if view.is_some() && stop_line.is_none() {
-            stop_line = self
-                .approach_sections(&vehicle)
-                .find_map(|(section, offset)| approach_stop(section, offset));
-        }
         if let Some(entry) = vehicle.carla_tm_queue_entry() {
             line_reason = StopReason::JunctionQueue;
             // A served STOP sign must not release a car into an occupied
@@ -617,7 +289,7 @@ impl World {
         let queued = model != TrafficModelPreset::CarlaTm
             && lane.signal_junction_id.is_some()
             && vehicle.queue_departure(
-                !pass_signal && light_stop(lane).is_some(),
+                queued_at_signal,
                 remaining,
                 gap,
                 leader_speed,

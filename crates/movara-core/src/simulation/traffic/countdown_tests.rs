@@ -2,12 +2,13 @@ use super::*;
 
 #[test]
 fn approach_margin_does_not_force_a_last_second_stop() {
-    let brake =
-        |time, dist, speed| decision::stopping_for_countdown(time, dist, speed, 15., 2., 3., 0.05);
+    let brake = |time, dist, speed| {
+        signal_approach::stopping_for_countdown(time, dist, speed, 15., 2., 3., 0.05)
+    };
     assert!(brake(3.7, 49.8, 14.7));
     // 40 km/h road. The approach cannot assume it can accelerate to
     // the 54 km/h used by the faster scenarios.
-    assert!(decision::stopping_for_countdown(
+    assert!(signal_approach::stopping_for_countdown(
         4.9,
         48.3,
         10.67,
