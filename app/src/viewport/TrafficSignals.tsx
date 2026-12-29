@@ -95,7 +95,8 @@ function Batch({
             ref={mesh}
             name={name}
             args={[geometry, undefined, items.length]}
-            castShadow={!items[0].light}
+            // The metal tray casts the sign's silhouette once for every print.
+            castShadow={!items[0].light && geometry !== signPrint}
             onClick={active ? (e) => pick(e, batch.visible[e.instanceId ?? -1]?.id) : undefined}
         >
             {children}

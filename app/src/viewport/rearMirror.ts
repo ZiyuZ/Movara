@@ -116,6 +116,10 @@ export function rearMirror(pipeline: Pipeline) {
                     const { yaw, pitch } = pose
                     gl.setMRT(pipeline?.mrt ?? null)
                     sun.shadowUpdates(false)
+                    // The main pass has just updated the world, including the
+                    // hidden car. Only the independent mirror camera moves.
+                    const updateWorld = scene.matrixWorldAutoUpdate
+                    scene.matrixWorldAutoUpdate = false
                     // The bonnet view hides the car only from the forward eye.
                     if (hiddenBody) hiddenBody.visible = true
                     try {
@@ -127,6 +131,7 @@ export function rearMirror(pipeline: Pipeline) {
                         if (filled < views.length) filled++
                     } finally {
                         if (hiddenBody) hiddenBody.visible = false
+                        scene.matrixWorldAutoUpdate = updateWorld
                         sun.shadowUpdates(true)
                     }
                     gl.setMRT(mrt)

@@ -1,6 +1,80 @@
 import { test, expect } from 'bun:test'
 import { BoxGeometry, Group, Mesh, MeshBasicMaterial, PerspectiveCamera } from 'three'
+import type { DoorState } from '../src/generated'
 import { vehicleShadow } from '../src/viewport/vehicleShadow'
+
+test('only actuated parts leave the shared rigid shadow, including paired plug doors', () => {
+    const car = new Group()
+    const paint = new MeshBasicMaterial()
+    const box = new BoxGeometry()
+    for (const name of ['Chassis', 'Leaf1', 'Leaf2', 'Wheel_Front_Right', 'Wheel_Rear_Right']) {
+        const pivot = new Group()
+        pivot.name = name
+        if (name.startsWith('Leaf')) pivot.userData.movaraDoor = { slot: 'RearRight', kind: 'plug' }
+        const part = new Mesh(box, paint)
+        part.castShadow = true
+        pivot.add(part)
+        car.add(pivot)
+    }
+    const shadow = vehicleShadow(car)!
+    const a = car.clone()
+    const b = car.clone()
+    const move = shadow.bind(a)
+    const other = shadow.bind(b)
+    const ca = a.children.at(-1) as Mesh
+    const cb = b.children.at(-1) as Mesh
+    const state = () => a.children.slice(0, 5).map((g) => g.children[0].castShadow)
+    const closed = ca.geometry
+    const open: DoorState = { fraction: [0, 0, 0, 1], requested: [false, false, false, true] }
+    move(open, 0.22, 90 ** 2)
+    expect(state()).toEqual([false, true, true, false, false])
+    expect(ca.visible).toBe(true)
+    expect(ca.geometry.drawRange.count).toBe(3 * 36)
+    expect(ca.geometry.attributes.position).toBe(closed.attributes.position)
+    expect(cb.geometry).toBe(closed)
+    other(open, 0, 1)
+    expect(cb.geometry).toBe(ca.geometry)
+    move(open, 0.22, 8 ** 2)
+    expect(state()).toEqual([false, true, true, true, false])
+    expect(ca.geometry.drawRange.count).toBe(2 * 36)
+    expect(cb.geometry.drawRange.count).toBe(3 * 36)
+    move(undefined, 0, 1)
+    expect(state().some(Boolean)).toBe(false)
+    expect(ca.geometry).toBe(closed)
+    shadow.dispose()
+    box.dispose()
+    paint.dispose()
+})
+
+test('a reduction preserves the open-door index selection in already bound shadows', () => {
+    const car = new Group()
+    const box = new BoxGeometry(1, 1, 1, 24, 24, 24)
+    const paint = new MeshBasicMaterial()
+    const fixed = new Mesh(box, paint)
+    fixed.castShadow = true
+    const door = fixed.clone()
+    door.userData.movaraDoor = { slot: 'RearRight' }
+    car.add(fixed, door)
+    const shadow = vehicleShadow(car)!
+    const a = car.clone()
+    const move = shadow.bind(a)
+    const shell = a.children.at(-1) as Mesh
+    move({ fraction: [0, 0, 0, 1], requested: [false, false, false, true] }, 0, 1)
+    expect(shell.geometry.drawRange.count).toBe(box.index!.count)
+    shadow.simplify({
+        request({ index }, receive) {
+            receive([Uint32Array.from([...index.slice(-3), ...index.slice(0, 3)])])
+        },
+    })
+    expect(shell.geometry.drawRange.count).toBe(3)
+    expect(Array.from(shell.geometry.index!.array.slice(0, 3)))
+        .toEqual(Array.from(box.index!.array.slice(0, 3)))
+    move(undefined, 0, 1)
+    expect(shell.geometry.drawRange.count).toBe(6)
+    shadow.dispose()
+    box.dispose()
+    paint.dispose()
+})
 
 test('a late reduction changes only the shared caster, respecting disposal and door poses', () => {
     const car = new Group()
