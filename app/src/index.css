@@ -1871,6 +1871,15 @@ input[data-scrubbing='true'] {
 }
 .viewport:has(.demo-intro[data-epilogue]) .collision { display: none; }
 
+.terrain-credit {
+    position: absolute;
+    pointer-events: none;
+    bottom: 4px;
+    left: calc(var(--left) + 10px);
+    color: #ffffffcf;
+    font-size: 10px;
+    text-shadow: 0 1px 3px #000;
+}
 .aerial-credit {
     position: absolute;
     pointer-events: none;
@@ -1936,19 +1945,18 @@ input[data-scrubbing='true'] {
     top: 50%;
     z-index: -1;
 }
-.aerial-frame img,
 .aerial-frame canvas {
     position: absolute;
     inset: 0;
     width: 100%;
     height: 100%;
 }
-.aerial-frame img { filter: brightness(0.82); }
-.aerial-frame canvas { clip-path: circle(0% at var(--origin)); }
+.aerial-photo { filter: brightness(0.82); }
+.aerial-roads { clip-path: circle(0% at var(--origin)); }
 .aerial-reveal[data-entering='true'] .aerial-frame {
     animation: aerial-approach 1.35s cubic-bezier(0.56, 0.06, 0.72, 0.74) both;
 }
-.aerial-reveal[data-ready='true'] canvas {
+.aerial-reveal[data-ready='true'] .aerial-roads {
     animation: aerial-trace 2s 0.32s ease-in-out both;
 }
 .aerial-reveal > strong {

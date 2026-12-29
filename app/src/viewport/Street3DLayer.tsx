@@ -1,4 +1,5 @@
 import type { ProjectModel } from '@/api/modelFiles'
+import type { ProjectMap } from '@/lib/orthophoto'
 import { useUI } from '@/store/uiStore'
 import { SceneDetail } from './SceneDetail'
 import { actorPose, sampleForRender } from './pose'
@@ -38,6 +39,7 @@ export default function Street3DLayer({
     onReady,
     onPresented,
     projectModel,
+    aerial,
 }: MapProps &
     Layers & {
         bookmark: ReturnType<typeof cameraBookmark>
@@ -47,6 +49,7 @@ export default function Street3DLayer({
         onReady: () => void
         onPresented?: () => void
         projectModel?: ProjectModel
+        aerial?: ProjectMap
     }) {
     const hiddenBody = useRef<Object3D | undefined>(undefined)
     const [stage, setStage] = useState(0)
@@ -212,6 +215,7 @@ export default function Street3DLayer({
                         center={center}
                         layers={layers}
                         ground={scenery?.ground}
+                        aerial={aerial}
                         site={scenery?.layout?.site ?? scenery?.anchors?.site}
                         scans={scans}
                     />

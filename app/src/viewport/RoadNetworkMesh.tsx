@@ -5,12 +5,14 @@ import type { Scans } from './streetAssets'
 import { MeshStandardNodeMaterial } from 'three/webgpu'
 import { siteTexture, twilight, type SitePlan } from './streetscape'
 import { Crossings } from './Crossings'
-import { groundNodes } from './terrain'
+import { groundNodes, type GroundImage } from './terrain'
+import { aerialFrame, type ProjectMap } from '@/lib/orthophoto'
+import { acquireAerial } from './aerialTextures'
 import { sky } from './weather'
 import { useTheme } from '@/store/theme'
 import { useCamera } from '@/store/camera'
 import { patina, streetTextures } from './textures'
-import { useRef, useEffect, useMemo } from 'react'
+import { useRef, useEffect, useMemo, useState } from 'react'
 import { extend, useFrame } from '@react-three/fiber'
 import { DoubleSide, type Vector3, Color, MathUtils } from 'three'
 import type { NetworkView } from '@/generated'
@@ -20,6 +22,30 @@ import { StreetGeometry } from './StreetGeometry'
 
 export type MapProps = { view: NetworkView; center: Vector3 }
 export type Layers = { layers: ReturnType<typeof surfaces> }
+
+function useGroundImage(map: ProjectMap | undefined, center: Vector3) {
+    const [loaded, setLoaded] = useState<{ path: string; image: GroundImage['image'] }>()
+    const path = map && map.url + map.file
+    useEffect(() => {
+        if (!path) return
+        let current = true
+        const lease = acquireAerial(path)
+        void lease.ready.then((image) => {
+            if (current) setLoaded({ path, image })
+        }, () => {
+            // Failed or cancelled images leave the procedural ground in place.
+        })
+        return () => {
+            current = false
+            setLoaded(undefined)
+            lease.release()
+        }
+    }, [path])
+    return useMemo(() => map && loaded && path === loaded.path
+        ? { ...aerialFrame(map, center), image: loaded.image }
+        : undefined, [map, loaded, path, center])
+}
+
 const Standard = extend(MeshStandardNodeMaterial)
 const landscape = new Color('#798b80'),
     map = new Color('#1d262e'),
@@ -32,9 +58,11 @@ export function RoadNetworkMesh({
     layers,
     site,
     ground,
+    aerial,
     scans,
     reflections,
-}: MapProps & Layers & { views: StreetVisibility; ground?: SceneGround; site?: SitePlan; scans?: Scans; reflections?: WetLights }) {
+}: MapProps & Layers & { views: StreetVisibility; ground?: SceneGround; aerial?: ProjectMap; site?: SitePlan; scans?: Scans; reflections?: WetLights }) {
+    const overview = useGroundImage(aerial, center)
     const batches = useMemo(() => layers.map(({ positions, colors, widths, paving }, i) =>
         i === 0 ? { positions, colors, widths, paving } : { positions, colors }), [layers])
     const plane = useMemo(() => groundPlane(center, ground), [center, ground])
@@ -75,8 +103,8 @@ export function RoadNetworkMesh({
         terrain: grass,
         road,
     } = useMemo(
-        () => groundNodes(stone, lawn, land, scans, wearMap, reflections),
-        [stone, lawn, land, scans, wearMap, reflections],
+        () => groundNodes(stone, lawn, land, scans, wearMap, reflections, overview),
+        [stone, lawn, land, scans, wearMap, reflections, overview],
     )
     const terrain = useRef<MeshStandardNodeMaterial>(null)
     useFrame(({ camera, clock }) => {
@@ -108,7 +136,7 @@ export function RoadNetworkMesh({
                 receiveShadow
             >
                 <Standard
-                    key={(land?.illumination.uuid ?? '') + scans?.grass.uuid}
+                    key={(land?.illumination.uuid ?? '') + scans?.grass.uuid + (overview?.image.uuid ?? '')}
                     normalNode={lawnNormal}
                     roughnessNode={lawnRough}
                     ref={terrain}

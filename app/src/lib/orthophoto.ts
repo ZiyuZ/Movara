@@ -56,3 +56,16 @@ export function validOrthophoto(data: unknown): data is Orthophoto {
 }
 
 export type ProjectMap = Orthophoto & { url: string }
+
+// Three XZ is east/south about a moving project origin. A decoded image uses
+// lower-left UV coordinates. Return offsets in metres to keep large grids stable.
+export function aerialFrame(map: Pick<Orthophoto, 'bounds'>, center: { x: number; z: number }) {
+    const [west, south, east, north] = map.bounds
+    return {
+        x: center.x - west,
+        y: -center.z - south,
+        width: east - west,
+        height: north - south,
+        fade: Math.min(96, (east - west) / 8, (north - south) / 8),
+    }
+}

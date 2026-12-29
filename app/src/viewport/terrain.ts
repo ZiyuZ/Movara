@@ -3,6 +3,7 @@ import { sandCover } from './weather'
 import type { Scans } from './streetAssets'
 import type { Texture } from 'three'
 import type { Node } from 'three/webgpu'
+import type { aerialFrame } from '@/lib/orthophoto'
 import {
     color,
     float,
@@ -89,6 +90,24 @@ function groundNormal(texel: Node<'vec4'>, scale: Node<'float'>) {
     const slope = texel.xy.mul(2).sub(1).mul(scale)
     return normalView.add(cameraViewMatrix.mul(vec4(slope.x, 0, slope.y, 0)).xyz).normalize()
 }
+export type GroundImage = ReturnType<typeof aerialFrame> & { image: Texture }
+
+// Sample the overview on the excavated ground mesh itself. This keeps the
+// tunnel mouths open and all road, bridge and water geometry in front of it.
+function distantLand(base: Node<'vec3'>, aerial: GroundImage) {
+    const span = vec2(aerial.width, aerial.height)
+    const pos = vec2(positionWorld.x, positionWorld.z.negate()).add(vec2(aerial.x, aerial.y))
+    const edge = pos.min(span.sub(pos))
+    const inside = smoothstep(0, aerial.fade, edge.x.min(edge.y))
+    const range = positionView.length()
+    const distance = smoothstep(105, 355, range)
+    const strength = mix(0.55, 0.94, smoothstep(400, 1350, range))
+    const sample = texture(aerial.image, pos.div(span))
+    // Keep some of the local hue at long range. Lighting, fog, sand and snow
+    // still apply to the mixed albedo, including in the rear-view mirror.
+    return mix(base, sample.rgb, inside.mul(distance).mul(sample.a).mul(strength))
+}
+
 export function groundNodes(
     stone: Texture,
     lawn: Texture,
@@ -96,6 +115,7 @@ export function groundNodes(
     scans?: Scans,
     patina?: Texture,
     reflections?: WetLights,
+    aerial?: GroundImage,
 ) {
     const rain = uniform(0),
         seconds = uniform(0)
@@ -112,9 +132,10 @@ export function groundNodes(
         .mul(mix(lawnTone, blades, grass.near))
         .mul(tint.mul(0.45).add(1))
     const lawnAmount = grass.near.mul(paving ? paving.paved.oneMinus() : 1)
+    const landscape = aerial ? distantLand(green, aerial) : green
     const terrain = mix(
         mix(
-            paving ? mix(green, paving.color.mul(wet.mul(-0.32).add(1)), paving.paved) : green,
+            paving ? mix(landscape, paving.color.mul(wet.mul(-0.32).add(1)), paving.paved) : landscape,
             vec3(0.46, 0.33, 0.19),
             sandCover.mul(0.84),
         ),

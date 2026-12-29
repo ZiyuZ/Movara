@@ -204,7 +204,7 @@ export function Viewport({ data }: { data: WorkspaceData }) {
                 <Suspense fallback={<div />}>
                     <NetworkCanvas
                         projectModel={projectModel}
-                        aerial={aerial}
+                        aerial={basemap}
                         editor={mode === 'road' ? data.road : undefined}
                         view={view}
                         points={walking && walking.picking ? undefined : route}
@@ -262,7 +262,7 @@ export function Viewport({ data }: { data: WorkspaceData }) {
             </div>
             {demo && <DemoIntro data={data} onFinish={setTourRun} />}
             <Preparation />
-            {aerial && view && <MapAttribution map={aerial} />}
+            {basemap && view && <MapAttribution map={basemap} />}
             <AerialOverview
                 key={projectId}
                 view={view}
@@ -383,8 +383,9 @@ function ViewTools({
 }) {
     const { t } = useTranslation()
     const showScale = usePreferences((s) => s.scale)
-    const satellite = usePreferences((s) => s.satellite)
     const { view, street, projection } = useCamera()
+    const satellite = usePreferences((s) => street ? s.satellite3d : s.satellite)
+    const satelliteLabel = t(street ? 'Distant satellite imagery' : 'Satellite basemap')
     const follow = view === 'chase' || view === 'hood'
     const { entityId, junctionId, mode, egoEntityId } = useUI()
     const { projectId, sessionId } = useUI()
@@ -470,14 +471,16 @@ function ViewTools({
                         </Button>
                     </Hint>
                 )}
-                {hasBasemap && !street && !follow && (
-                    <Hint label={t('Satellite basemap')}>
+                {hasBasemap && !follow && (
+                    <Hint label={satelliteLabel}>
                         <Button
                             variant="ghost"
                             size="icon-xs"
-                            aria-label={t('Satellite basemap')}
+                            aria-label={satelliteLabel}
                             aria-pressed={satellite}
-                            onClick={() => usePreferences.setState({ satellite: !satellite })}
+                            onClick={() => usePreferences.setState(street
+                                ? { satellite3d: !satellite }
+                                : { satellite: !satellite })}
                         >
                             <Satellite />
                         </Button>

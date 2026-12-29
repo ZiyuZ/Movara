@@ -39,6 +39,8 @@ export const en = {
     'Viewpoint unavailable': 'The link did not match a unique viewpoint. Showing the default view.',
     'Driving route unavailable': 'The linked driving route is unavailable. Opened the project.',
     'Satellite basemap': 'Satellite basemap',
+    'Distant satellite imagery': 'Distant satellite imagery',
+    'Blend the project image into distant 3D terrain.': 'Blend the project image into distant 3D terrain while preserving nearby surfaces.',
     'Show satellite imagery in 2D when available.': 'Show imagery in 2D and an opening overview for projects with a satellite basemap.',
     'Satellite image unavailable. Showing the grid.': 'Satellite image unavailable. Showing the grid.',
     'Scene details': 'Scene details',

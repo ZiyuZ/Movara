@@ -9,18 +9,17 @@ import {
     Mesh,
     MeshBasicMaterial,
     PlaneGeometry,
-    SRGBColorSpace,
-    Texture,
     Vector3,
 } from 'three'
 import type { ProjectMap } from '@/lib/orthophoto'
+import { acquireAerial } from './aerialTextures'
 import { notify } from '@/store/notices'
 import { tileProgress } from '@/store/background'
 import { useCamera } from '@/store/camera'
 import { i18n } from '@/i18n'
 
 type Surface = { path: string; bounds: Box3; position: Vector3; size: Vector3 }
-type Resident = { abort: AbortController; mesh?: Mesh<PlaneGeometry, MeshBasicMaterial> }
+type Resident = { release: () => void; mesh?: Mesh<PlaneGeometry, MeshBasicMaterial> }
 
 // Keep the overview beneath every tile. Cancelling a request, leaving the map
 // or losing a single tile cannot leave a hole in the 2D drawing surface.
@@ -45,35 +44,21 @@ function stream(group: Group, map: ProjectMap, center: Vector3, y: number) {
     const frustum = new Frustum()
     const pv = new Matrix4()
     const release = (s: Surface, r: Resident) => {
-        r.abort.abort()
+        r.release()
         if (r.mesh) {
             group.remove(r.mesh)
-            const m = r.mesh.material
-            if (m.map?.image instanceof ImageBitmap) m.map.image.close()
-            m.map?.dispose()
-            m.dispose()
+            r.mesh.material.dispose()
         }
         resident.delete(s)
     }
 
     async function load(s: Surface) {
-        const abort = new AbortController()
-        const entry: Resident = { abort }
+        const image = acquireAerial(s.path)
+        const entry: Resident = { release: image.release }
         resident.set(s, entry)
         try {
-            const reply = await fetch(s.path, { signal: abort.signal })
-            if (!reply.ok) throw Error(reply.statusText)
-            const pixels = await createImageBitmap(await reply.blob(), {
-                imageOrientation: 'flipY',
-            })
-            if (abort.signal.aborted) {
-                pixels.close()
-                return
-            }
-            const texture = new Texture(pixels)
-            texture.flipY = false
-            texture.colorSpace = SRGBColorSpace
-            texture.needsUpdate = true
+            const texture = await image.ready
+            if (resident.get(s) !== entry) return
             const material = new MeshBasicMaterial({
                 map: texture,
                 toneMapped: false,
@@ -88,8 +73,8 @@ function stream(group: Group, map: ProjectMap, center: Vector3, y: number) {
             entry.mesh = m
             group.add(m)
         } catch {
-            if (abort.signal.aborted) return
-            resident.delete(s)
+            if (resident.get(s) !== entry) return
+            release(s, entry)
             failed.add(s)
             if (s === overview)
                 notify('info', i18n.t('Satellite image unavailable. Showing the grid.'))

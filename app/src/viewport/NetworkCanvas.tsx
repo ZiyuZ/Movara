@@ -185,6 +185,8 @@ function Network({
     walk?: WalkOverlayProps
 }) {
     const placing = usePlacement((s) => !!s.event)
+    const mapImage = usePreferences((s) => s.satellite)
+    const streetImage = usePreferences((s) => s.satellite3d)
     const street = useCamera((s) => s.street)
     const preload = usePreparation((s) => s.preload)
     const center = useMemo(
@@ -268,11 +270,12 @@ function Network({
                 />
             )}
             <RoadText view={view} center={center} />
-            <Map2DLayer {...props} active={!active} amount={amount} aerial={aerial} />
+            <Map2DLayer {...props} active={!active} amount={amount} aerial={mapImage ? aerial : undefined} />
             <Suspense fallback={null}>
                 {(requested || warm) && (
                     <Street3DLayer
                         {...props}
+                        aerial={streetImage ? aerial : undefined}
                         bookmark={bookmark}
                         projectModel={projectModel}
                         camera={camera}

@@ -28,6 +28,7 @@ interface Preferences {
     detailScope: DetailScope
     ortho: boolean
     satellite: boolean
+    satellite3d: boolean
     scale: boolean
     clock: Mode
     dt: number
@@ -53,6 +54,7 @@ export const usePreferences = create<Preferences>()(
             carlaCars: false,
             ortho: true,
             satellite: true,
+            satellite3d: true,
             scale: true,
             clock: 'realtime',
             dt: 0.02,

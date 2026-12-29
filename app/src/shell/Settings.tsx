@@ -447,6 +447,18 @@ export function Settings() {
                                         />
                                     </label>
                                 )}
+                                {!demo && (
+                                    <label className="setting-row">
+                                        <span className="setting-label">
+                                            {t('Distant satellite imagery')}
+                                            <HelpTip label={t('Blend the project image into distant 3D terrain.')} />
+                                        </span>
+                                        <Switch
+                                            checked={p.satellite3d}
+                                            onCheckedChange={(satellite3d) => save({ satellite3d })}
+                                        />
+                                    </label>
+                                )}
                                 <label className="setting-row">
                                     <span className="setting-label">
                                         {t('Orthographic by default')}

@@ -40,6 +40,8 @@ export const zh = {
     'Viewpoint unavailable': '工程中没有唯一匹配的机位，已使用默认视角。',
     'Driving route unavailable': '无法启动链接中的驾驶路线，已打开工程。',
     'Satellite basemap': '卫星底图',
+    'Distant satellite imagery': '三维远景卫星影像',
+    'Blend the project image into distant 3D terrain.': '将工程底图渐变融入远处地表，近处保留原有材质。',
     'Show satellite imagery in 2D when available.': '在配有影像的项目中显示二维底图和开场总览。',
     'Satellite image unavailable. Showing the grid.': '影像无法加载，已切换到网格底图。',
     'Scene details': '模型叠加',

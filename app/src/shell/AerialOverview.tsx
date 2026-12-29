@@ -11,6 +11,7 @@ import { preparingView, usePreparation } from '@/store/loading'
 import { useUI } from '@/store/uiStore'
 import { usePreferences } from '@/store/preferences'
 import { demo } from '@/wasm/transport'
+import { acquireAerial } from '@/viewport/aerialTextures'
 
 export function useProjectMap(name?: string) {
     const projectId = useUI((s) => s.projectId)
@@ -99,6 +100,7 @@ function Reveal({
 }) {
     const { t } = useTranslation()
     const drawing = useRef<HTMLCanvasElement>(null)
+    const photo = useRef<HTMLCanvasElement>(null)
     const [ready, setReady] = useState(false)
     const [traced, setTraced] = useState(false)
     const [entering, setEntering] = useState(false)
@@ -124,6 +126,26 @@ function Reveal({
         observer.observe(box.current!)
         return () => observer.disconnect()
     }, [width, height])
+    useEffect(() => {
+        const canvas = photo.current!
+        const lease = acquireAerial(map.url + map.file)
+        let current = true
+        void lease.ready.then(({ image }) => {
+            if (!current) return
+            canvas.width = image.width
+            canvas.height = image.height
+            const ctx = canvas.getContext('2d')
+            if (!ctx) return done()
+            // ImageBitmap shares the renderer's lower-left origin.
+            ctx.setTransform(1, 0, 0, -1, 0, image.height)
+            ctx.drawImage(image, 0, 0)
+            setReady(true)
+        }).catch(() => { if (current) done() })
+        return () => {
+            current = false
+            lease.release()
+        }
+    }, [done, map])
     useEffect(() => {
         drawRoads(drawing.current!, view, map)
         // Keep the map visible while the 3D renderer compiles the first
@@ -165,8 +187,9 @@ function Reveal({
                     transformOrigin: origin,
                 }}
             >
-                <img src={map.url + map.file} alt="" onLoad={() => setReady(true)} onError={done} />
+                <canvas aria-hidden="true" ref={photo} className="aerial-photo" />
                 <canvas
+                    className="aerial-roads"
                     aria-hidden="true"
                     ref={drawing}
                     style={{ '--origin': origin } as React.CSSProperties}
@@ -217,5 +240,9 @@ export function AerialOverview({
 
 export function MapAttribution({ map }: { map: ProjectMap }) {
     const street = useCamera((s) => s.street)
-    return street ? null : <AerialCredit map={map} />
+    const enabled = usePreferences((s) => street ? s.satellite3d : s.satellite)
+    if (!enabled) return null
+    return street
+        ? <span className="terrain-credit">{map.credit}</span>
+        : <AerialCredit map={map} />
 }
