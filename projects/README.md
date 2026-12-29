@@ -9,7 +9,9 @@
 - 收到资源包时，将文件放到 `projects/RiverPark/RiverPark.movara.zip`。也可直接在工作台「打开文件」中选取 ZIP，按需导入静态场景或交通。
 - 自己制作场景时，将工程文档放到 `projects/RiverPark/RiverPark.movara.json`。只有路网时也可放置 `RiverPark.xodr`。
 
-从仓库根目录启动 `just`，打开工作台首页或工程菜单中的「本地工程」。新放入的文件夹在重新聚焦窗口或刷新页面后显示。也可以直接打开 [RiverPark](http://127.0.0.1:5173/?local=RiverPark)。工程文档、XODR 和 ZIP 同时存在时按此顺序选择入口。
+从仓库根目录运行 `just preview`，浏览器和命令行即可共用一个服务进程。打开[本地工作台](http://127.0.0.1:8765/)的「本地工程」，或直接进入 [RiverPark](http://127.0.0.1:8765/?local=RiverPark)。新放入的文件夹在重新聚焦窗口或刷新页面后显示。工程文档、XODR 和 ZIP 同时存在时按此顺序选择入口。
+
+使用 `just preview 5299` 可指定端口，此时在命令行设置 `export MOVARA_SERVER=http://127.0.0.1:5299` 即可连接同一个服务。需要热更新时可用 [`just` 开发模式](../docs/zh/development.md)。
 
 ## 文件布局
 
@@ -46,6 +48,8 @@ projects/RiverPark/
 可在 `vehicles/` 中覆盖内置车型。近景版放在 `vehicles/detail/`，文件名、车体尺寸、车轴和门铰链需与普通版一致。每对模型来自同一个目录。若只提供普通版，近景也保留它的涂装。无普通版的近景文件会被忽略。
 
 带近景车模的完整工程包使用 v2。导入窗口分别列出车型和近景版数量。无近景车模时仍写出 v1。工作台和命令行可以打开两个版本。
+
+工程使用专用的限速、停车或让行牌面时，可把[标志图案嵌入 GLB](../docs/zh/frontend.md#工程标志牌与信息屏)，随静态场景一起分发。
 
 以下命令从仓库根目录执行。前两条使用运行中的本地服务。打包可独立执行，默认生成 `projects/RiverPark/RiverPark.movara.zip`。纯路网项目可省略 `--require-scene`。
 
