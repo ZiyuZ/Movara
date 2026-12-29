@@ -1,7 +1,9 @@
 //! Longitudinal and lateral decisions. Native drivers read only their own
 //! sensor frame and the junction assignments fixed before this phase.
 use super::*;
+use crate::network::geometry::{SpeedEnvelope, curve_envelope};
 use crate::network::lane_permissions::MERGE_BUFFER_M;
+use crate::simulation::native::RoadPace;
 use crate::simulation::{braking::Motion, native::Driver};
 
 /// Estimate progress at normal launch power. Include a margin for reading the
@@ -142,20 +144,31 @@ impl World {
         let friction = self.effective_friction_at(original.pose.position);
         let remaining = lane.length - vehicle.s_along_lane;
         let braking = parameters.comfort_decel * friction;
-        // A routine reduction in the posted speed should not require the
-        // same deceleration as stopping for a queue. Use the curve approach
-        // envelope, including where a low-speed exit follows a short turn.
-        let easing = if view.is_some() {
-            braking.min(1.5 * friction)
-        } else {
-            braking
-        };
+        let pace = driver.as_ref().map(|d| {
+            RoadPace::new(
+                original.speed,
+                braking,
+                friction,
+                dt,
+                d.config(self).braking,
+            )
+        });
+        let signs_profile = pace.map_or(SpeedEnvelope::constant(braking), |p| p.profile);
+        let preview_range = signs_profile.range_m;
         let station = vehicle.s_along_lane;
         let signs = &lane_signs[lane.index];
-        let mut sign_speed = signs.speed(lane, station, easing);
+        let mut sign_speed = signs.approach(lane, station, signs_profile);
         let curve_limit = |index, station, offset| {
             if is_cyclist {
                 self.cyclist_curve_speed(index, station, offset)
+            } else if let Some(pace) = pace {
+                curve_envelope(
+                    &self.map.network.driving_lanes[index],
+                    &self.map.curve_limits[index],
+                    station,
+                    offset,
+                    pace.profile,
+                )
             } else {
                 curve_approach_speed(
                     &self.map.network.driving_lanes[index],
@@ -170,7 +183,7 @@ impl World {
             .map
             .network
             .usable_successors(lane, is_cyclist, vehicle.approach);
-        if remaining < CURVE_LOOKAHEAD_M {
+        if remaining < preview_range {
             // Before committing at a fork, allow for the tightest turn.
             // Once a native driver has chosen a usable connector, a turn
             // in a different direction must not slow the through movement.
@@ -179,12 +192,15 @@ impl World {
             let mut selected = false;
             if view.is_some() && !is_cyclist {
                 for (next, station, offset) in
-                    self.driving_sections(&vehicle, CURVE_LOOKAHEAD_M).skip(1)
+                    self.driving_sections(&vehicle, preview_range).skip(1)
                 {
                     selected = true;
                     curve_speed = curve_speed.min(curve_limit(next.index, station, offset));
-                    sign_speed =
-                        sign_speed.min(lane_signs[next.index].speed(next, -offset, easing));
+                    sign_speed = sign_speed.min(lane_signs[next.index].approach(
+                        next,
+                        -offset,
+                        signs_profile,
+                    ));
                 }
             }
             if !selected {
@@ -222,8 +238,11 @@ impl World {
         let mut stop = signs.stop(station, length * 0.5, None);
         let mut consider = |index: usize, s: f64| {
             let rules = &lane_signs[index];
-            sign_speed =
-                sign_speed.min(rules.speed(&self.map.network.driving_lanes[index], s, easing));
+            sign_speed = sign_speed.min(rules.approach(
+                &self.map.network.driving_lanes[index],
+                s,
+                signs_profile,
+            ));
             if let Some(candidate) = rules.stop(s, length * 0.5, None)
                 && stop.is_none_or(|(_, distance)| candidate.1 < distance)
             {
@@ -306,6 +325,9 @@ impl World {
                 .min(curve_speed);
             leader(target.index, at, cruise)
         });
+        // From here on, clearance, turn permissions and lane-change deadlines
+        // can impose stricter limits than the ordinary road speed regulator.
+        let road_speed = cruise;
         // A long merge can have two distinct connector IDs over the same
         // strip of pavement. Use the same observation time as normal following.
         for zone in self.map.conflict_graph.lane_conflicts(lane.index) {
@@ -619,7 +641,7 @@ impl World {
             && free_distance > CONFLICT_STOP_MARGIN
             && stop_line.is_none();
         let recovering = can_recover && original.yielding_time >= YIELD_RECOVERY_DELAY;
-        let (mut conflict_stop, mut conflict_id, taper_yield) = if recovering {
+        let (mut conflict_stop, mut conflict_id) = if recovering {
             self.conflict_stop_distance(original, observed, true)
         } else {
             conflict_distance
@@ -855,264 +877,55 @@ impl World {
                 );
             }
         }
-        let sumo = model.sumo_driver(parameters, friction);
-        let follow_speed = |gap, leader_speed, apparent_decel| {
-            if model == TrafficModelPreset::CarlaTm {
-                // TM uses the requested gap as the threshold for a brake
-                // command. Physical clearance is enforced independently.
-                return crate::simulation::models::FollowingDecision {
-                    speed: f64::INFINITY,
-                    emergency_limit: crate::simulation::models::stopping_limit(
-                        original.speed,
-                        gap - FOLLOW_CLEARANCE_M,
-                        leader_speed,
-                        2.5 * braking,
-                        dt,
-                    ),
-                    stop_travel_m: f64::INFINITY,
-                };
-            }
-            if let Some(driver) = sumo {
-                return driver.decision(
-                    original.speed,
-                    cruise,
-                    Leader {
-                        gap,
-                        speed: leader_speed,
-                        apparent_decel,
-                    },
-                    false,
-                    dt,
-                );
-            }
-            model.following_decision(
-                parameters,
-                original.speed,
-                cruise,
-                (gap, leader_speed),
-                friction,
-                dt,
-            )
+        let stop_id = match stop_reason {
+            // Distinguish waiting on a stationary queue from the
+            // driver's own reaction time after its leader pulls away.
+            Some(StopReason::DepartureDelay) if stopped_leader(gap, leader_speed) => Some(lead_id),
+            Some(StopReason::BlockedExit | StopReason::JunctionQueue) => blocker,
+            Some(StopReason::MergeCourtesy) => courtesy.map(|(_, id)| id),
+            Some(StopReason::Conflict) => conflict_id,
+            Some(StopReason::Pedestrian) => pedestrian_id,
+            Some(StopReason::Hazard) => hazard_id,
+            Some(StopReason::ExternalEgo) => observed_ego.map(|car| car.id),
+            _ => None,
         };
-        let mut stop_speed = if let Some(driver) = sumo {
-            driver.decision(
-                original.speed,
-                cruise,
-                Leader {
-                    gap: stop_distance,
-                    speed: 0.0,
-                    apparent_decel: braking,
-                },
-                true,
-                dt,
-            )
-        } else if model == TrafficModelPreset::CarlaTm {
-            follow_speed(stop_distance + FOLLOW_CLEARANCE_M, 0.0, braking)
-        } else {
-            follow_speed(stop_distance + parameters.min_gap_m, 0.0, braking)
-        };
-        // These targets already include clearance from the conflict.
-        // A virtual stationary leader adds a full following headway on
-        // top and can demand emergency braking on a comfortable approach.
-        // Allow for one control tick and the actuator's pressure rise.
-        // The physical and emergency limits below still take priority.
-        let yielding_at_taper = taper_yield && stop_reason == Some(StopReason::Conflict);
-        if (yielding_at_taper
-            || matches!(
-                stop_reason,
-                Some(StopReason::Pedestrian | StopReason::JunctionQueue | StopReason::LaneChange)
-            ))
-            && let Some(driver) = driver.as_ref()
-            && !proposals.contains_key(&vehicle.id)
-        {
-            let rise = driver.config(self).braking.brake_response_time_s;
-            let reserve = original.speed * (dt + rise * (1. - original.brake_fraction));
-            let room = stop_distance - reserve;
-            if room > 0. {
-                let decel =
-                    (original.speed.powi(2) / (2. * room)).max(parameters.comfort_decel * friction);
-                stop_speed.speed = stop_speed.speed.max(original.speed - decel * dt);
-            }
-        }
-        let mut following = follow_speed(gap, leader_speed, leader_decel);
-        if let Some((target_gap, target_speed, target_decel, _)) = target_leader {
-            following = following.combine(follow_speed(target_gap, target_speed, target_decel));
-        }
-        let decision = following.combine(stop_speed);
-        let agent_action = proposals.get(&vehicle.id).copied();
-        let nominal_speed = if let Some(action) = agent_action {
-            // The driver may command more braking than the vehicle can supply.
-            let accel = action.acceleration_mps2.clamp(
-                -driver
-                    .as_ref()
-                    .expect("native policy")
-                    .config(self)
-                    .braking
-                    .emergency_decel,
-                parameters.max_accel,
-            );
-            let mut proposed = (original.speed + accel * dt).clamp(0.0, cruise.max(original.speed));
-            if nearest_gap.is_finite() {
-                proposed = proposed.min(following.speed);
-            }
-            if stop_distance.is_finite() {
-                proposed = proposed.min(stop_speed.speed);
-            }
-            vehicle.perceived_accel_timer = 0.0;
-            vehicle.held_accel = 0.0;
-            proposed
-        } else if model == TrafficModelPreset::CarlaTm {
-            let (unconstrained, actual) =
-                vehicle.carla_tm_follow(cruise, nearest, stop_distance, parameters, friction, dt);
-            following.speed = unconstrained;
-            actual
-        } else {
-            decision.speed
-        };
-        vehicle.speed = nominal_speed;
-        if agent_action.is_none()
-            && view.is_none()
-            && model != TrafficModelPreset::CarlaTm
-            && profile.reaction_delay_s > 0.0
-        {
-            if vehicle.perceived_accel_timer == 0.0 {
-                vehicle.held_accel = ((nominal_speed - original.speed) / dt).clamp(
-                    -2.5 * parameters.comfort_decel * friction,
-                    parameters.max_accel,
-                );
-                vehicle.perceived_accel_timer = profile.reaction_delay_s;
-            }
-            vehicle.perceived_accel_timer = (vehicle.perceived_accel_timer - dt).max(0.0);
-            vehicle.speed =
-                (original.speed + vehicle.held_accel * dt).clamp(0.0, cruise.max(original.speed));
-            let held_travel = (0.5 * original.speed + 0.5 * vehicle.speed) * dt;
-            // Unfiltered braking can override slow perception near a vehicle or stop line.
-            if nearest_gap < 4.0
-                || stop_distance <= 4.0
-                || held_travel >= stop_distance.min(free_distance)
-            {
-                vehicle.speed = vehicle.speed.min(nominal_speed);
-            }
-        }
-        vehicle.speed = vehicle.speed.min(vehicle.lc2013.speed_cap());
-        // Emergency braking always overrides held reactions.
-        let emergency_braking = vehicle.speed > decision.emergency_limit
-            || vehicle.carla_tm_control().is_some_and(|c| c.emergency);
-        vehicle.speed = vehicle.speed.min(decision.emergency_limit);
-        if model == TrafficModelPreset::Krauss {
-            // Sample per driver and reaction interval, not per integration
-            // tick or position in the update order. Use the tick midpoint.
-            let interval =
-                ((self.scenario.event_time + 0.5 * dt) / parameters.time_headway_s) as u64;
-            let seed = DeterministicRng::from_seed_and_entity(self.traffic.dawdle_seed, vehicle.id)
-                .next_u64();
-            let draw = DeterministicRng::from_seed_and_entity(seed, interval).next_f64();
-            vehicle.speed = (vehicle.speed
-                - parameters.dawdle * parameters.max_accel.min(vehicle.speed) * dt * draw)
-                .max(0.0);
-        }
-        // Follow the curve envelope with bounded service braking. Physical
-        // conflicts can still demand stronger braking later in the step.
-        let curve_braking = parameters.comfort_decel * friction;
-        vehicle.speed = vehicle
-            .speed
-            .min(curve_speed.max(original.speed - curve_braking * dt));
-        let jerk = if is_cyclist { 1.6 } else { MAX_ACCEL_JERK };
-        let accel_limit = original.positive_accel + jerk * dt;
-        if model != TrafficModelPreset::CarlaTm {
-            vehicle.speed = vehicle.speed.min(original.speed + accel_limit * dt);
-        }
-        if is_cyclist {
-            vehicle.speed = vehicle.speed.min(crate::entity::CYCLIST_MAX_SPEED);
-        }
-        if recovering || vehicle.clearance_from.is_some() {
-            vehicle.speed = vehicle.speed.min(YIELD_RECOVERY_SPEED);
-        }
-        if let Some(intent) = intent {
-            let cap = (original.speed - intent.decel.unwrap_or(parameters.comfort_decel) * dt)
-                .max(intent.speed);
-            vehicle.speed = vehicle.speed.min(cap);
-        }
-        // A newly placed vehicle or a late lane change can miss the start
-        // of the sign's approach envelope. A posted limit is a cruise
-        // target, not a stationary obstacle. Avoid requesting an impulse
-        // from the native brake actuator to reach it in a single tick.
-        // A lower speed required by actual traffic still takes precedence.
-        let sign_target = if driver.is_some() {
-            sign_speed.max(original.speed - braking * dt)
-        } else {
-            sign_speed
-        };
-        vehicle.speed = vehicle.speed.min(sign_target);
-        let mut step = crate::simulation::LongitudinalStep {
-            native_driver: None,
-            agent_action,
-            start_speed: original.speed,
-            leader_id: nearest_gap.is_finite().then_some(nearest.2),
-            leader_gap_m: nearest_gap.is_finite().then_some(nearest_gap),
-            stop_reason,
-            stop_id: match stop_reason {
-                // Distinguish waiting on a stationary queue from the
-                // driver's own reaction time after its leader pulls away.
-                Some(StopReason::DepartureDelay) if stopped_leader(gap, leader_speed) => {
-                    Some(lead_id)
-                }
-                Some(StopReason::BlockedExit | StopReason::JunctionQueue) => blocker,
-                Some(StopReason::MergeCourtesy) => courtesy.map(|(_, id)| id),
-                Some(StopReason::Conflict) => conflict_id,
-                Some(StopReason::Pedestrian) => pedestrian_id,
-                Some(StopReason::Hazard) => hazard_id,
-                Some(StopReason::ExternalEgo) => observed_ego.map(|car| car.id),
-                _ => None,
+        let input = longitudinal::Constraints {
+            dt,
+            friction,
+            parameters,
+            primary: Leader {
+                gap,
+                speed: leader_speed,
+                apparent_decel: leader_decel,
             },
-            stop_distance_m: stop_reason.map(|_| stop_distance),
-            requested_travel_m: 0.0,
-            travel_limited_m: 0.0,
-            path_limited_m: 0.0,
-            swept_clipped_m: 0.0,
-            following_speed: following.speed,
-            nominal_speed,
-            requested_speed: vehicle.speed,
-            emergency_braking,
-            travel_limited: false,
-            swept_clipped: false,
+            adjacent: target_leader.map(|(gap, speed, apparent_decel, _)| Leader {
+                gap,
+                speed,
+                apparent_decel,
+            }),
+            nearest,
+            stop_distance,
+            stop_reason,
+            stop_id,
+            free_distance,
+            cruise,
+            road_speed,
+            recovery: recovering || vehicle.clearance_from.is_some(),
+            intent: intent.copied(),
         };
-        let (travel, motion) = if let Some(driver) = driver {
-            let stop_id = step.stop_id;
-            let trajectory = driver.actuate(
-                self,
-                &mut step,
-                crate::simulation::native::DrivingConditions {
-                    stop_id,
-                    friction,
-                    dt,
-                    pressure: original.brake_fraction,
-                    leader_speed: nearest.1,
-                    parameters,
-                },
-            );
-            let sample = trajectory.at(dt);
-            vehicle.speed = sample.speed;
-            step.requested_travel_m = sample.travel_m;
-            vehicle.longitudinal_step = Some(step);
-            vehicle.apply_brake_sample(sample, self.scenario.event_time);
-            (sample.travel_m, Some(trajectory))
+        let action = proposals.get(&vehicle.id).copied();
+        let response = if let Some(driver) = driver.as_ref() {
+            input.native_response(
+                &vehicle,
+                pace.expect("native speed profile"),
+                driver.config(self).braking,
+                action,
+            )
         } else {
-            let mut requested = (0.5 * original.speed + 0.5 * vehicle.speed) * dt;
-            if vehicle.speed == 0.0 {
-                requested = requested.min(decision.stop_travel_m);
-            }
-            let travel = requested.min(free_distance).min(stop_distance);
-            step.requested_travel_m = requested;
-            step.travel_limited_m = requested - travel;
-            step.travel_limited = travel < requested;
-            vehicle.longitudinal_step = Some(step);
-            (travel, None)
+            input.reference_response(self, &mut vehicle, model, curve_speed, sign_speed)
         };
+        let (travel, motion) = input.execute(self, &mut vehicle, response, driver, action);
         let limited_by_traffic = nearest_gap.is_finite() || stop_distance.is_finite();
-        if step.travel_limited {
-            vehicle.speed = 0.0;
-        }
         let s = vehicle.s_along_lane + travel;
         if !s.is_finite() {
             return Err(parameter_error("dt", "traffic movement is not finite"));

@@ -38,9 +38,29 @@ pub struct NativeDriverObservation {
     pub remembered: bool,
 }
 
+/// Binding constraint on the native driver's longitudinal request.
+/// A stop or leader in the observation need not be the active constraint.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LongitudinalCause {
+    #[default]
+    Cruise,
+    RoadSpeed,
+    Maneuver,
+    Following,
+    Stop,
+    Scenario,
+    Controller,
+    AccelerationRamp,
+    Safety,
+    Obstacle,
+    BrakeRelease,
+}
+
 /// Absolute simulation times, positive magnitudes for deceleration.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
 pub struct NativeDriverStep {
+    pub cause: LongitudinalCause,
     pub physical_limit_mps2: f64,
     pub required_decel_mps2: Option<f64>,
     /// Remaining observed distance after reserving the policy margin.
@@ -288,8 +308,9 @@ struct BrakeEpisode {
     stop_s: Option<f64>,
 }
 
+mod controller;
 mod longitudinal;
-pub(super) use longitudinal::DrivingConditions;
+pub(super) use longitudinal::RoadPace;
 
 impl Driver {
     pub fn reset(&mut self) {

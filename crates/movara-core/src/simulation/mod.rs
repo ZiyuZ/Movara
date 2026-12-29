@@ -34,7 +34,9 @@ pub use world::{EgoControl, TurnSignal, World};
 pub use braking::BrakeConfig;
 pub use impacts::ContactImpact;
 pub use indications::SignalIndications;
-pub use native::{NativeDriverConfig, NativeDriverObservation, NativeDriverStep};
+pub use native::{
+    LongitudinalCause, NativeDriverConfig, NativeDriverObservation, NativeDriverStep,
+};
 pub use navigation::{SidewalkPosition, WalkExit, WalkLeg, WalkRoute};
 pub use riding::{CycleKind, CyclingPolicy, RiderSnapshot, RidingAction};
 pub use routing::{MotorRoute, MotorTrip, RoutePolicy, TripEvent};

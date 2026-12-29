@@ -1,20 +1,53 @@
 //! Native driver policy, signed pedal request and brake episode accounting.
 //! Hydraulic response, traction and integration live in simulation::braking.
-use super::{BrakeEpisode, Driver, NativeDriverStep};
+use super::{BrakeEpisode, Driver, LongitudinalCause, NativeDriverStep};
 use crate::simulation::{
-    BrakeConfig, LongitudinalStep, StopReason, TrafficModelParams, World, braking,
+    BrakeConfig, LongitudinalStep, StopReason, World, braking, traffic::longitudinal::Constraints,
 };
 
 const SERVICE_JERK: f64 = 4.5;
+const SETTLING_S: f64 = 0.7;
 
+/// Keep the speed regulator separate from the leader interaction. Feeding
+/// a sudden drop in the posted limit into the fourth power IDM term would
+/// turn an ordinary speed adjustment into a near emergency stop.
 #[derive(Clone, Copy)]
-pub(in crate::simulation) struct DrivingConditions {
-    pub stop_id: Option<u64>,
-    pub friction: f64,
-    pub dt: f64,
-    pub pressure: f64,
-    pub leader_speed: f64,
-    pub parameters: TrafficModelParams,
+pub(in crate::simulation) struct RoadPace {
+    pub profile: crate::network::geometry::SpeedEnvelope,
+    service: f64,
+}
+
+impl RoadPace {
+    pub fn new(speed: f64, braking: f64, grip: f64, dt: f64, config: BrakeConfig) -> Self {
+        use crate::network::geometry::{CURVE_LOOKAHEAD_M, SpeedEnvelope};
+        let service = braking
+            .min(2. * grip)
+            .min(config.physical_limit(grip))
+            .min(config.emergency_decel);
+        let decel = service.min(1.5 * grip);
+        // Reserve two time constants for easing off the pedal near the
+        // posted value, plus pressure rise and one discrete observation.
+        let reserve_m = speed
+            * (2. * SETTLING_S + dt + config.brake_response_time_s + 0.5 * decel / SERVICE_JERK);
+        let range_m =
+            (reserve_m + speed.powi(2) / (2. * decel.max(0.01))).clamp(CURVE_LOOKAHEAD_M, 400.);
+        Self {
+            profile: SpeedEnvelope {
+                decel,
+                reserve_m,
+                range_m,
+            },
+            service,
+        }
+    }
+
+    pub fn next_speed(self, speed: f64, target: f64, dt: f64) -> f64 {
+        if speed <= target {
+            return target;
+        }
+        let decel = self.service.min((speed - target) / SETTLING_S);
+        (speed - decel * dt).max(target)
+    }
 }
 
 impl Driver {
@@ -22,16 +55,18 @@ impl Driver {
         &mut self,
         world: &World,
         step: &mut LongitudinalStep,
-        conditions: DrivingConditions,
+        input: &Constraints,
+        pressure: f64,
+        cause: LongitudinalCause,
     ) -> braking::Motion {
-        let DrivingConditions {
-            stop_id,
-            friction,
+        let Constraints {
             dt,
-            pressure,
-            leader_speed,
+            friction,
             parameters,
-        } = conditions;
+            stop_id,
+            nearest: (_, leader_speed, _),
+            ..
+        } = *input;
         let config = self.config(world).braking;
         let stop = step.stop_distance_m.unwrap_or(f64::INFINITY);
         let gap = step.leader_gap_m.unwrap_or(f64::INFINITY) - parameters.min_gap_m;
@@ -43,7 +78,10 @@ impl Driver {
             (speed - leader_speed).max(0.0)
         };
         let required = (target > 0. && target.is_finite()).then(|| closing.powi(2) / (2. * target));
-        let mut command = conditions.request(config, step);
+        let mut command = input.pedal_request(config, step, pressure, cause);
+        let releasing = command < 0.
+            && command < (step.requested_speed - speed) / dt - 1e-9
+            && step.agent_action.is_none();
         // A signed external command remains in force until the sub-step stop.
         if let Some(action) = step.agent_action {
             command = command.min(action.acceleration_mps2);
@@ -108,6 +146,13 @@ impl Driver {
         step.emergency_braking |= !holding && requested > urgent;
         step.requested_speed = (speed + command.max(-config.emergency_decel) * dt).max(0.);
         step.native_driver = Some(NativeDriverStep {
+            cause: if self.emergency.is_some() {
+                LongitudinalCause::Obstacle
+            } else if releasing {
+                LongitudinalCause::BrakeRelease
+            } else {
+                cause
+            },
             observation_time_s: self.frame.time,
             brake_episode_id: self.episode.map(|e| e.id),
             brake_target_id: self.episode.and_then(|e| e.target),
@@ -133,8 +178,14 @@ impl Driver {
     }
 }
 
-impl DrivingConditions {
-    fn request(self, config: BrakeConfig, step: &LongitudinalStep) -> f64 {
+impl Constraints {
+    fn pedal_request(
+        &self,
+        config: BrakeConfig,
+        step: &LongitudinalStep,
+        pressure: f64,
+        cause: LongitudinalCause,
+    ) -> f64 {
         let v = step.start_speed;
         let dt = self.dt;
         let mut command = (step.requested_speed - v) / dt;
@@ -142,26 +193,30 @@ impl DrivingConditions {
         let comfort = (self.parameters.comfort_decel * self.friction)
             .min(config.physical_limit(self.friction))
             .min(config.emergency_decel);
-        let applied = config.deceleration(self.pressure, self.friction);
-        // A red light is a fixed obstacle. Reserve an observation tick and
-        // remaining pedal travel even when the car is coasting very slowly.
-        if step.stop_reason == Some(StopReason::Signal) && stop.is_finite() {
-            let remaining = stop - v * (dt + config.brake_response_time_s * (1. - self.pressure));
-            if v > 0. && 2. * comfort * remaining <= v * v {
-                command = command.min(-v.powi(2) / (2. * remaining.max(0.01)));
-            } else if stop <= 1e-5 {
-                command = command.min(0.);
-            }
-        }
+        let applied = config.deceleration(pressure, self.friction);
         if step.agent_action.is_some()
             || step.emergency_braking
+            || cause == LongitudinalCause::Safety
             || comfort <= 0.
-            || !matches!(
-                step.stop_reason,
-                None | Some(
-                    StopReason::Signal | StopReason::MergeCourtesy | StopReason::PassengerStop
-                )
+            || matches!(
+                cause,
+                LongitudinalCause::Scenario | LongitudinalCause::Controller
             )
+            || (cause == LongitudinalCause::Stop
+                && matches!(
+                    step.stop_reason,
+                    Some(
+                        StopReason::Pedestrian
+                            | StopReason::Hazard
+                            | StopReason::ExternalEgo
+                            | StopReason::Conflict
+                            | StopReason::JunctionQueue
+                            | StopReason::LaneChange
+                            | StopReason::BlockedExit
+                            | StopReason::SharedLane
+                            | StopReason::DepartureDelay
+                    )
+                ))
         {
             return command;
         }
@@ -169,8 +224,10 @@ impl DrivingConditions {
         // returning from manual control or emerging from low grip. Releasing
         // it must not create an extra burst of throttle in the same tick.
         let delta = SERVICE_JERK * dt;
+        // After an emergency ends, recover to service pressure at the
+        // physical release rate. Only the service range uses comfort jerk.
         if applied > delta && v > 0. {
-            command = command.min(delta - applied);
+            command = command.min(delta - applied.min(comfort));
         }
         if command >= -applied - delta || v <= 1. {
             return command;
@@ -189,146 +246,4 @@ impl DrivingConditions {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn service_brakes_ramp_only_with_enough_room() {
-        let (mut world, _) = crate::simulation::two_lane_test_world();
-        let dt = 0.05;
-        world.step(dt).unwrap();
-        let sample = world.vehicles()[0].longitudinal_step.unwrap();
-        let parameters = world.traffic_model_params();
-        let request = |gap, emergency| {
-            let mut step = LongitudinalStep {
-                agent_action: None,
-                start_speed: 10.,
-                requested_speed: 10. - dt * parameters.comfort_decel,
-                stop_reason: None,
-                stop_distance_m: None,
-                leader_gap_m: Some(gap),
-                emergency_braking: emergency,
-                ..sample
-            };
-            Driver::default().actuate(
-                &world,
-                &mut step,
-                DrivingConditions {
-                    stop_id: None,
-                    pressure: 0.,
-                    friction: 1.,
-                    dt,
-                    leader_speed: 8.,
-                    parameters,
-                },
-            );
-            step.native_driver.unwrap().requested_decel_mps2
-        };
-        assert!((request(100., false) - 4.5 * dt).abs() < 1e-9);
-        assert!((request(5., false) - parameters.comfort_decel).abs() < 1e-9);
-        assert!((request(100., true) - parameters.comfort_decel).abs() < 1e-9);
-    }
-
-    #[test]
-    fn native_service_stop_for_signal_and_stationary_leader() {
-        use crate::TrafficModelPreset::MovaraNative;
-        let (mut world, _) = crate::simulation::two_lane_test_world();
-        world.step(0.05).unwrap();
-        let sample = world.vehicles()[0].longitudinal_step.unwrap();
-        let params = MovaraNative.default_params();
-        for dt in [0.02, 0.05, 0.1] {
-            for red in [true, false] {
-                let mut driver = Driver::default();
-                let mut v = 12.;
-                let mut pressure = 0.;
-                let mut room = 54.;
-                let (mut peak, mut jerk, mut prev) = (0_f64, 0_f64, 0_f64);
-                for _ in 0..(25. / dt) as usize {
-                    let gap = room + params.min_gap_m;
-                    let decision =
-                        MovaraNative.following_decision(params, v, 14., (gap, 0.), 1., dt);
-                    let mut step = LongitudinalStep {
-                        start_speed: v,
-                        requested_speed: decision.speed.min(decision.emergency_limit),
-                        stop_reason: red.then_some(StopReason::Signal),
-                        stop_distance_m: red.then_some(room),
-                        leader_gap_m: (!red).then_some(gap),
-                        leader_id: (!red).then_some(3),
-                        stop_id: None,
-                        agent_action: None,
-                        emergency_braking: decision.speed > decision.emergency_limit,
-                        ..sample
-                    };
-                    let motion = driver.actuate(
-                        &world,
-                        &mut step,
-                        DrivingConditions {
-                            stop_id: None,
-                            pressure,
-                            friction: 1.,
-                            dt,
-                            leader_speed: 0.,
-                            parameters: params,
-                        },
-                    );
-                    let a = motion.at(dt);
-                    peak = peak.max(a.peak_decel);
-                    let accel = (a.speed - v) / dt;
-                    jerk = jerk.max((accel - prev).abs() / dt);
-                    prev = accel;
-                    room -= a.travel_m;
-                    v = a.speed;
-                    pressure = a.brake_fraction;
-                    assert!(!step.emergency_braking && room >= -1e-3);
-                    if v < 0.01 {
-                        break;
-                    }
-                }
-                eprintln!(
-                    "red={red} dt={dt} clearance error={room:.4} m peak decel={peak:.2} jerk={jerk:.2}"
-                );
-                assert!(v < 0.01 && room.abs() < 0.1 && peak < params.comfort_decel);
-                assert!(jerk <= SERVICE_JERK + 1e-6);
-            }
-        }
-    }
-
-    #[test]
-    fn release_is_progressive_without_masking_a_new_threat() {
-        let (mut world, _) = crate::simulation::two_lane_test_world();
-        world.step(0.05).unwrap();
-        let mut step = LongitudinalStep {
-            agent_action: None,
-            start_speed: 10.,
-            requested_speed: 10.05,
-            stop_reason: None,
-            stop_distance_m: None,
-            leader_gap_m: None,
-            emergency_braking: false,
-            ..world.vehicles()[0].longitudinal_step.unwrap()
-        };
-        let cond = DrivingConditions {
-            stop_id: None,
-            pressure: 0.25,
-            friction: 1.,
-            dt: 0.05,
-            leader_speed: 10.,
-            parameters: world.traffic_model_params(),
-        };
-        let config = BrakeConfig::default();
-        let initial = config.deceleration(cond.pressure, 1.);
-        let released = cond.request(config, &step);
-        assert!((released + initial - SERVICE_JERK * cond.dt).abs() < 1e-9);
-        step.stop_reason = Some(StopReason::Pedestrian);
-        step.stop_distance_m = Some(6.);
-        let mut driver = Driver::default();
-        let motion = driver.actuate(
-            &world,
-            &mut step,
-            DrivingConditions {
-                stop_id: Some(7),
-                ..cond
-            },
-        );
-        assert!(step.emergency_braking && motion.at(cond.dt).brake_fraction > cond.pressure);
-    }
-}
+mod tests;

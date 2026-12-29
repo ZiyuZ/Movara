@@ -2,6 +2,7 @@
 
 use super::{CROSS_LANE_RANGE_M, DirectedLane, RoadNetwork, TrafficSign, Vehicle};
 use crate::error::CoreError;
+use crate::network::geometry::SpeedEnvelope;
 use crate::road_layout::map_error;
 
 const WARNING_SPEED: f64 = 8.0;
@@ -181,16 +182,18 @@ impl LaneSigns {
     }
 
     pub fn speed(&self, lane: &DirectedLane, s: f64, decel: f64) -> f64 {
+        self.approach(lane, s, SpeedEnvelope::constant(decel))
+    }
+
+    pub fn approach(&self, lane: &DirectedLane, s: f64, profile: SpeedEnvelope) -> f64 {
         let mut limit = self
             .posted_limit(s.max(0.0))
             .or_else(|| (s < 0.).then_some(lane.speed_limit))
-            .map_or(f64::INFINITY, |v| {
-                (v * v + 2.0 * decel * (-s).max(0.0)).sqrt()
-            });
+            .map_or(f64::INFINITY, |v| profile.approaching(v, -s));
         // Preview lower limits using the same braking envelope as signs.
         for &(at, target) in &lane.speed_changes {
             if at >= s && self.posted_limit(at).is_none() {
-                limit = limit.min((target * target + 2. * decel * (at - s)).sqrt());
+                limit = limit.min(profile.approaching(target, at - s));
             }
         }
         for marker in &self.markers {
@@ -207,7 +210,7 @@ impl LaneSigns {
                 }
                 _ => continue,
             };
-            limit = limit.min((target * target + 2.0 * decel * ahead).sqrt());
+            limit = limit.min(profile.approaching(target, ahead));
         }
         limit
     }

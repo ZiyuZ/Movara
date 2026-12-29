@@ -277,7 +277,7 @@ impl World {
         vehicle: &Vehicle,
         occupants: &LaneOccupants,
         recovering: bool,
-    ) -> (f64, Option<u64>, bool) {
+    ) -> (f64, Option<u64>) {
         let lane = &self.map.network.driving_lanes[vehicle.lane_index];
         let (mut distance, mut blocker) = self.lane_conflict_distance(
             vehicle,
@@ -307,10 +307,10 @@ impl World {
         if self.traffic_model() == TrafficModelPreset::MovaraNative && !vehicle.is_cyclist() {
             let (merge, id) = self.taper_stop(vehicle, occupants, recovering);
             if merge < distance {
-                return (merge.max(0.), id, true);
+                return (merge.max(0.), id);
             }
         }
-        (distance.max(0.0), blocker, false)
+        (distance.max(0.0), blocker)
     }
 
     pub(super) fn lane_conflict_distance(
@@ -591,7 +591,7 @@ mod tests {
         let (w, mut v) = crossing(102., false);
         v.s_along_lane = 59.;
         let occupied = [vec![], vec![], vec![(37, 26., 3.)]];
-        let (distance, other, _) = w.conflict_stop_distance(&v, &occupied, false);
+        let (distance, other) = w.conflict_stop_distance(&v, &occupied, false);
         assert_eq!(other, Some(37));
         assert!((37.0..39.0).contains(&distance));
         v.speed = 2.;
@@ -643,10 +643,10 @@ mod tests {
         car.id += 1;
         car.s_along_lane = 19.;
         let occupied = [vec![], vec![(w.vehicles()[0].id, 10., 3.)], vec![]];
-        let (short, id, _) = w.conflict_stop_distance(&car, &occupied, false);
+        let (short, id) = w.conflict_stop_distance(&car, &occupied, false);
         assert!(id.is_some());
         w.traffic.vehicles[0].vehicle_model = Some(crate::VehicleModel::HigerA10);
-        let (long, id, _) = w.conflict_stop_distance(&car, &occupied, false);
+        let (long, id) = w.conflict_stop_distance(&car, &occupied, false);
         let gap = w.traffic_model_params().min_gap_m;
         assert!(
             id.is_some() && long + 2.9 + gap < short,

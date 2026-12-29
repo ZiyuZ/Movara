@@ -1300,6 +1300,29 @@ pub(crate) fn curve_speed_limits(
     Ok((cars, bikes))
 }
 
+/// Speed attainable now while still reaching a downstream constraint.
+/// Advance the braking point, never the physical location of the sign.
+#[derive(Clone, Copy)]
+pub(crate) struct SpeedEnvelope {
+    pub decel: f64,
+    pub reserve_m: f64,
+    pub range_m: f64,
+}
+
+impl SpeedEnvelope {
+    pub fn constant(decel: f64) -> Self {
+        Self {
+            decel,
+            reserve_m: 0.,
+            range_m: CURVE_LOOKAHEAD_M,
+        }
+    }
+
+    pub fn approaching(self, target: f64, distance: f64) -> f64 {
+        (target * target + 2. * self.decel * (distance - self.reserve_m).max(0.)).sqrt()
+    }
+}
+
 pub(crate) fn curve_approach_speed(
     lane: &DirectedLane,
     limits: &[f64],
@@ -1316,15 +1339,31 @@ pub(crate) fn curve_approach_speed_with_decel(
     offset: f64,
     decel: f64,
 ) -> f64 {
+    curve_envelope(
+        lane,
+        limits,
+        station,
+        offset,
+        SpeedEnvelope::constant(decel),
+    )
+}
+
+pub(crate) fn curve_envelope(
+    lane: &DirectedLane,
+    limits: &[f64],
+    station: f64,
+    offset: f64,
+    profile: SpeedEnvelope,
+) -> f64 {
     let spacing = lane.length / (limits.len() - 1) as f64;
     let start = ((station / spacing) as usize).min(limits.len() - 1);
     let mut target = f64::INFINITY;
     for (index, &limit) in limits.iter().enumerate().skip(start) {
         let distance = offset + (index as f64 * spacing - station).max(0.0);
-        if distance > CURVE_LOOKAHEAD_M {
+        if distance > profile.range_m {
             break;
         }
-        target = target.min((limit.powi(2) + 2.0 * decel * distance).sqrt());
+        target = target.min(profile.approaching(limit, distance));
     }
     target
 }
