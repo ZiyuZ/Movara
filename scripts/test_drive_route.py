@@ -98,6 +98,29 @@ class CrossingTests(unittest.TestCase):
         self.assertLess(speed(-5, 15.5), 3.35)
         self.assertGreater(speed(-5, 19), 3.35)
 
+    def test_left_turn_waits_before_entering_the_oncoming_lane(self):
+        curve = [(-6 * (1 - cos(i * pi / 120)), 6 * sin(i * pi / 120)) for i in range(61)]
+        path = bus([(0, -15), *curve, (-32, 6)])
+        path.length, path.width, path.wheelbase = 4.39, 1.85, 2.8
+
+        def speed(advance, distance, x=-7.1):
+            angle = advance / 6
+            other = van(x, distance, yaw=-pi / 2, speed=4.2)
+            other["footprint"]["Rectangle"] = {"length": 10.49, "width": 2.55}
+            return path.controls(
+                -6 * (1 - cos(angle)), 6 * sin(angle), 0, 3.25, pi / 2 + angle,
+                15 + advance, [other],
+            )[2]
+
+        # Both vehicles are still parallel. Waiting until their headings
+        # cross would let the turning car's nose block the approaching bus.
+        self.assertLess(speed(0, 27), 3.25)
+        self.assertLess(speed(4, 22), 1.5)
+        self.assertEqual(speed(6, 19), 0)
+        self.assertEqual(speed(0, 39), 5)
+        self.assertEqual(speed(0, 27, x=7.1), 5)
+        self.assertEqual(speed(0, -6), 5)
+
 
 if __name__ == "__main__":
     unittest.main()

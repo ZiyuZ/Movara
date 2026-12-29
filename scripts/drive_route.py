@@ -292,13 +292,22 @@ class ControlledPath(LaneRoute):
         if other['speed'] < 0.55:
             return float('inf')
         h = other['pose']['yaw']
+        opposing = cos(h - yaw) < -0.3
+        a, b = cos(h), sin(h)
         if abs(sin(h - yaw)) < 0.32:
-            return float('inf')
+            # A left turn starts almost parallel to the oncoming stream.
+            # Look through the bend before deciding that the paths are parallel.
+            if not opposing:
+                return float('inf')
+            j = min(len(self.unit) - 1, np.searchsorted(self.samples, s + max(5.0, 3.5 * speed)))
+            if abs(a * self.unit[j, 1] - b * self.unit[j, 0]) < 0.32:
+                return float('inf')
         ox, oy = xy(other['pose']['position'])
         vx, vy = xy(other['linear_velocity'])
         if (ox - x) * vx + (oy - y) * vy > 0.0:
             return float('inf')
-        times = np.arange(0.1, min(3.3, 1.5 + speed / 3.5), 0.1)
+        horizon = 3.6 if opposing else min(3.3, 1.5 + speed / 3.5)
+        times = np.arange(0.1, horizon, 0.1)
         # A stopped driver should still check the first few metres of
         # a restart. Do not assume a crawling vehicle is already at speed.
         d = times * speed + np.minimum(0.85 * times**2, max(0.0, 3.0 - speed) * times)
@@ -317,14 +326,32 @@ class ControlledPath(LaneRoute):
         u = u + residual * (cos(yaw) - u)
         v = v + residual * (sin(yaw) - v)
         norm = np.maximum(np.hypot(u, v), 1e-6)
-        hit = self.footprints_overlap(
-            px - ox - vx * times, py - oy - vy * times, u / norm, v / norm, cos(h), sin(h), box
-        )
+        u, v = u / norm, v / norm
+        dx, dy = px - ox - vx * times, py - oy - vy * times
+        if opposing:
+            # Traffic emerging from a bend may accelerate again. Sweep from
+            # constant speed to +2 m/s² for 1.5 s, then hold the gained speed.
+            # Lengthen the envelope forward only. The rear stays at its
+            # constant-speed position and adjacent lanes stay clear.
+            extra = times**2 - np.maximum(0.0, times - 1.5) ** 2
+            dx -= 0.5 * extra * a
+            dy -= 0.5 * extra * b
+            box = {**box, 'length': box['length'] + extra}
+        hit = self.footprints_overlap(dx, dy, u, v, a, b, box)
         if not hit.any():
             return float('inf')
         i = int(np.argmax(hit))
-        # Preserve a braking reserve before the first predicted contact.
-        return max(0.0, (d[i] - 1.25) / (times[i] + 0.75))
+        limit = (d[i] - 1.25) / (times[i] + 0.75)
+        if opposing:
+            # Stop short of the near edge of the opposing lane. Braking
+            # towards a future point of impact can leave the front corner
+            # inside that lane even when the centre has stopped short.
+            reach = (self.length / 2 + 0.32) * np.abs(u * b - v * a)
+            reach += (self.width / 2 + 0.19) * np.abs(u * a + v * b)
+            overlap = np.abs(dx * b - dy * a) <= reach + box['width'] / 2
+            edge = np.argmax(overlap)
+            limit = min(limit, 0.82 * (d[edge] - 1.25))
+        return max(0.0, limit)
 
     def rear_merge_speed(self, other, s, v, lateral, box):
         """Make room for an overtaking vehicle before leaving our lane.
