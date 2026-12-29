@@ -99,6 +99,11 @@ preview port="8765":
     #!/usr/bin/env bash
     set -euo pipefail
     (cd app && bun install --frozen-lockfile && VITE_SERVER_URL='' bun run vite build --outDir ../.cache/preview-web --emptyOutDir)
+    # Optional local companion site. Only expose the explicitly linked export,
+    # never the project tree, and keep it out of shipped builds.
+    if [[ -L .local/preview-downloads && -f .local/preview-downloads/index.html ]]; then
+        ln -s "$PWD/.local/preview-downloads" .cache/preview-web/downloads
+    fi
     cargo build --locked --release --bin movara-server
     exec "${CARGO_TARGET_DIR:-.cache/target}/release/movara-server" --listen "127.0.0.1:$1" --web-dir .cache/preview-web
 
