@@ -47,7 +47,8 @@ def angular(n):
 
 
 class Model:
-    def __init__(self, name, dims):
+    def __init__(self, name, dims, *, detail=False):
+        self.detail = detail
         self.name = name
         self.size = dims
         self.node = None
@@ -136,6 +137,11 @@ class Model:
         normals = np.zeros_like(pts)
         for j in range(3):
             np.add.at(normals, f[:, j], cr)
+        if self.detail and n > 4 and np.allclose(a[:, 0], a[:, -1], atol=1e-8, rtol=0):
+            # A circular strip needs two UV endpoints but one shading normal.
+            ring = normals.reshape((m, n, 3))
+            ring[:, 0] += ring[:, -1]
+            ring[:, -1] = ring[:, 0]
         lengths = np.linalg.norm(normals, axis=1)
         normals[lengths < 1e-11] = (0, 1, 0)
         normals /= np.linalg.norm(normals, axis=1)[:, None]
@@ -222,6 +228,8 @@ class Model:
         self.grid([[(x + r * cos(a), y + r * sin(a), z + w) for a in angular(n)] for r, w in profile], mat)
 
     def oval(self, mat, center, radii, n=12):
+        if self.detail and n >= 12:
+            n = 24
         c = np.array(center)
         self.grid(
             [
@@ -281,7 +289,8 @@ class Model:
 
     def export(self):
         self.pack_trim()
-        OUT.mkdir(parents=True, exist_ok=True)
+        folder = OUT / 'detail' if self.detail else OUT
+        folder.mkdir(parents=True, exist_ok=True)
         data = bytearray()
         info = {
             'asset': {'version': '2.0', 'generator': 'Movara / vehicle workshop'},
@@ -398,7 +407,7 @@ class Model:
         info['buffers'] = [{'byteLength': len(data)}]
         code = json.dumps(info, separators=(',', ':'), ensure_ascii=False, allow_nan=False).encode()
         code += b' ' * (-len(code) % 4)
-        path = OUT / (self.name + '.glb')
+        path = folder / (self.name + '.glb')
         path.write_bytes(
             pack('<4sIIII', b'glTF', 2, 28 + len(code) + len(data), len(code), 0x4E4F534A)
             + code

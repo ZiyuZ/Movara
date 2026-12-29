@@ -421,18 +421,21 @@ export function Settings() {
                                         onChange={(v) => save({ carlaCars: v === 'carla' })}
                                     />
                                 )}
-                                {p.modelQuality === 'bundled' && !p.carlaCars && (
-                                    <label className="setting-row">
-                                        <span className="setting-label">
-                                            {t('Detailed vehicle in focus')}
-                                        </span>
-                                        <Switch
-                                            checked={p.detailedVehicle}
-                                            onCheckedChange={(detailedVehicle) =>
-                                                save({ detailedVehicle })
-                                            }
-                                        />
-                                    </label>
+                                {p.modelQuality !== 'geometry' && (
+                                    <Choice
+                                        label={t('Detailed vehicle in focus')}
+                                        value={p.detailedVehicle ? p.detailScope : 'off'}
+                                        options={[
+                                            ['off', t('Always off')],
+                                            ['focus', t('Focused vehicle only')],
+                                            ['drive', t('Nearby while driving')],
+                                            ['nearby', t('Nearby in all views')],
+                                        ]}
+                                        onChange={(scope) => save({
+                                            detailedVehicle: scope !== 'off',
+                                            detailScope: scope === 'off' ? p.detailScope : scope,
+                                        })}
+                                    />
                                 )}
                                 {!demo && p.modelQuality === 'auto' && <ActorFiles />}
                             </div>

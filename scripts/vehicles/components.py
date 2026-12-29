@@ -67,6 +67,11 @@ def wheels(m, axles, radius, count=7, rotor='Satin', truck=False):
         with m.joint(a, (x, y, z)):
             w = section * 0.5
             rim = y * (0.59 if truck else 0.713)
+            if m.detail:
+                from closeup import wheel
+
+                wheel(m, x, y, z, side, rim, w, count, truck)
+                continue
             m.barrel(
                 'Tire',
                 x,

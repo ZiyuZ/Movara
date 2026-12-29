@@ -87,6 +87,8 @@ class Face:
         )
 
     def strip(self, mat, r0, r1, a, b, *, offset=0.009, lens=None, shape=0.0, count=9, shift=0.0):
+        if self.m.detail:
+            count = max(count, round(32 * abs(r1-r0)))
         def along(k, v):
             r = mix(r0, r1, k)
             base = mix(a[0], b[0], k)
@@ -121,7 +123,7 @@ class Face:
         m = self.m
         m.grid(
             [
-                [self.point(r, t) for r in np.linspace(-1, 1, 29)]
+                [self.point(r, t) for r in np.linspace(-1, 1, 61 if m.detail else 29)]
                 for t in [
                     0,
                     0.07,

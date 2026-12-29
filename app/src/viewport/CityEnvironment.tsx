@@ -38,6 +38,7 @@ import { sky, leafColor, snowCover } from './weather'
 import type { cityLayout } from './cityLayout'
 import { crownGeometry, foliage, bark } from './foliage'
 import { distantTree, treeLevel } from './treeDistance'
+import type { StreetVisibility } from './streetVisibility'
 import { treeShadows } from './treeShadows'
 import { canvas, sequence, tile } from './textures'
 
@@ -378,6 +379,7 @@ function Block({
 }
 type Stands = ReturnType<typeof cityLayout>['trees']
 function TreeStand({
+    views,
     tree,
     stand,
     large,
@@ -385,6 +387,7 @@ function TreeStand({
     tree: NonNullable<ReturnType<typeof useStreetAssets>['trees']>[number]
     stand: Stands[number]
     large: boolean
+    views?: StreetVisibility
 }) {
     const leaves = useRef<InstancedMesh[]>([])
     const branches = useRef<InstancedMesh[]>([])
@@ -402,7 +405,7 @@ function TreeStand({
     }, [tree, large])
     const last = useMemo(() => new Vector3(Infinity, 0, 0), [stand])
     const sight = useMemo(
-        () => ({ forward: new Vector3(), last: new Vector3(), reach: 0 }),
+        () => ({ forward: new Vector3(), last: new Vector3(), point: new Vector3(), reach: 0, rear: false }),
         [stand],
     )
     const split = useMemo(() => new Uint8Array(stand.length), [stand])
@@ -437,11 +440,12 @@ function TreeStand({
             large && proj[15] === 0 ? 1 / Math.hypot(1, 1 / proj[0], 1 / proj[5]) - 0.13 : -1
         if (large) camera.getWorldDirection(sight.forward)
         if (
-            last.distanceToSquared(camera.position) < 4 &&
+            last.distanceToSquared(camera.position) < 4 && sight.rear === !!views?.rearActive &&
             (!large ||
                 (sight.last.distanceToSquared(sight.forward) < 0.002 && sight.reach === reach))
         )
             return
+        sight.rear = !!views?.rearActive
         sight.last.copy(sight.forward)
         sight.reach = reach
         const first = !Number.isFinite(last.x)
@@ -455,10 +459,10 @@ function TreeStand({
                 z = m[k + 2] - last.z
             const distance = x * x + y * y + z * z
             const f = sight.forward
-            const hidden =
-                distance > 210 ** 2 &&
-                reach > 0 &&
-                x * f.x + y * f.y + z * f.z < reach * Math.sqrt(distance)
+            const hidden = distance > 210 ** 2 && reach > 0 &&
+                (views?.revision
+                    ? !views.sees(sight.point.set(x,y,z).add(last), 18 + 0.07 * Math.sqrt(distance))
+                    : x * f.x + y * f.y + z * f.z < reach * Math.sqrt(distance))
             const lod = hidden ? 255 : treeLevel(distance, split[i], large)
             if (lod !== split[i]) {
                 changed = true
@@ -533,6 +537,7 @@ function TreeStand({
 }
 
 export function Trees({
+    views,
     trees,
     sites,
     large = false,
@@ -540,11 +545,13 @@ export function Trees({
     trees: NonNullable<ReturnType<typeof useStreetAssets>['trees']>
     sites: ReturnType<typeof cityLayout>['trees']
     large?: boolean
+    views?: StreetVisibility
 }) {
     return trees.map(
         (tree, i) =>
             sites[i].length > 0 && (
                 <TreeStand
+                    views={views}
                     key={tree.wood.geometry.uuid}
                     tree={tree}
                     stand={sites[i]}

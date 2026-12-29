@@ -1,4 +1,5 @@
 import { Matrix4, Object3D, Vector3 } from 'three'
+import type { StreetVisibility } from './streetVisibility'
 import type { GuardrailRun } from '@/generated'
 import { toThree } from '@/lib/coords'
 
@@ -86,6 +87,7 @@ export function drawRails(
     spans: Span[],
     eye: Vector3 | undefined,
     put: (slot: Slot, m: Matrix4) => void,
+    views?: StreetVisibility,
 ) {
     const box = new Object3D()
     const axis = new Vector3(1, 0, 0),
@@ -98,8 +100,12 @@ export function drawRails(
         box.position.y -= y
     }
     for (const { a, b, top, length, station, first, last, pitch, steps } of spans) {
-        box.quaternion.setFromUnitVectors(axis, dir.subVectors(b, a).normalize())
         box.position.lerpVectors(a, b, 0.5)
+        if (views?.revision && eye) {
+            const pad = length * 0.5 + 22 + 0.06 * box.position.distanceTo(eye)
+            if (!views.sees(box.position, pad)) continue
+        }
+        box.quaternion.setFromUnitVectors(axis, dir.subVectors(b, a).normalize())
         if (!eye) {
             add('steel', 0.12, length + 0.01, 0.05, 0.16)
             continue

@@ -14,8 +14,8 @@ def span(a, b, n):
 
 
 class Shell(Model):
-    def __init__(self, name):
-        super().__init__(name, MODELS[name])
+    def __init__(self, name, *, detail=False):
+        super().__init__(name, MODELS[name], detail=detail)
         self.p = p = P[name]
         self.l = self.size[0] * 0.5
         self.w = self.size[1] * 0.5
@@ -103,7 +103,8 @@ class Shell(Model):
     def side(self, side, lo, hi, door=None):
         if hi <= lo:
             return
-        cuts = list(span(lo, hi, max(2, round((hi - lo) / 0.14))))
+        step = 0.062 if self.detail else 0.14
+        cuts = list(span(lo, hi, max(2, round((hi - lo) / step))))
         for q in self.axles:
             for x in [q + self.arch * cos(t) for t in span(0, pi, 18)] + [
                 q + s * (self.arch + 0.027) for s in [-1, 1]
@@ -112,6 +113,8 @@ class Shell(Model):
                     cuts.append(x)
         cuts = sorted(set(cuts))
         steps = [0, 0.07, 0.125, 0.28, 0.52, 0.69, 0.82, 0.89, 0.965, 1]
+        if self.detail:
+            steps = sorted(steps + [0.035, 0.09, 0.16, 0.22, 0.4, 0.61, 0.75, 0.86, 0.93, 0.984])
         layers = [[self.skin(x, t, side) for x in cuts] for t in steps]
         self.grid(layers, self.body, (0, 0, side))
         if door:
@@ -131,6 +134,10 @@ class Shell(Model):
             x = lo + 0.161
             z = self.width(x)
             y = self.shoulder(x) - 0.108
+            if self.detail:
+                from closeup import door_trim
+
+                door_trim(self, side, lo, hi, x, y, z)
             self.box('Gasket', (x, y, (z - 0.004) * side), (0.182, 0.041, 0.013), bevel=0.006)
             self.box(
                 'Alloy' if not self.frameless else 'Satin',
@@ -220,9 +227,14 @@ class Shell(Model):
             piece(w, 1, 0, 1, self.body)
             piece(-w, w, 0, 0.085, 'Gasket')
             piece(-w, w, 0.93, 1, 'Gasket')
+            if self.detail:
+                from closeup import glazing
+
+                glazing(self, sign, surf, w)
             if sign == 1:
-                for r in [-0.79, 0.04]:
-                    self.beam('Gasket', surf(0.083, r), surf(0.095, r + 0.58), 0.017)
+                if not self.detail:
+                    for r in [-0.79, 0.04]:
+                        self.beam('Gasket', surf(0.083, r), surf(0.095, r + 0.58), 0.017)
                 self.box('Gasket', (top - 0.052, self.h - 0.198, 0), (0.069, 0.057, 0.236), bevel=0.025)
             if sign < 0:
                 self.lens(
@@ -254,6 +266,11 @@ class Shell(Model):
                 bevel=0.019,
             )
         for front, a, b in [(1, p.screen, self.nose), (-1, p.back, self.tail)]:
+            if self.detail:
+                from closeup import bonnet
+
+                bonnet(self, front, a, b)
+                continue
             self.grid(
                 [
                     [
@@ -385,6 +402,10 @@ class Shell(Model):
         if self.name == 'CaoCao60':
             roof_box(self)
         ends(self)
+        if self.detail:
+            from closeup import fittings
+
+            fittings(self)
         self.box(
             'Gasket',
             ((self.tail + self.nose) * 0.5, 0.173, 0),

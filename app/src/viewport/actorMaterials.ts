@@ -198,6 +198,13 @@ export class ActorMaterials {
         )
     }
 
+    parked(mat: MeshStandardMaterial, sign?: string, space = 0) {
+        if (mat.name === 'Route' && sign) return this.destination(mat, sign)
+        const plates = mat.name === 'Plate' && this.variants.get(mat)
+        const plate = plates && plates[space % plates.length]
+        return plate instanceof MeshStandardMaterial ? plate : mat
+    }
+
     apply(body: Object3D, entity: EntitySnapshot) {
         if (!this.variants.size && !entity.headsign) return
         const factory = entity.kind === 'EgoVehicle'

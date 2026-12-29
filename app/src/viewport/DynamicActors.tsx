@@ -1,5 +1,8 @@
 import { afterCrash } from '@/store/afterCrash'
 import type { WetLights } from './wetLights'
+import type { StreetVisibility } from './streetVisibility'
+import type { ParkedVehicles } from './parkedVehicles'
+import { NearbyCars } from './nearbyCars'
 import {
     carColor,
     coatColor,
@@ -987,6 +990,8 @@ function lowBeams() {
 }
 
 export function DynamicActors({
+    views,
+    parking,
     hiddenBody,
     center,
     active,
@@ -994,6 +999,8 @@ export function DynamicActors({
     onPrepared,
     reflections,
 }: {
+    views: StreetVisibility
+    parking: React.RefObject<ParkedVehicles | undefined>
     hiddenBody: React.RefObject<Object3D | undefined>
     center: Vector3
     active: boolean
@@ -1005,7 +1012,8 @@ export function DynamicActors({
     const projectId = useUI((s) => s.projectId)
     const quality = usePreferences((s) => s.modelQuality)
     const carlaCars = usePreferences((s) => s.modelQuality === 'bundled' && s.carlaCars)
-    const detailedVehicle = usePreferences((s) => s.detailedVehicle) && !carlaCars
+    const detailedVehicle = usePreferences((s) => s.detailedVehicle)
+    const detailScope = usePreferences((s) => s.detailScope)
     const running = useUI((s) => s.mode === 'drive' || s.mode === 'simulate')
     // Start lazily, then keep the decoded templates for this project. begin()
     // drops per-run occupants and skeletons independently of the library.
@@ -1023,16 +1031,20 @@ export function DynamicActors({
             return
         }
         const library = new ModelLibrary(folder, projectId)
+        parking.current = library.parking
         setModels(library)
         void library.start(quality === 'bundled')
-        return () => library.dispose()
-    }, [quality, enabled, folder, projectId])
+        return () => {
+            parking.current = undefined
+            library.dispose()
+        }
+    }, [quality, enabled, folder, projectId, parking])
     const spray = useMemo(tireSpray, [])
     useEffect(() => () => spray.dispose(), [spray])
     const beams = useMemo(lowBeams, [])
     useEffect(() => () => beams.dispose(), [beams])
     const actors = useMemo(() => new Actors(), [])
-    const nearby = useRef(-1)
+    const nearby = useMemo(() => new NearbyCars(), [])
     const destination = useMemo(() => new Vector3(), [])
     const forward = useMemo(() => new Vector3(), [])
     const relative = useMemo(() => new Vector3(), [])
@@ -1086,8 +1098,13 @@ export function DynamicActors({
             destination.copy(camera.position)
             camera.getWorldDirection(forward)
         }
-        let closest = -1
-        let best = 42 ** 2
+        const flying = target && camera.position.distanceToSquared(destination) > 55 ** 2
+        nearby.begin(
+            to.run_id,
+            detailedVehicle ? detailScope : 'off',
+            mode === 'drive',
+            usePreferences.getState().lighting,
+        )
 
         const time = sample.time
         spray.begin(time)
@@ -1107,6 +1124,17 @@ export function DynamicActors({
             while (i < previous.length && previous[i].id < e.id) i++
             const a = previous[i]?.id === e.id ? previous[i] : e
             const pose = interpolate(a, e, sample, center, root.position)
+            const distance2 = root.position.distanceToSquared(camera.position)
+            // Keep nearby shadow casters and headlight sources, and warm
+            // the destination during a camera flight. Off-screen actors
+            // remain in simulation, with no per-frame pose or mesh work.
+            if (
+                active && !preparing && distance2 > 60 ** 2 &&
+                e !== tracked && e.id !== focus && e !== egoCar &&
+                (!flying || root.position.distanceToSquared(destination) > 155 ** 2) &&
+                !views.sees(root.position, 8 + e.height +
+                    ('Rectangle' in e.footprint ? e.footprint.Rectangle.length : 0))
+            ) continue
             if (e.pedestrian_behavior) {
                 const lift = recorder.curbFraction(to, k)
                 const start = a === e ? lift : recorder.curbFraction(from, i)
@@ -1115,7 +1143,6 @@ export function DynamicActors({
             toEuler(pose, root.rotation)
             root.updateMatrix()
             actors.id = e.id
-            const distance2 = root.position.distanceToSquared(camera.position)
             const modelDistanceSq = root.position.distanceToSquared(destination)
             actors.close = modelDistanceSq < 38 ** 2
             const style = poweredStyle(e)
@@ -1132,19 +1159,15 @@ export function DynamicActors({
                 }
             }
             if ('Rectangle' in e.footprint && e.kind !== 'Cyclist' && !style) {
-                // Reserve one more detailed car for traffic in front of the camera.
-                // Choose next frame's candidate in this pass, favouring the current one.
-                if (detailedVehicle && models && e.id !== focus) {
-                    const score = modelDistanceSq * (e.id === nearby.current ? 0.64 : 1)
-                    if (
-                        score < best &&
-                        relative.subVectors(root.position, destination).dot(forward) >
-                            0.55 * Math.sqrt(modelDistanceSq)
-                    ) {
-                        closest = e.id
-                        best = score
-                    }
-                }
+                // Use the forward eye for high detail. Mirrors retain the
+                // ordinary model and lamps at their lower screen resolution.
+                if (
+                    e.id !== focus && e !== egoCar && nearby.accepts(modelDistanceSq) &&
+                    models?.canUpgrade(e) &&
+                    (preparing
+                        ? relative.subVectors(root.position, destination).dot(forward) > 0.5 * Math.sqrt(modelDistanceSq)
+                        : views.inFront(root.position, 0.65 * e.footprint.Rectangle.length))
+                ) nearby.consider(e.id, modelDistanceSq)
                 if (distance2 < 48 ** 2) spray.emit(
                     root,
                     e.id,
@@ -1169,7 +1192,7 @@ export function DynamicActors({
                     !!ego &&
                         (ego.x - e.pose.position.x) ** 2 + (ego.y - e.pose.position.y) ** 2 <=
                             25 ** 2,
-                    detailedVehicle && (e.id === focus || e.id === nearby.current),
+                    detailedVehicle && (e.id === focus || nearby.has(e.id)),
                 ) ?? false
             if (distance2 < 42 ** 2) {
                 if (detailed)
@@ -1257,9 +1280,9 @@ export function DynamicActors({
         spray.finish()
         if (preparing) spray.mesh.visible = true
         beams.aim()
-        staged.current = (quality === 'geometry' || !!models?.primed) && closest === nearby.current
+        const stable = nearby.finish()
+        staged.current = (quality === 'geometry' || !!models?.primed) && stable
         if (staged.current) onPrepared?.()
-        nearby.current = closest
         hiddenBody.current = models?.end(hiddenCar)
         for (const h of hazards) {
             actors.id = 0

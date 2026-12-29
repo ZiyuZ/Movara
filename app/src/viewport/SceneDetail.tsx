@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
-import { Group, Mesh, type Vector3 } from 'three'
+import { Box3, Group, Mesh, type Vector3 } from 'three'
+import type { StreetVisibility } from './streetVisibility'
 import i18n from 'i18next'
 import { notify } from '@/store/notices'
 import { tileProgress } from '@/store/background'
@@ -9,11 +10,13 @@ import { tilePool, type SceneTile } from './sceneTiles'
 import { weatherSurfaces } from './weather'
 
 export function SceneDetail({
+    views,
     tiles,
     center,
     active,
     radius,
 }: {
+    views: StreetVisibility
     tiles: SceneTile[]
     center: Vector3
     active: boolean
@@ -22,6 +25,7 @@ export function SceneDetail({
     const root = useRef<Group>(null)
     const pool = useRef<ReturnType<typeof tilePool<Group>> | undefined>(undefined)
     const due = useRef(0)
+    const residents = useRef(new Map<Group, Box3>())
     useEffect(() => {
         const parent = root.current!
         parent.position.copy(center).negate()
@@ -35,8 +39,13 @@ export function SceneDetail({
                     if (o instanceof Mesh) o.castShadow = o.receiveShadow = true
                 })
                 parent.add(model)
+                parent.updateWorldMatrix(true, false)
+                // Use actual geometry after decoding. Bounds in the tile
+                // catalogue only describe its footprint before loading.
+                residents.current.set(model, new Box3().setFromObject(model).expandByScalar(32))
             },
             (model) => {
+                residents.current.delete(model)
                 parent.remove(model)
                 release(model)
             },
@@ -55,10 +64,13 @@ export function SceneDetail({
         due.current = 0
     }, [active])
     useFrame(({ camera, clock }) => {
-        if (!active || !pool.current || due.current > clock.elapsedTime) return
-        due.current = clock.elapsedTime + 0.25
+        if (!active || !pool.current) return
+        for (const [group, bounds] of residents.current) group.visible = views.intersects(bounds)
+        if (due.current > clock.elapsedTime) return
+        due.current = clock.elapsedTime + 0.2
         const p = camera.position
-        pool.current.update(p.x + center.x, -p.z - center.z, p.y + center.y, radius)
+        pool.current.update(p.x + center.x, -p.z - center.z, p.y + center.y, radius,
+            (tile) => views.tile(tile.bounds, center))
     })
     return <group ref={root} name="Scene detail" />
 }

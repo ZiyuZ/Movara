@@ -1,6 +1,6 @@
 // File catalogue shared by the build, tour preloader and on-demand 3D layer.
 // Keep this module free of renderer imports so it can run before the first street view.
-import type { VehicleBody } from '@/generated'
+import type { VehicleBody, VehicleModel } from '@/generated'
 
 export const species = ['Ash Medium', 'Oak Medium', 'Aspen Medium'] as const
 const root = 'assets/cc0/'
@@ -38,6 +38,17 @@ export const defaults = {
     animations: [],
     detail: undefined,
 }
+
+// Detail variants are replacements for named vehicles, never additional
+// random fleet choices. Resolve them only on demand in the street layer.
+export const workshopDetail = 'assets/vehicles/detail/'
+export const workshopModels = [
+    'CaoCao60', 'HigerA10', 'QinPlusEV', 'Model3', 'ModelY',
+    'Su7', 'Passat', 'Gl8', 'D1', 'Xingyuan',
+] as const satisfies readonly VehicleModel[]
+export const workshopCars = new Map(
+    workshopModels.map((name) => ['assets/vehicles/' + name + '.glb', workshopDetail + name + '.glb']),
+)
 
 export const urbanModels: Record<
     Exclude<VehicleBody, 'Motorcycle' | 'ElectricMotorcycle'>,

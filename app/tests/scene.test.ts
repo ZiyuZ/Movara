@@ -168,6 +168,28 @@ test('switching panels keeps decoded scenery and suspends work for the hidden ca
     expect(released).toEqual(reads)
 })
 
+test('streaming follows the lenses, retaining decoded side streets when turning around', async () => {
+    const tiles = sceneTiles('scenes/Station.glb', [-160, -10, 150].map((x, i) => ({
+        file: i + '.glb', bounds: [x, 0, x + 20, 10],
+    })))
+    const reads: string[] = [], released: string[] = []
+    const pool = tilePool(tiles, async (path) => {
+        reads.push(path)
+        return path
+    }, () => {}, (path) => released.push(path), () => {})
+    pool.update(0, 0, 0, 200, (tile) => tile === tiles[2])
+    await flush()
+    expect(reads).toEqual([tiles[1].path, tiles[2].path])
+    pool.update(0, 0, 0, 200, (tile) => tile === tiles[0])
+    await flush()
+    pool.update(0, 0, 0, 200, (tile) => tile === tiles[2])
+    await flush()
+    expect(reads).toEqual([tiles[1].path, tiles[2].path, tiles[0].path])
+    expect(released).toEqual([])
+    pool.dispose()
+    expect(released).toHaveLength(3)
+})
+
 test('the visible set is capped and retains a hysteresis band at tile seams', async () => {
     const entries = Array.from({ length: 25 }, (_, i) => ({
         file: i + '.glb',

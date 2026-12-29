@@ -4,25 +4,29 @@ import { DoubleSide, InstancedMesh, Vector3 } from 'three'
 import type { MapProps } from './RoadNetworkMesh'
 import { drawRails, railSpans } from './guardrailGeometry'
 import { concreteBarriers } from './concreteBarriers'
+import { StreetGeometry } from './StreetGeometry'
+import type { StreetVisibility } from './streetVisibility'
 
-export function Guardrails({ view, center, flat = false }: MapProps & { flat?: boolean }) {
+type Props = MapProps & { flat?: boolean; views?: StreetVisibility }
+
+export function Guardrails({ view, center, flat = false, views }: Props) {
     const concrete = useMemo(
         () => concreteBarriers(view.guardrails, center, flat),
         [view, center, flat],
     )
     return (
         <>
-            <MetalRails view={view} center={center} flat={flat} />
+            <MetalRails view={view} center={center} flat={flat} views={views} />
             {concrete && (
                 <mesh name="Concrete barriers" castShadow={!flat} receiveShadow={!flat}>
-                    <bufferGeometry>
+                    {views ? <StreetGeometry source={concrete} views={views} pad={32} /> : <bufferGeometry>
                         <bufferAttribute
                             attach="attributes-position"
                             args={[concrete.positions, 3]}
                         />
                         <bufferAttribute attach="attributes-color" args={[concrete.colors, 3]} />
                         <bufferAttribute attach="index" args={[concrete.indices, 1]} />
-                    </bufferGeometry>
+                    </bufferGeometry>}
                     {flat ? (
                         <meshBasicMaterial color="#34475b" side={DoubleSide} />
                     ) : (
@@ -39,12 +43,15 @@ export function Guardrails({ view, center, flat = false }: MapProps & { flat?: b
     )
 }
 
-function MetalRails({ view, center, flat = false }: MapProps & { flat?: boolean }) {
+function MetalRails({ view, center, flat = false, views }: Props) {
     const data = useMemo(() => railSpans(view.guardrails, center), [view, center])
     const steel = useRef<InstancedMesh>(null),
         base = useRef<InstancedMesh>(null),
         tape = useRef<InstancedMesh>(null)
     const last = useMemo(() => new Vector3(Infinity, 0, 0), [data])
+    const forward = useMemo(() => new Vector3(), [])
+    const before = useMemo(() => new Vector3(), [])
+    const reflected = useRef(false)
     function update(eye?: Vector3) {
         if (!steel.current) return
         const meshes = { steel: steel.current, base: base.current, tape: tape.current }
@@ -52,7 +59,7 @@ function MetalRails({ view, center, flat = false }: MapProps & { flat?: boolean 
         drawRails(data.spans, eye, (key, m) => {
             const target = meshes[key]!
             target.setMatrixAt(target.count++, m)
-        })
+        }, views)
         for (const mesh of Object.values(meshes)) {
             if (!mesh || !mesh.count) continue
             const attr = mesh.instanceMatrix
@@ -66,7 +73,12 @@ function MetalRails({ view, center, flat = false }: MapProps & { flat?: boolean 
         last.x = Infinity
     }, [data, flat, last])
     useFrame(({ camera }) => {
-        if (flat || !data.spans.length || last.distanceToSquared(camera.position) < 64) return
+        if (flat || !data.spans.length) return
+        camera.getWorldDirection(forward)
+        if (last.distanceToSquared(camera.position) < 36 && before.dot(forward) > 0.999 &&
+            reflected.current === !!views?.rearActive) return
+        reflected.current = !!views?.rearActive
+        before.copy(forward)
         last.copy(camera.position)
         update(last)
     })

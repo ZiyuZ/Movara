@@ -4,8 +4,9 @@ import { demo } from '@/wasm/transport'
 import { actorPaths, passat, useFleet, vehiclePath, type ActorFolder } from '@/store/actorAssets'
 import { afterCrash, doorScene } from '@/store/afterCrash'
 import { exitCar } from './afterCrash'
-import { stockDetail, defaults, detailedCars, carlaCars } from '@/lib/streetFiles'
+import { stockDetail, defaults, detailedCars, workshopCars, workshopDetail, carlaCars } from '@/lib/streetFiles'
 import { ActorMaterials } from './actorMaterials'
+import { ParkedVehicles } from './parkedVehicles'
 import { walkerIndex } from './vehicleIdentity'
 import { Backpacks } from './backpacks'
 import { frames, poweredStyle } from './twoWheelers'
@@ -605,6 +606,7 @@ export class ModelLibrary {
         private projectId?: string,
     ) {
         decoderUsers++
+        this.group.add(this.parking.group)
     }
     private read(path: string) {
         const file = this.folder?.files.get(path)
@@ -613,6 +615,15 @@ export class ModelLibrary {
     }
     group = new Group()
     private templates = new Map<string, Template>()
+    private completed = 0
+    readonly parking = new ParkedVehicles((model, close) => {
+        const base = 'assets/vehicles/' + model + '.glb'
+        const path = this.preferred(base, close)
+        if (this.started && !this.requested.has(path)) this.enqueue(path, 'vehicles')
+        const template = this.templates.get(path) ?? this.templates.get(base)
+        const shape = template?.scene.userData.movaraVehicle
+        return shape?.version === 1 && shape.model === model ? template : undefined
+    }, () => this.completed + Number(this.started))
     private detail = new PersonDetail()
     private backpacks = new Backpacks()
     private available: Record<Category, string[]> = {
@@ -644,7 +655,7 @@ export class ModelLibrary {
         if (this.progress) this.progress.add(count)
         else this.progress = startLoading('Loading 3D assets', count)
         this.loading.add(path)
-        const line = path.startsWith(stockDetail)
+        const line = path.startsWith(stockDetail) || path.startsWith(workshopDetail)
             ? 'detail'
             : kind === 'pedestrians'
               ? 'people'
@@ -658,6 +669,7 @@ export class ModelLibrary {
             } finally {
                 this.progress?.advance()
                 this.loading.delete(path)
+                this.completed++
                 if (!this.loading.size) {
                     this.progress?.finish()
                     this.progress = undefined
@@ -757,21 +769,32 @@ export class ModelLibrary {
     private buildBudget = 0
     private pinned = new Map<number, string>()
 
+    private closeup(base: string) {
+        // A package can replace an individual vehicle and its livery. Never
+        // silently substitute a factory asset for a project or user model.
+        if (this.mounted.has(base) || this.folder?.files.has(base)) return
+        return workshopCars.get(base) ?? detailedCars.get(base)
+    }
+
+    canUpgrade(e: EntitySnapshot) {
+        return this.available.vehicles.length > 0 && !!this.closeup(vehiclePath(e))
+    }
+
+    // A failed optional upgrade must not hide the standard vehicle.
+    private preferred(base: string, detailed: boolean) {
+        const high = detailed && this.closeup(base)
+        if (!high || (this.requested.has(high) && !this.loading.has(high) && !this.templates.has(high)))
+            return base
+        return high
+    }
+
     // Resolve the ego and followed car before any background LOD requests.
     // Request the selected quality directly, without first downloading another mesh.
     pinCar(e: EntitySnapshot | undefined, detailed: boolean) {
         const files = this.available.vehicles
         if (!e || !files.length || !e.kind.endsWith('Vehicle') || poweredStyle(e)) return
         const base = vehiclePath(e)
-        const high = detailed && detailedCars.get(base)
-        let path = high || base
-        if (
-            high &&
-            this.requested.has(high) &&
-            !this.loading.has(high) &&
-            !this.templates.has(high)
-        )
-            path = base
+        const path = this.preferred(base, detailed)
         if (!this.requested.has(path)) this.enqueue(path, 'vehicles')
         this.pinned.set(e.id, path)
     }
@@ -843,7 +866,7 @@ export class ModelLibrary {
             const visible = distanceSq <= distance ** 2
             if (!visible && !packaged(base)) return false
             if (!this.requested.has(base)) this.enqueue(base, category)
-            const closeup = focus ? detailedCars.get(base) : undefined
+            const closeup = focus ? this.closeup(base) : undefined
             if (closeup && distanceSq < 140 ** 2 && !this.requested.has(closeup))
                 this.enqueue(closeup, 'vehicles')
             if (!visible) return false
@@ -957,6 +980,7 @@ export class ModelLibrary {
         }
         this.progress?.finish()
         for (const [id, item] of this.instances) this.remove(id, item)
+        this.parking.dispose()
         this.detail.dispose()
         for (const model of this.templates.values()) {
             release(model.scene)

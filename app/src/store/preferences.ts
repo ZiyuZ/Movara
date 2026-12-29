@@ -4,6 +4,7 @@ import type { ClientRole, Mode, ModelQuality } from '@/generated'
 import { demo } from '@/wasm/transport'
 
 export type LightingQuality = 'performance' | 'balanced' | 'high' | 'ultra'
+export type DetailScope = 'focus' | 'drive' | 'nearby'
 
 export const demoPresets = {
     high: { lighting: 'high', enhancedWeather: true, detailedVehicle: true },
@@ -24,6 +25,7 @@ interface Preferences {
     modelQuality: ModelQuality
     carlaCars: boolean
     detailedVehicle: boolean
+    detailScope: DetailScope
     ortho: boolean
     satellite: boolean
     scale: boolean
@@ -47,6 +49,7 @@ export const usePreferences = create<Preferences>()(
             scenery: 'project',
             windows: 'auto',
             modelQuality: 'bundled',
+            detailScope: 'drive',
             carlaCars: false,
             ortho: true,
             satellite: true,

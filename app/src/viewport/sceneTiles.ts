@@ -76,7 +76,13 @@ export function tilePool<T>(
         }
         publish()
     }
-    function update(x: number, y: number, z: number, radius: number) {
+    function update(
+        x: number,
+        y: number,
+        z: number,
+        radius: number,
+        visible?: (tile: SceneTile) => boolean,
+    ) {
         if (disposed) return
         idle = false
         const distance = (tile: SceneTile) => {
@@ -84,12 +90,18 @@ export function tilePool<T>(
             return Math.hypot(Math.max(a - x, x - c, 0), Math.max(b - y, y - d, 0), z)
         }
         const nearby = tiles
-            .map((tile) => ({ tile, d: distance(tile) }))
-            .filter(
-                ({ tile, d }) =>
-                    radius > 0 && d < radius + (loaded.has(tile) || loading.has(tile) ? 125 : 0),
-            )
-            .sort((a, b) => a.d - b.d)
+            .map((tile) => {
+                const d = distance(tile)
+                const warm = loaded.has(tile) || loading.has(tile)
+                const wanted = radius > 0 && d < radius + (warm ? 125 : 0)
+                // Preload the closest turn, then spend the remaining slots
+                // on visible streets. Keep unused residents while there is
+                // space, so looking over your shoulder needn't fetch them again.
+                const seen = wanted && (d < 45 || !visible || visible(tile))
+                return { tile, d, seen, keep: wanted && (seen || warm) }
+            })
+            .filter(({ keep }) => keep)
+            .sort((a, b) => Number(b.seen) - Number(a.seen) || a.d - b.d)
             .slice(0, 16)
             .map(({ tile }) => tile)
         for (const [tile, model] of loaded) {

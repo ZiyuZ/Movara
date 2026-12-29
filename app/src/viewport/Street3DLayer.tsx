@@ -1,7 +1,9 @@
 import type { ProjectModel } from '@/api/modelFiles'
 import { useUI } from '@/store/uiStore'
 import { SceneDetail } from './SceneDetail'
-import { sampleForRender } from './pose'
+import { actorPose, sampleForRender } from './pose'
+import { StreetVisibility, type MirrorPose } from './streetVisibility'
+import type { ParkedVehicles } from './parkedVehicles'
 import { WebGPURenderer } from 'three/webgpu'
 import { wetLights } from './wetLights'
 import { Bridges } from './Bridges'
@@ -13,7 +15,7 @@ import { usePreferences } from '@/store/preferences'
 import { usePreparation } from '@/store/loading'
 import { useLayoutEffect, useCallback, useRef, useState, useMemo } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
-import { Mesh, MeshStandardMaterial, type Object3D, type PerspectiveCamera } from 'three'
+import { Mesh, MeshStandardMaterial, type Object3D, type PerspectiveCamera, Vector3 } from 'three'
 import { sky, useStreetWeather } from './weather'
 import { twilight } from './streetscape'
 import { RoadNetworkMesh, type MapProps, type Layers } from './RoadNetworkMesh'
@@ -77,15 +79,31 @@ export default function Street3DLayer({
         })
         return lights
     }, [scenery?.model])
+    const views = useMemo(() => new StreetVisibility(), [])
+    const parking = useRef<ParkedVehicles | undefined>(undefined)
+    const point = useMemo(() => new Vector3(), [])
+    // CameraRig updates at -0.5. All street layers then see the same lenses
+    // before any instance selection or tile requests.
     useFrame(({ camera }) => {
-        if (active)
-            scenery?.instances?.(
-                camera,
-                quality,
-                useUI.getState().mode === 'drive' &&
-                    useCamera.getState().view === 'hood' &&
-                    usePreferences.getState().rearMirror,
-            )
+        if (!active) return
+        let rear: MirrorPose | undefined
+        const ui = useUI.getState()
+        if (ui.mode === 'drive' && useCamera.getState().view === 'hood' && usePreferences.getState().rearMirror) {
+            const sample = sampleForRender()
+            const pose = sample && actorPose(sample, center, point, ui.entityId)
+            if (pose?.actor && 'Rectangle' in pose.actor.footprint) {
+                const { length, width } = pose.actor.footprint.Rectangle
+                rear = { point, yaw: pose.yaw, pitch: pose.pitch, length, width, height: pose.actor.height }
+            }
+        }
+        views.update(camera, rear)
+        const prefs = usePreferences.getState()
+        const parked = prefs.detailedVehicle && (prefs.detailScope === 'nearby' ||
+            (prefs.detailScope === 'drive' && ui.mode === 'drive'))
+        if (parking.current && !scenery?.instances) parking.current.group.visible = false
+        scenery?.instances?.(views, quality, parked ? parking.current : undefined)
+    }, -0.25)
+    useFrame(({ camera }) => {
         if (active && (scenery?.timeline || scenery?.pickup || scenery?.gates)) {
             const mode = useUI.getState().mode
             const sample = mode === 'drive' || mode === 'simulate' ? sampleForRender() : undefined
@@ -191,6 +209,7 @@ export default function Street3DLayer({
             <group name="street" visible={active || preparing}>
                 {stage >= 1 && (
                     <RoadNetworkMesh
+                        views={views}
                         reflections={reflections}
                         view={view}
                         center={center}
@@ -213,6 +232,7 @@ export default function Street3DLayer({
                 {stage >= 2 && scenery?.model && <primitive object={scenery.model} />}
                 {stage >= 2 && !!scenery?.tiles?.length && (
                     <SceneDetail
+                        views={views}
                         tiles={scenery.tiles}
                         center={center}
                         active={active}
@@ -223,7 +243,7 @@ export default function Street3DLayer({
                     trees &&
                     scenery?.anchors?.trees &&
                     scenery.anchors.trees.map((sites, index) => (
-                        <Trees key={index} trees={trees} sites={sites} large={scenery.anchors?.large} />
+                        <Trees key={index} trees={trees} sites={sites} views={views} large={scenery.anchors?.large} />
                     ))}
                 {stage >= 2 && scenery?.layout && (
                     <CityEnvironment
@@ -239,10 +259,12 @@ export default function Street3DLayer({
                     <>
                         {full && <RoadDetails kit={kit} view={view} center={center} />}
                         <TrafficSignals view={view} center={center} style={scenery?.model?.userData.movaraSignals} detailed={detailed} />
-                        <Guardrails view={view} center={center} />
+                        <Guardrails view={view} center={center} views={views} />
                     </>
                 )}
                 <DynamicActors
+                    parking={parking}
+                    views={views}
                     hiddenBody={hiddenBody}
                     reflections={reflections}
                     center={center}

@@ -15,6 +15,8 @@ import { extend, useFrame } from '@react-three/fiber'
 import { DoubleSide, type Vector3, Color, MathUtils } from 'three'
 import type { NetworkView } from '@/generated'
 import type { surfaces } from './surfaces'
+import type { StreetVisibility } from './streetVisibility'
+import { StreetGeometry } from './StreetGeometry'
 
 export type MapProps = { view: NetworkView; center: Vector3 }
 export type Layers = { layers: ReturnType<typeof surfaces> }
@@ -24,6 +26,7 @@ const landscape = new Color('#798b80'),
     day = new Color('#a5b69d'),
     paper = new Color('#edf1f3')
 export function RoadNetworkMesh({
+    views,
     view,
     center,
     layers,
@@ -31,7 +34,9 @@ export function RoadNetworkMesh({
     ground,
     scans,
     reflections,
-}: MapProps & Layers & { ground?: SceneGround; site?: SitePlan; scans?: Scans; reflections?: WetLights }) {
+}: MapProps & Layers & { views: StreetVisibility; ground?: SceneGround; site?: SitePlan; scans?: Scans; reflections?: WetLights }) {
+    const batches = useMemo(() => layers.map(({ positions, colors, widths, paving }, i) =>
+        i === 0 ? { positions, colors, widths, paving } : { positions, colors }), [layers])
     const plane = useMemo(() => groundPlane(center, ground), [center, ground])
     const daylight = useMemo(() => (ground?.tint ? new Color(ground.tint) : day), [ground?.tint])
     useEffect(() => () => plane.dispose(), [plane])
@@ -114,16 +119,9 @@ export function RoadNetworkMesh({
                     polygonOffsetUnits={4}
                 />
             </mesh>
-            {layers.map(({ positions, colors, widths, paving }, i) => (
-                <mesh key={i} receiveShadow renderOrder={i}>
-                    <bufferGeometry onUpdate={(g) => g.computeVertexNormals()}>
-                        <bufferAttribute attach="attributes-position" args={[positions, 3]} />
-                        <bufferAttribute attach="attributes-color" args={[colors, 3]} />
-                        {i === 0 && (
-                            <bufferAttribute attach="attributes-paving" args={[paving, 3]} />
-                        )}
-                        {i === 0 && <bufferAttribute attach="attributes-lane" args={[widths, 2]} />}
-                    </bufferGeometry>
+            {batches.map((source, i) => (
+                <mesh key={i} name={i === 0 ? 'Pavement' : 'Markings'} receiveShadow renderOrder={i}>
+                    <StreetGeometry source={source} views={views} />
                     {i === 0 ? (
                         <Standard
                             key={

@@ -1,0 +1,109 @@
+import { expect, test } from 'bun:test'
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
+import { defaults, workshopCars, workshopModels } from '../src/lib/streetFiles'
+import { NearbyCars } from '../src/viewport/nearbyCars'
+
+test('nearby selection respects the driving scope, local budget and hysteresis', () => {
+    const cars = new NearbyCars()
+    cars.begin('a', 'drive', false, 'high')
+    expect(cars.accepts(5)).toBeFalse()
+    cars.begin('a', 'drive', true, 'performance')
+    for (const id of [5, 3, 2, 1]) cars.consider(id, (id * 8) ** 2)
+    expect(cars.finish()).toBeFalse()
+    expect(cars.has(1)).toBeTrue()
+    expect(cars.has(2)).toBeTrue()
+    expect(cars.has(3)).toBeFalse()
+    cars.begin('a', 'nearby', false, 'performance')
+    cars.consider(1, 8 ** 2)
+    cars.consider(2, 16 ** 2)
+    cars.consider(3, 15 ** 2)
+    expect(cars.finish()).toBeTrue()
+    cars.begin('b', 'nearby', false, 'balanced')
+    expect(cars.has(1)).toBeFalse()
+    for (let i = 0; i < 10; i++) cars.consider(i, i * i)
+    cars.finish()
+    expect(Array.from({ length: 10 }, (_, i) => i).filter((i) => cars.has(i))).toEqual([
+        0, 1, 2, 3, 4,
+    ])
+    cars.begin('b', 'focus', true, 'ultra')
+    expect(cars.has(1)).toBeFalse()
+    expect(cars.accepts(0)).toBeFalse()
+})
+
+interface Node {
+    name: string
+    mesh?: number
+    translation: number[]
+    extras: unknown
+}
+async function read(file: string) {
+    const data = await Bun.file(new URL('../public/' + file, import.meta.url)).arrayBuffer()
+    const header = new DataView(data)
+    const length = header.getUint32(12, true)
+    const model = JSON.parse(new TextDecoder().decode(new Uint8Array(data, 20, length)))
+    const nodes: Node[] = model.nodes
+    const rig = nodes.filter((n) => n.mesh == null).map((n) => [n.name, n.translation, n.extras])
+    return { data, model, nodes, rig, start: 28 + length }
+}
+
+test('close-up variants decode with the deployed loader and keep the complete rig', async () => {
+    await MeshoptDecoder.ready
+    expect(workshopCars.size).toBe(workshopModels.length)
+    for (const [base, variant] of workshopCars) {
+        expect(defaults.vehicles).not.toContain(variant)
+        const normal = await read(base)
+        const { model, data, rig, nodes, start } = await read(variant)
+        expect(model.scenes[0].extras.movaraVehicle).toEqual(
+            normal.model.scenes[0].extras.movaraVehicle,
+        )
+        expect(rig).toEqual(normal.rig)
+        expect(data.byteLength).toBeLessThan(1_200_000)
+        for (const channel of [
+            'Brake',
+            'LeftSignal',
+            'RightSignal',
+            'LowBeam',
+            'Reverse',
+            'Stop',
+            'Tail',
+        ]) {
+            expect(nodes.filter((n) => n.name === channel)).toHaveLength(1)
+        }
+        for (const mesh of model.meshes) {
+            for (const p of mesh.primitives) {
+                const { count } = model.accessors[p.attributes.POSITION]
+                const accessor = model.accessors[p.indices]
+                const view = model.bufferViews[accessor.bufferView]
+                const ext = view.extensions.EXT_meshopt_compression
+                const out = new Uint8Array(view.byteLength)
+                MeshoptDecoder.decodeGltfBuffer(
+                    out,
+                    ext.count,
+                    ext.byteStride,
+                    new Uint8Array(data, start + ext.byteOffset, ext.byteLength),
+                    ext.mode,
+                )
+                const indices =
+                    ext.byteStride === 2 ? new Uint16Array(out.buffer) : new Uint32Array(out.buffer)
+                expect(indices.length).toBe(accessor.count)
+                expect(indices.every((i) => i < count)).toBeTrue()
+                for (const attr of Object.values(p.attributes) as number[]) {
+                    const a = model.accessors[attr]
+                    const v = model.bufferViews[a.bufferView]
+                    const e = v.extensions.EXT_meshopt_compression
+                    const values = new Uint8Array(v.byteLength)
+                    MeshoptDecoder.decodeGltfBuffer(
+                        values,
+                        e.count,
+                        e.byteStride,
+                        new Uint8Array(data, start + e.byteOffset, e.byteLength),
+                        e.mode,
+                    )
+                    expect(e.count).toBe(count)
+                    if (a.componentType === 5126)
+                        expect(new Float32Array(values.buffer).every(Number.isFinite)).toBeTrue()
+                }
+            }
+        }
+    }
+})

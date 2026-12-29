@@ -107,6 +107,7 @@ export function fitCar(
     if (fit) group.position.copy(center)
     const seat = scene.getObjectByName('DriverSeat')
     const driver = occupant()
+    driver.name = 'MovaraDriver'
     if (fit) driver.position.set(...fit.seat)
     else driver.position.copy(seat!.position)
     group.add(driver)

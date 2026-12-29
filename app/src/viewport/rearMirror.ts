@@ -1,4 +1,5 @@
 import { motorcycle } from '@/store/actorAssets'
+import { aimMirror, mirrorCamera, mirrorSides } from './streetVisibility'
 import {
     MathUtils,
     AgXToneMapping,
@@ -6,7 +7,6 @@ import {
     LinearSRGBColorSpace,
     SRGBColorSpace,
     HalfFloatType,
-    PerspectiveCamera,
     Vector4,
     RenderTarget,
     Vector3,
@@ -26,7 +26,7 @@ import type { sunlight } from './daylight'
 type Pipeline = ReturnType<typeof streetPipeline> | null
 
 function mirror(side: number, pipeline: Pipeline) {
-    const camera = new PerspectiveCamera(side ? 34 : 22, side ? 2 : 4, 0.16, 12000)
+    const camera = mirrorCamera(side)
     const target = new RenderTarget(side ? 224 : 448, 112, {
         type: HalfFloatType,
         count: pipeline ? 2 : 1,
@@ -48,12 +48,9 @@ function mirror(side: number, pipeline: Pipeline) {
 // Share the world and its shadow maps. On a normal 60 Hz display refresh one
 // camera per frame, keeping all three views live at 20 Hz without CPU readback.
 export function rearMirror(pipeline: Pipeline) {
-    const views = [0, -1, 1].map((side) => mirror(side, pipeline))
+    const views = mirrorSides.map((side) => mirror(side, pipeline))
     const viewport = new Vector4()
-    const point = new Vector3(),
-        aim = new Vector3(),
-        rear = new Vector3(),
-        right = new Vector3()
+    const point = new Vector3()
     let last = -Infinity,
         run = '',
         actor = -1,
@@ -117,8 +114,6 @@ export function rearMirror(pipeline: Pipeline) {
                     run = sample.to.run_id
                     actor = vehicle.id
                     const { yaw, pitch } = pose
-                    rear.set(-Math.cos(yaw), Math.tan(pitch), Math.sin(yaw)).normalize()
-                    right.set(Math.sin(yaw), 0, Math.cos(yaw))
                     gl.setMRT(pipeline?.mrt ?? null)
                     sun.shadowUpdates(false)
                     // The bonnet view hides the car only from the forward eye.
@@ -126,14 +121,7 @@ export function rearMirror(pipeline: Pipeline) {
                     try {
                         const { side, camera, target } = views[next]
                         next = (next + 1) % views.length
-                        camera.position
-                            .copy(point)
-                            .addScaledVector(rear, side ? -length * 0.17 : length / 2 + 0.15)
-                            .addScaledVector(right, side * (width / 2 + 0.19))
-                        camera.position.y += Math.min(2.3, vehicle.height * (side ? 0.74 : 0.9))
-                        aim.copy(rear).addScaledVector(right, 0.38 * side)
-                        aim.y -= side ? 0.15 : 0.072
-                        camera.lookAt(aim.add(camera.position))
+                        aimMirror(camera, side, { point, yaw, pitch, length, width, height: vehicle.height })
                         gl.setRenderTarget(target)
                         gl.render(scene, camera)
                         if (filled < views.length) filled++

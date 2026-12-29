@@ -180,8 +180,8 @@ def end(m, s):
         number(m, -5.274, 0.458, False)
 
 
-def build(route='城 市 公 交'):
-    m = Model('HigerA10', MODELS['HigerA10'])
+def build(route='城 市 公 交', *, detail=False):
+    m = Model('HigerA10', MODELS['HigerA10'], detail=detail)
     plate(m, '苏E01837D')
     m.texture('BusMark', label('H I G E R', '172531', 'edf0ef', 62, True))
     m.texture('Transit', label('苏 州 公 交', 'dce6e9', '135c67', 94))
@@ -229,5 +229,9 @@ def build(route='城 市 公 交'):
     m.box('Cabin', (4.805, 1.18, -0.662), (0.411, 0.211, 0.965))
     chair(m, 4.158, 1.042, -0.712)
     driver(m, 4.191, 1.671, -0.712)
+    if detail:
+        from closeup import transit
+
+        transit(m)
     wheels(m, axles, 0.481, count=10, truck=True)
     m.export()
