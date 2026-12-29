@@ -1,6 +1,5 @@
 import {
     DoubleSide,
-    DynamicDrawUsage,
     InstancedBufferAttribute,
     InstancedMesh,
     PlaneGeometry,
@@ -22,6 +21,7 @@ import {
     vec4,
 } from 'three/tsl'
 import { poolEdge } from './terrain'
+import { publishInstances } from './instanceUpdates'
 import { sky } from './weather'
 
 // Four short fans per car, each with a stable seed. Evaluate water depth at
@@ -41,8 +41,7 @@ export function tireSpray() {
     mesh.frustumCulled = false
     mesh.raycast = () => {}
     mesh.renderOrder = 5
-    const field = () =>
-        new InstancedBufferAttribute(new Float32Array(4 * limit), 4).setUsage(DynamicDrawUsage)
+    const field = () => new InstancedBufferAttribute(new Float32Array(4 * limit), 4)
     const wheel = field(),
         motion = field()
     geometry.setAttribute('wheel', wheel)
@@ -144,10 +143,8 @@ export function tireSpray() {
         finish() {
             mesh.visible = total > 0
             mesh.count = total
-            if (total) {
-                wheel.needsUpdate = true
-                motion.needsUpdate = true
-            }
+            publishInstances(wheel, total)
+            publishInstances(motion, total)
         },
         dispose() {
             mesh.dispose()

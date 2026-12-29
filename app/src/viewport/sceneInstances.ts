@@ -1,4 +1,5 @@
 import { InstancedBufferAttribute, InstancedMesh, Matrix4, Vector3, type Object3D } from 'three'
+import { publishBatch } from './instanceUpdates'
 import type { LightingQuality } from '@/store/preferences'
 import type { StreetVisibility } from './streetVisibility'
 import { parkedSpec, type ParkedVehicles, type ParkingSpace } from './parkedVehicles'
@@ -74,13 +75,7 @@ export function staticInstances(root: Object3D) {
     function upload(mesh: InstancedMesh, count: number) {
         mesh.count = count
         mesh.visible = count > 0
-        mesh.boundingSphere = null
-        mesh.boundingBox = null
-        if (count) {
-            mesh.instanceMatrix.clearUpdateRanges()
-            mesh.instanceMatrix.addUpdateRange(0, count * 16)
-            mesh.instanceMatrix.needsUpdate = true
-        }
+        publishBatch(mesh)
     }
     let revision = -1
     let lastReach = -1

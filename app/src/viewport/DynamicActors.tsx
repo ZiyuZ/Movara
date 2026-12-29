@@ -14,7 +14,7 @@ import { frames, poweredStyle, TwoWheelerGeometry, type Style } from './twoWheel
 import { motorcycle, useActorFolder, useFleet } from '@/store/actorAssets'
 import { usePreparation } from '@/store/loading'
 import { tireSpray } from './tireSpray'
-import { initInstanceColors } from './instanceColors'
+import { initInstanceColors, publishBatch } from './instanceUpdates'
 import { usePreferences } from '@/store/preferences'
 import { ModelLibrary, type BikeFit } from './models'
 import { curbHeight } from './surfaces'
@@ -32,7 +32,6 @@ import {
     Matrix4,
     Color,
     DoubleSide,
-    DynamicDrawUsage,
     InstancedMesh,
     Object3D,
     Vector3,
@@ -173,7 +172,6 @@ class Actors {
         initInstanceColors(mesh)
         if (key === 'shade') mesh.raycast = () => {}
         mesh.count = 0
-        mesh.instanceMatrix.setUsage(DynamicDrawUsage)
         this.meshes.set(key, mesh)
         this.ids.set(key, [])
     }
@@ -1298,12 +1296,7 @@ export function DynamicActors({
             if (hasContact(active_contacts, h.id))
                 actors.add('halo', alert, 0, 0.1, 0, 1, 1, 1, -Math.PI / 2)
         }
-        for (const m of actors.meshes.values()) {
-            if (!m.count) continue
-            m.instanceMatrix.needsUpdate = true
-            if (m.instanceColor) m.instanceColor.needsUpdate = true
-            m.boundingSphere = null
-        }
+        for (const m of actors.meshes.values()) if (m.count) publishBatch(m)
     })
     return (
         <>

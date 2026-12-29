@@ -5,6 +5,7 @@ import type { MapProps } from './RoadNetworkMesh'
 import { drawRails, railSpans } from './guardrailGeometry'
 import { concreteBarriers } from './concreteBarriers'
 import { StreetGeometry } from './StreetGeometry'
+import { publishInstances } from './instanceUpdates'
 import type { StreetVisibility } from './streetVisibility'
 
 type Props = MapProps & { flat?: boolean; views?: StreetVisibility }
@@ -62,10 +63,7 @@ function MetalRails({ view, center, flat = false, views }: Props) {
         }, views)
         for (const mesh of Object.values(meshes)) {
             if (!mesh || !mesh.count) continue
-            const attr = mesh.instanceMatrix
-            attr.clearUpdateRanges()
-            attr.addUpdateRange(0, mesh.count * 16)
-            attr.needsUpdate = true
+            publishInstances(mesh.instanceMatrix, mesh.count)
         }
     }
     useLayoutEffect(() => {

@@ -11,6 +11,7 @@ import {
 } from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { ContactShade } from './ContactShade'
+import { publishBatch } from './instanceUpdates'
 import { workshopCars } from '@/lib/streetFiles'
 import type { LightingQuality } from '@/store/preferences'
 import type { StreetVisibility } from './streetVisibility'
@@ -200,9 +201,7 @@ export class ParkedVehicles {
         for (const layer of this.layers) {
             layer.visible = !!layer.count
             if (!layer.count) continue
-            layer.boundingSphere = null
-            layer.instanceMatrix.needsUpdate = true
-            if (layer.instanceColor) layer.instanceColor.needsUpdate = true
+            publishBatch(layer)
         }
         return true
     }

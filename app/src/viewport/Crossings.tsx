@@ -1,5 +1,5 @@
 import { lightState, type Lights } from '@/traffic/signalPreview'
-import { initInstanceColors } from './instanceColors'
+import { initInstanceColors } from './instanceUpdates'
 import { wornInk, type groundNodes } from './terrain'
 import { MeshBasicNodeMaterial } from 'three/webgpu'
 import { attribute, fwidth, vec3 } from 'three/tsl'

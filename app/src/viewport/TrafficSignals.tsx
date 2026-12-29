@@ -3,7 +3,7 @@ import { lightState, type Lights } from '@/traffic/signalPreview'
 import { cycleHeads, mastSite, poleSites, type SignalStyle } from './signalSites'
 import { signMount, signProfile, signPrint, signTray } from './streetSigns'
 import type { BufferGeometry } from 'three'
-import { initInstanceColors } from './instanceColors'
+import { initInstanceColors, publishInstances } from './instanceUpdates'
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { Color, DoubleSide, InstancedMesh, Object3D, Shape, Vector3, type Matrix4 } from 'three'
@@ -75,9 +75,7 @@ function Batch({
                 m.setMatrixAt(m.count++, entry.matrix)
                 batch.visible.push(entry)
             }
-            m.instanceMatrix.clearUpdateRanges()
-            m.instanceMatrix.addUpdateRange(0, m.count * 16)
-            m.instanceMatrix.needsUpdate = true
+            publishInstances(m.instanceMatrix, m.count)
             batch.lights = null
         }
         if (!items[0]?.light || !m.count) return
@@ -89,11 +87,7 @@ function Batch({
         if (snap === batch.lights) return
         batch.lights = snap
         for (let i = 0; i < m.count; i++) m.setColorAt(i, batch.visible[i].light!(snap))
-        if (m.instanceColor) {
-            m.instanceColor.clearUpdateRanges()
-            m.instanceColor.addUpdateRange(0, m.count * 3)
-            m.instanceColor.needsUpdate = true
-        }
+        if (m.instanceColor) publishInstances(m.instanceColor, m.count)
     })
     if (!items.length) return null
     return (

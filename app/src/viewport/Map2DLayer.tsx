@@ -2,7 +2,7 @@ import { motorcycle } from '@/store/actorAssets'
 import type { ProjectMap } from '@/lib/orthophoto'
 import { AerialLayer } from './AerialLayer'
 import { lightState } from '@/traffic/signalPreview'
-import { initInstanceColors } from './instanceColors'
+import { initInstanceColors, publishBatch } from './instanceUpdates'
 import { Crossings } from './Crossings'
 import { Guardrails } from './Guardrails'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -441,11 +441,7 @@ function MapSymbols({ view, center, amount }: MapProps & { amount: React.RefObje
                     )
             }
         }
-        for (const m of meshes.values()) {
-            m.instanceMatrix.needsUpdate = true
-            if (m.instanceColor) m.instanceColor.needsUpdate = true
-            m.boundingSphere = null
-        }
+        for (const m of meshes.values()) publishBatch(m)
     })
     return names.map((name, i) => (
         <instancedMesh

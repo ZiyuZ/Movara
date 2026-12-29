@@ -40,6 +40,7 @@ import { crownGeometry, foliage, bark } from './foliage'
 import { distantTree, treeLevel } from './treeDistance'
 import type { StreetVisibility } from './streetVisibility'
 import { treeShadows } from './treeShadows'
+import { publishInstances } from './instanceUpdates'
 import { canvas, sequence, tile } from './textures'
 
 const grassTint = mix(vec3(1), vec3(2.2, 2.1, 3.2), snowCover)
@@ -486,11 +487,8 @@ function TreeStand({
             if (!mesh.count) continue
             mesh.computeBoundingSphere()
             wood.computeBoundingSphere()
-            for (const attr of [mesh.instanceColor!, mesh.instanceMatrix]) {
-                attr.clearUpdateRanges()
-                attr.addUpdateRange(0, mesh.count * attr.itemSize)
-                attr.needsUpdate = true
-            }
+            publishInstances(mesh.instanceColor!, mesh.count)
+            publishInstances(mesh.instanceMatrix, mesh.count)
         }
         shadows.current?.update()
     })
