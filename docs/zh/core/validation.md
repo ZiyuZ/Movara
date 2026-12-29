@@ -6,7 +6,7 @@
 
 ## 复核驾驶行为
 
-在仓库根目录运行以下命令。第一条输出标准驾驶员直路换道、分段限速、红灯停车、接管交还等测试结果。第二条在带信号灯的路网上检查六车排队。最后两条读取指定工程的交通方案并输出 JSON，适合比较同一输入在两次构建中的变化。
+在仓库根目录运行以下命令。第一条输出标准驾驶员直路换道、分段限速、红灯停车、接管交还等测试结果。第二条在带信号灯的路网上检查六车排队。其余命令读取指定工程的交通方案并输出 JSON，适合比较同一输入在两次构建中的变化。
 
 ```sh
 cargo test --locked -p movara-core --lib native_ -- --nocapture
@@ -14,6 +14,7 @@ cargo test --locked -p movara-core --test native_driving -- --nocapture
 cargo run --release --locked -p movara-runtime --example driving_metrics -- assets/maps/HarborAvenue.movara.json 30
 cargo run --release --locked -p movara-runtime --example driving_metrics -- assets/maps/ConflictLab.movara.json 30 0
 cargo run --release --locked -p movara-runtime --example driving_metrics -- assets/maps/ConflictLab.movara.json 30 0 --trace-ego
+cargo run --release --locked -p movara-runtime --example driving_metrics -- assets/maps/XinjiekouSquare.movara.json 180 1
 ```
 
 `driving_metrics` 直接读取本地工程，使用方案中的模型、初始车辆和随机种子，固定步长 0.05 秒。路径后的两个可选参数依次为整秒时长和从零开始的方案编号，默认运行当前方案 30 秒。运行时无需启动服务、重新导出工程或加载三维模型。
@@ -23,12 +24,15 @@ cargo run --release --locked -p movara-runtime --example driving_metrics -- asse
 | `native_braking` | 按生效约束统计减速度超过 0.1 m/s² 的累计车秒，并记录峰值所在的车辆和时刻。 |
 | `emergency_episodes`、`hard_braking_episodes` | 分别统计连续的紧急制动请求和实际减速度超过 4.5 m/s² 的片段。后者是回归筛选阈值。 |
 | `hard_braking_onsets` | 每个强制动片段只记起始一步。按 `cause` 确定制动原因，`stop` 是当时最近的停车目标。例如，一辆跟车制动的车也可能看到远处的红灯。 |
+| `brake_limit_exceedances` | 逐步记录原生车辆实际减速度超过该步物理制动上限的情况，同一制动片段可能有多条记录。车道、路口与信号相位取步末状态，驾驶员的观察时刻见 `step.native_driver.observation_time_s`。 |
 | `ego_trace` | 在命令末尾加 `--trace-ego` 后，记录初始主车从零时刻开始每 0.2 秒的位置、车速、该步加速度、换道与开门状态。没有主车时返回空数组。到达时刻以 `ego_arrival_s` 为准。 |
 | `peak_jerk_mps3`、`peak_jerk_event` | 同一车辆连续两步的纵向加速度差绝对值除以步长，包含紧急制动和刹停。峰值事件列出车辆、车道、时刻、前后两步的加速度和生效约束。 |
 | `closest_observation` | 记录最小感知纵向间距及该步末的两车速度、OpenDRIVE 车道、中心平面距离和车身平面重叠检查。轨迹投影和观测延迟都会影响间距。前车已离场等情况下无法复核的字段为 `null`。 |
 | `impacts` | 统计本次运行新发生的动态接触。单步末的平面重叠检查只用于复核最小间距，连续碰撞检测还会考虑步内运动。 |
 | `lane_changes_started`、`lane_changes_completed` | 记录进入换道状态和进入目标车道的次数。统计结束时可能还有车正在换道。 |
 | `arrivals`、`ego_arrival_s` | 仅统计有出行任务且实际产生到达事件的车辆。主车没有到达事件时可查看 `initial_ego_at_end`。 |
+
+用最后一条命令检查路口停车。先比较 `step.start_speed`、`step.requested_speed` 和 `end_speed_mps`。如果步末速度骤降，检查 `step.path_limited_m` 与 `step.swept_clipped_m`，分别核对沿路行程限制和碰撞检测对位移的影响。结合 `immobilizing_contact` 和停车原因复核是否发生碰撞。正常的紧急制动也可能超过 4.5 m/s²，仍在车辆制动能力内时不会进入 `brake_limit_exceedances`。
 
 比较两版车流时固定工程、方案、种子、时长和步长。同时报告到达数、接触、换道完成数和峰值车辆数。对行人、骑行者及突发障碍的避险要复核停车距离和路权。单纯减少强制动次数可能掩盖避让不足或通行量下降。
 

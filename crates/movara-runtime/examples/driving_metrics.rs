@@ -1,9 +1,9 @@
 //! Replay one project plan without a server, a viewport or changes to the project.
 //! Run with a .movara.json path, optional whole seconds, then a zero-based plan index.
 use movara_core::{
-    LaneKey, World,
+    ContactId, JunctionPhase, LaneKey, World,
     contact::footprints_overlap,
-    simulation::{LongitudinalCause, StopReason, TripEvent},
+    simulation::{LongitudinalCause, LongitudinalStep, StopReason, TripEvent},
 };
 use movara_runtime::{
     project::{Project, Source},
@@ -78,6 +78,22 @@ struct BrakeOnset {
     leader: Option<u64>,
 }
 
+/// A final speed change that the brakes alone cannot explain. Keep the
+/// original request and the path/sweep reductions even when the onset of
+/// hard braking occurred on an earlier step.
+#[derive(Serialize)]
+struct BrakeLimitEvent {
+    time_s: f64,
+    vehicle: u64,
+    lane: LaneKey,
+    end_speed_mps: f64,
+    deceleration_mps2: f64,
+    junction_id: Option<u64>,
+    phase_at_end: Option<JunctionPhase>,
+    immobilizing_contact: Option<ContactId>,
+    step: LongitudinalStep,
+}
+
 #[derive(Serialize)]
 struct EgoSample {
     time_s: f64,
@@ -123,6 +139,7 @@ struct Metrics {
     native_braking: BTreeMap<LongitudinalCause, Braking>,
     hard_braking_episodes: u64,
     hard_braking_onsets: Vec<BrakeOnset>,
+    brake_limit_exceedances: Vec<BrakeLimitEvent>,
     impacts: usize,
     arrivals: usize,
     ego_arrival_s: Option<f64>,
@@ -169,6 +186,29 @@ impl Metrics {
                     stop: step.stop_reason,
                     stop_distance_m: step.stop_distance_m,
                     leader: step.leader_id,
+                });
+            }
+            if let Some(driver) = step.native_driver
+                && -acceleration > driver.physical_limit_mps2 + 1e-6
+            {
+                let junction_id = world.network().driving_lanes[car.lane_index].signal_junction_id;
+                let phase_at_end = junction_id.and_then(|id| {
+                    world
+                        .junction_signals()
+                        .into_iter()
+                        .find(|j| j.junction_id == id)
+                        .map(|j| j.phase)
+                });
+                self.brake_limit_exceedances.push(BrakeLimitEvent {
+                    time_s: tick as f64 * DT,
+                    vehicle: car.id,
+                    lane: lane(car.lane_index),
+                    end_speed_mps: car.speed,
+                    deceleration_mps2: -acceleration,
+                    junction_id,
+                    phase_at_end,
+                    immobilizing_contact: car.accident_contact_id(),
+                    step,
                 });
             }
             if acceleration < -0.1
