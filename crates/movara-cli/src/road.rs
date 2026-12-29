@@ -235,16 +235,8 @@ impl Road {
                     counts: [lanes[1], lanes[0]],
                     crossing,
                     target: target.map(|[l, r]| [r, l]),
+                    auto_shoulder: Some(auto_shoulder),
                 });
-                if auto_shoulder != 0. {
-                    edits.push(Edit::AutoShoulders {
-                        id: state["next_road_id"]
-                            .as_str()
-                            .ok_or("Missing next road ID")?
-                            .to_owned(),
-                        width: auto_shoulder,
-                    });
-                }
             }
             Self::Roundabout {
                 center,

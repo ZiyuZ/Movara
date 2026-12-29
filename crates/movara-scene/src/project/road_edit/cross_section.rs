@@ -67,6 +67,8 @@ fn edge_strip(id: i32, width: f64, automatic: bool) -> crate::model::AuthoredLan
     lane.widths[0].a = width;
     if automatic {
         lane.set_automatic_shoulder();
+        // The boundary of the motor lane already carries the edge line.
+        lane.road_marks[0].kind = "none".into();
     }
     lane
 }
@@ -109,10 +111,14 @@ pub(in crate::project) fn auto_shoulders(
             .enumerate()
         {
             let n = side.len() - usize::from(section::has_walk(side));
-            if n == 0 || !side[..n].iter().all(|l| l.lane_type == "driving") {
+            if !side[..n].iter().all(|l| l.lane_type == "driving") {
                 continue;
             }
             let width = inherited[k ^ usize::from(flip)].unwrap_or(width);
+            // Lane zero is also an outer edge on a one-way street. Give
+            // the empty side a safety strip without creating a contra-flow
+            // bicycle route or moving the driving lanes across the axis.
+            let width = if n == 0 { width.min(0.75) } else { width };
             let lane = edge_strip(sign * (n as i32 + 1), width, true);
             if let Some(walk) = side.get_mut(n) {
                 walk.id += sign;
@@ -433,12 +439,67 @@ mod shoulder_tests {
             crossing: true,
             counts: [1, 1],
             target: None,
+            auto_shoulder: Some(0.),
         }
     }
     fn fill(id: &str) -> LayoutEdit {
         LayoutEdit::AutoShoulders {
             id: id.into(),
             width: 1.8,
+        }
+    }
+
+    #[test]
+    fn drawing_a_one_way_street_reserves_both_edges_with_one_edit() {
+        for counts in [[2, 0], [0, 2]] {
+            let mut p = RoadProject::blank("One way".into());
+            let draw = LayoutEdit::DrawRoad {
+                start: [0., 0.],
+                end: [120., 0.],
+                through: None,
+                crossing: false,
+                counts,
+                target: None,
+                auto_shoulder: None,
+            };
+            let n = p
+                .transact(p.base(), ProjectAction::Apply(vec![draw]))
+                .unwrap()
+                .unwrap();
+            let s = p.layout().roads[0].lane_sections[0].clone();
+            for (side, count) in [&s.right, &s.left].into_iter().zip(counts) {
+                let edge = &side[count];
+                assert!(edge.automatic_shoulder());
+                assert_eq!(edge.road_marks[0].kind, "none");
+                assert_eq!(
+                    edge.lane_type,
+                    if count == 0 { "shoulder" } else { "biking" }
+                );
+                assert_eq!(edge.widths[0].a, if count == 0 { 0.75 } else { 1.8 });
+                assert_eq!(side[count + 1].lane_type, "sidewalk");
+            }
+            assert_eq!(
+                n.view
+                    .road_surfaces
+                    .iter()
+                    .filter(|s| s.kind == "biking")
+                    .count(),
+                1
+            );
+            assert_eq!(
+                n.view
+                    .road_markings
+                    .iter()
+                    .filter(|m| m.spec.kind == "solid" && m.spec.color == "white")
+                    .count(),
+                2
+            );
+            let xml = p.export_xodr().unwrap().xml;
+            assert!(xml.contains("type=\"shoulder\""));
+            p.transact(p.base(), ProjectAction::Undo).unwrap();
+            assert!(p.layout().roads.is_empty());
+            p.transact(p.base(), ProjectAction::Redo).unwrap();
+            assert_eq!(p.layout().roads[0].lane_sections[0], s);
         }
     }
 

@@ -870,7 +870,9 @@ impl LayoutEdit {
                 crossing,
                 counts,
                 target,
+                auto_shoulder,
             } => {
+                let i = layout.roads.len();
                 let road =
                     road_edit::connection(layout, start, through, end, crossing, counts, target)?;
                 HistoryOp::AddRoad {
@@ -878,6 +880,10 @@ impl LayoutEdit {
                     index: None,
                 }
                 .apply(layout, controls, undo, junction_ids)?;
+                let width = auto_shoulder.unwrap_or(1.8);
+                if width != 0. {
+                    road_edit::cross_section::auto_shoulders(layout, undo, i, width)?;
+                }
             }
         }
         Ok(())

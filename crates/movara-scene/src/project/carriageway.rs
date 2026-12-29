@@ -122,16 +122,14 @@ pub(super) fn carriageway(
             sec.right.push(strip(outer, w, "shoulder"));
         }
         Edge::Street { sidewalk, cycleway } => {
-            // The narrow inside strip forms the refuge at the median.
-            sec.left = vec![strip(1, 0.75, "sidewalk")];
+            // Keep the median-side reserve paved up to the refuge.
+            sec.left = vec![strip(1, 0.75, "shoulder")];
             if cycleway > 0. {
                 sec.right.push(strip(outer, cycleway, "biking"));
+            } else {
+                sec.right.push(strip(outer, 0.85, "shoulder"));
             }
-            sec.right.push(strip(
-                outer - i32::from(cycleway > 0.),
-                sidewalk,
-                "sidewalk",
-            ));
+            sec.right.push(strip(outer - 1, sidewalk, "sidewalk"));
         }
     }
     Ok(road)
@@ -390,6 +388,27 @@ pub(super) fn join_destination(
         link(road, front, target, other, Some(&pairs));
     }
     Ok(())
+}
+
+#[test]
+fn urban_carriageways_keep_both_edges_when_there_is_no_cycle_track() {
+    let road = carriageway(
+        1,
+        [0., 0.],
+        [200., 0.],
+        2,
+        3.5,
+        Edge::Street {
+            sidewalk: 2.5,
+            cycleway: 0.,
+        },
+    )
+    .unwrap();
+    let s = &road.lane_sections[0];
+    assert_eq!(s.left[0].lane_type, "shoulder");
+    assert_eq!(s.right[2].lane_type, "shoulder");
+    assert_eq!(s.right[2].widths[0].a, 0.85);
+    assert_eq!(s.right[3].lane_type, "sidewalk");
 }
 
 #[test]

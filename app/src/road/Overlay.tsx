@@ -377,12 +377,11 @@ export function RoadOverlay({ editor, center }: { editor: RoadEditor; center: Ve
                         crossing: opts.crossing,
                         counts: [opts.right, opts.left],
                         target: null,
+                        ...(!opts.autoShoulder || opts.template ? { auto_shoulder: 0 } : {}),
                     },
                     ...(id && opts.template
                         ? sectionEdits({ ...opts.template, crossing: opts.crossing }, id)
-                        : id && opts.autoShoulder
-                          ? [{ kind: 'auto_shoulders' as const, id, width: 1.8 }]
-                          : []),
+                        : []),
                 ])
                 clear()
             } else if (tool === 'ring') {
@@ -537,7 +536,8 @@ export function RoadOverlay({ editor, center }: { editor: RoadEditor; center: Ve
     if (cursor && (tool === 'draw' || tool === 'highway' || extending))
         ghost.push(local(cursor.point))
     const carriageway = o.median / 2 + o.highwayLanes * o.highwayWidth
-    const verge = carriageway + (o.urban ? o.cycleway + o.sidewalk : o.shoulder)
+    const streetEdge = o.cycleway || 0.85
+    const verge = carriageway + (o.urban ? streetEdge + o.sidewalk : o.shoulder)
     const draft = ghost.length === 3 ? arc(ghost) : ghost
     function draw(path: Vector3[], width = 2, color = '#009ba5') {
         return <DraftLine points={path} width={width} color={color} />
@@ -627,7 +627,7 @@ export function RoadOverlay({ editor, center }: { editor: RoadEditor; center: Ve
                                 {draw(edge((side * o.median) / 2), 1, '#db9514')}
                                 {draw(edge(side * carriageway), 1)}
                                 {o.urban &&
-                                    draw(edge(side * (carriageway + o.cycleway)), 1, '#42ab72')}
+                                    draw(edge(side * (carriageway + streetEdge)), 1, '#42ab72')}
                             </group>
                         ))}
                     {tool !== 'highway' && draw(draft, 1, '#db9514')}

@@ -11,7 +11,7 @@ position: Vec3, head_height: number,
  */
 suspension: number,
 /**
- * Additional near-side beam when the main bank is obscured by a low deck.
+ * Near-side beam for a distant main bank or an obstruction by a low deck.
  * Both banks use the original lane bindings and phase.
  */
 repeater?: Vec3, };

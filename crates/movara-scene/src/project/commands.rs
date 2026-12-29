@@ -19,6 +19,11 @@ pub enum LayoutEdit {
         crossing: bool,
         counts: [usize; 2],
         target: Option<[usize; 2]>,
+        /// Metres of pavement beyond the motor lane. Omit for the local
+        /// street default. Set to zero to supply a custom section.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts-export", ts(optional))]
+        auto_shoulder: Option<f64>,
     },
     #[cfg_attr(feature = "ts-export", ts(skip))]
     RoadObject {

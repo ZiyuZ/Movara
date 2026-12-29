@@ -144,6 +144,7 @@ impl Join {
                     .into();
                     if auto_a || auto_b {
                         cycle.set_automatic_shoulder();
+                        cycle.road_marks[0].kind = "none".into();
                     }
                     if let Some(walk) = side.get_mut(n) {
                         walk.id += sign;
