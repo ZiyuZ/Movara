@@ -21,11 +21,13 @@ import {
     DropdownMenuItem,
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { FilePlus2, Grid2x2, LocateFixed, Camera, Satellite, Keyboard } from 'lucide-react'
+import { FilePlus2, Grid2x2, LocateFixed, Camera, Satellite, Keyboard, Clapperboard } from 'lucide-react'
+import { CameraSequence } from '@/lib/cameraSequence'
+import { CameraPlayer } from './CameraPlayer'
 import { AerialOverview, MapAttribution, useProjectMap } from './AerialOverview'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { usePreferences } from '@/store/preferences'
-import { lookAt, readouts, navigate, changeView, useCamera, setProjection } from '@/store/camera'
+import { currentSequence, lookAt, readouts, navigate, changeView, useCamera, setProjection } from '@/store/camera'
 import { lazy, Suspense, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ArrowUpRight, FolderOpen, Maximize, LoaderCircle } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -344,9 +346,33 @@ function MirrorFrame() {
     )
 }
 
-function goToViewpoint({ eye, target }: Viewpoint) {
+function goToViewpoint({ eye, target, name, shots }: Viewpoint) {
     setProjection('3d')
-    lookAt(eye, target)
+    lookAt(eye, target, shots?.length ? new CameraSequence(name, shots) : undefined)
+}
+
+function CameraMenu({ items, label, icon }: {
+    items: Viewpoint[]
+    label: string
+    icon: React.ReactNode
+}) {
+    return (
+        <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+                <Button variant="ghost" size="xs" aria-label={label}>
+                    {icon}
+                    <span className="hidden sm:inline">{label}</span>
+                </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" side="top">
+                {items.map((v) => (
+                    <DropdownMenuItem key={v.name} onSelect={() => goToViewpoint(v)}>
+                        {v.name}
+                    </DropdownMenuItem>
+                ))}
+            </DropdownMenuContent>
+        </DropdownMenu>
+    )
 }
 
 function ViewTools({
@@ -371,7 +397,9 @@ function ViewTools({
     const { projectId, sessionId } = useUI()
     // Only select the opening view on a fresh simulation. Keep an operator's
     // manual camera intact across data refreshes, selection and plan edits.
-    const first = viewpoints?.[0]
+    const views = viewpoints?.filter((v) => !v.shots?.length)
+    const scripts = viewpoints?.filter((v) => v.shots?.length)
+    const sequence = useCamera(currentSequence)
     useLayoutEffect(() => {
         const camera = useCamera.getState()
         if (
@@ -399,6 +427,7 @@ function ViewTools({
                     {t('Fly keys')}
                 </span>
             )}
+            {sequence && <CameraPlayer sequence={sequence} />}
             <div className="view-tools">
                 <Hint label={t('Reset north')}>
                     <Button
@@ -476,22 +505,11 @@ function ViewTools({
                     </Hint>
                 )}
                 {routes}
-                {first && !follow && (
-                    <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                            <Button variant="ghost" size="xs" aria-label={t('Camera views')}>
-                                <Camera />
-                                <span className="hidden sm:inline">{t('Camera views')}</span>
-                            </Button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end" side="top">
-                            {viewpoints.map((v) => (
-                                <DropdownMenuItem key={v.name} onSelect={() => goToViewpoint(v)}>
-                                    {v.name}
-                                </DropdownMenuItem>
-                            ))}
-                        </DropdownMenuContent>
-                    </DropdownMenu>
+                {!follow && !!scripts?.length && (
+                    <CameraMenu items={scripts} label={t('Camera sequences')} icon={<Clapperboard />} />
+                )}
+                {!follow && !!views?.length && (
+                    <CameraMenu items={views} label={t('Camera views')} icon={<Camera />} />
                 )}
                 <Hint label={t('Fit network')}>
                     <Button

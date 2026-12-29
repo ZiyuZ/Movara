@@ -7,7 +7,9 @@ import { MathUtils, OrthographicCamera, PerspectiveCamera, Spherical, Vector3 } 
 import { toThree } from '@/lib/coords'
 import { frameBuffer } from '@/store/frameBuffer'
 import { useUI } from '@/store/uiStore'
-import { readouts, useCamera } from '@/store/camera'
+import { currentSequence, readouts, useCamera } from '@/store/camera'
+import { settled } from '@/store/viewport'
+import { preparingView, usePreparation } from '@/store/loading'
 import { actorPose, angle, followEye, sampleForRender } from './pose'
 import type { CameraBuildings } from './cameraBuildings'
 import { freeCamera } from './freeCamera'
@@ -186,7 +188,21 @@ export function CameraRig({
         const pose = sample && actorPose(sample, center, point, useUI.getState().entityId)
         c.enabled = !pose && !flying
         let inMotion = false
-        if (flying) {
+        const sequence = currentSequence(useCamera.getState())
+        if (sequence) {
+            // Wait for the blocking street load, then advance once per
+            // displayed frame. Hidden tabs should not skip entire shots.
+            const loading = usePreparation.getState()
+            if (warm && !document.hidden && settled() && !loading.overview && !preparingView(loading))
+                sequence.advance(Math.min(dt, 0.15))
+            toThree(sequence.eye, eye).sub(center)
+            toThree(sequence.target, look).sub(center)
+            c.setLookAt(eye.x, eye.y, eye.z, look.x, look.y, look.z, false)
+            c.update(0)
+            state.bias = c.polarAngle - pitch(c.distance)
+            state.manualDistance = c.distance
+            state.following = false
+        } else if (flying) {
             c.getPosition(eye, false)
             c.getTarget(look, false)
             if (bookmark.ready) eye.copy(bookmark.eye)

@@ -1,4 +1,5 @@
 import type { Vec3 } from '@/generated'
+import type { CameraSequence } from '@/lib/cameraSequence'
 import { usePreferences } from './preferences'
 import { create } from 'zustand'
 import { useUI } from './uiStore'
@@ -19,7 +20,7 @@ interface CameraState {
     target: Destination | 'look' | null
     point?: Vec3
     distance?: number
-    lookAt?: { eye: Vec3; target: Vec3 }
+    lookAt?: { eye: Vec3; target: Vec3; sequence?: CameraSequence }
     request: number
     street: boolean
 }
@@ -44,12 +45,15 @@ export const useCamera = create<CameraState>(() => ({
     target: null,
     request: 0,
 }))
-export function lookAt(eye: Vec3, target: Vec3) {
+export function currentSequence(camera: CameraState) {
+    return camera.target === 'look' ? camera.lookAt?.sequence : undefined
+}
+export function lookAt(eye: Vec3, target: Vec3, sequence?: CameraSequence) {
     useCamera.setState((s) => ({
         view: 'perspective',
         target: 'look',
         request: s.request + 1,
-        lookAt: { eye, target },
+        lookAt: { eye, target, sequence },
     }))
 }
 export function changeView(view: ViewMode) {

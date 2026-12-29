@@ -79,6 +79,58 @@ pub struct Viewpoint {
     pub name: String,
     pub eye: Vec3,
     pub target: Vec3,
+    /// Optional presentation. The static pose remains a useful preview for
+    /// readers that only support named viewpoints.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub shots: Option<Vec<CameraShot>>,
+}
+
+/// A cut to a Z-up pose, followed by an optional linear camera move. Only
+/// the local scenery animation seeks to scene_time_s. Traffic keeps its clock.
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CameraShot {
+    pub label: String,
+    pub duration_s: f64,
+    pub scene_time_s: f64,
+    pub eye: Vec3,
+    pub target: Vec3,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub end_eye: Option<Vec3>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub end_target: Option<Vec3>,
+}
+
+impl CameraShot {
+    fn valid(&self) -> bool {
+        if self.label.trim().is_empty()
+            || self.duration_s <= 0.
+            || self.scene_time_s < 0.
+            || !(self.scene_time_s + self.duration_s).is_finite()
+        {
+            return false;
+        }
+        // The sight line must stay defined between the endpoints, too.
+        let sight = |a: Vec3, b: Vec3| [a.x - b.x, a.y - b.y, a.z - b.z];
+        let start = sight(self.target, self.eye);
+        let end = sight(
+            self.end_target.unwrap_or(self.target),
+            self.end_eye.unwrap_or(self.eye),
+        );
+        let delta = [end[0] - start[0], end[1] - start[1], end[2] - start[2]];
+        let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        let t = (-dot(start, delta) / dot(delta, delta).max(f64::MIN_POSITIVE)).clamp(0., 1.);
+        let nearest = [
+            start[0] + t * delta[0],
+            start[1] + t * delta[1],
+            start[2] + t * delta[2],
+        ];
+        let distance = dot(nearest, nearest);
+        distance.is_finite() && distance >= 0.01_f64.powi(2)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -341,6 +393,19 @@ impl RoadProject {
                     "Choose unique camera names and distinct eye and target positions",
                 ));
             }
+            if let Some(shots) = &v.shots
+                && (shots.is_empty()
+                    || !shots.iter().all(CameraShot::valid)
+                    || !shots
+                        .iter()
+                        .map(|shot| shot.duration_s)
+                        .sum::<f64>()
+                        .is_finite())
+            {
+                return Err(invalid(
+                    "Use labelled shots with positive durations, nonnegative scene times and distinct eye and target positions throughout",
+                ));
+            }
         }
         self.traffic.validate()
     }
@@ -349,6 +414,35 @@ impl RoadProject {
 #[cfg(test)]
 mod exchange_tests {
     use super::*;
+
+    #[test]
+    fn camera_shots_validate_the_full_motion_and_time_range() {
+        let mut shot: CameraShot = serde_json::from_str(
+            r#"{
+            "label":"pass", "duration_s":3.5, "scene_time_s":0,
+            "eye":{"x":-1,"y":1,"z":1}, "target":{"x":0,"y":1,"z":1}
+        }"#,
+        )
+        .unwrap();
+        assert!(shot.valid());
+        shot.end_eye = Some(Vec3 {
+            x: 2.,
+            y: 1.,
+            z: 1.,
+        });
+        assert!(!shot.valid());
+        shot.end_target = Some(Vec3 {
+            x: 3.,
+            y: 1.,
+            z: 1.,
+        });
+        assert!(shot.valid());
+        shot.duration_s = 0.;
+        assert!(!shot.valid());
+        shot.duration_s = 2.;
+        shot.scene_time_s = -1.;
+        assert!(!shot.valid());
+    }
     use movara_core::{GuardrailKind, RoadNetwork, parse_xodr};
 
     #[test]

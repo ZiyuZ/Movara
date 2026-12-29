@@ -65,6 +65,8 @@ export type WeatherPhase =
 export type EffectPhase = 'Preparing rain' | 'Preparing snow' | 'Preparing windshield'
 
 export const usePreparation = create<{
+    /** The opening map can cover an already prepared 3D frame. */
+    overview?: boolean
     effect?: { phase: EffectPhase; stage: 'requested' | 'rendering' | 'submitted' }
     weather?: { phase: WeatherPhase; progress: number }
     switching?: 'starting' | 'applying' | 'presenting'

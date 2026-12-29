@@ -16,6 +16,7 @@
 开始试驾或演示时，可以在工程链接上指定一个机位或一条驾驶路线。使用文档中的完整名称，允许中文。用 `URLSearchParams` 生成链接可正确处理空格和加号。
 
 - `?local=RiverPark&view=West%20bridge` 在 West bridge 机位打开仿真。
+- `?local=RiverPark&view=River%20crossing` 播放名为 River crossing 的[演示脚本](../docs/zh/frontend.md#镜头演示)。
 - `?local=RiverPark&route=Riverside` 在 Riverside 路线起点打开一个暂停的会话，点「接管出发」后开始驾驶。
 
 每次只传一个名称。改名或重名时，工作台会提示并回到默认入口。链接只对已有的本地工程或示例生效。使用 `?session=…` 则加入现有会话。

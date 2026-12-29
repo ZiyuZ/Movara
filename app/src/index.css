@@ -800,6 +800,7 @@ button.example:hover {
     pointer-events: none;
     transition: left var(--slide), right var(--slide), bottom var(--slide);
 }
+.camera-player,
 .view-tools,
 .drive-bar,
 .collision {
@@ -832,6 +833,28 @@ button.example:hover {
 .view-tools svg.needle {
     width: 18px;
     height: 18px;
+}
+.camera-player {
+    position: absolute;
+    right: 0;
+    bottom: calc(100% + 8px);
+    width: min(384px, 100%);
+    padding: 5px 7px;
+    gap: 4px;
+    border-radius: 6px;
+    box-shadow: var(--overlay-shadow);
+    background: color-mix(in srgb, var(--popover) 97%, transparent);
+}
+.camera-player input {
+    display: block;
+    width: 100%;
+    height: 13px;
+    accent-color: var(--primary);
+    cursor: pointer;
+}
+.camera-player svg {
+    width: 14px;
+    height: 14px;
 }
 .map-scale {
     order: 1;

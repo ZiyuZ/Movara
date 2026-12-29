@@ -24,11 +24,11 @@ pub use project::traffic::{
     TrafficPlanSet, WeatherPreset,
 };
 pub use project::{
-    AccessMovement, AccessPreview, ArmBinding, FitReport, LaneInterval, LaneLocation, LanePort,
-    LaneReview, LayoutEdit, MovementBinding, ProfileGuide, ProjectAction, ProjectRevision,
-    RoadObjectSettings, RoadProject, RoadSettings, RuleProposal, RuleStatus, SceneBuild,
-    SceneTopology, SignalBinding, SignalSettings, TaperProfile, TaperReview, TurnAdjustment,
-    Viewpoint, curved_road, initial_controls,
+    AccessMovement, AccessPreview, ArmBinding, CameraShot, FitReport, LaneInterval, LaneLocation,
+    LanePort, LaneReview, LayoutEdit, MovementBinding, ProfileGuide, ProjectAction,
+    ProjectRevision, RoadObjectSettings, RoadProject, RoadSettings, RuleProposal, RuleStatus,
+    SceneBuild, SceneTopology, SignalBinding, SignalSettings, TaperProfile, TaperReview,
+    TurnAdjustment, Viewpoint, curved_road, initial_controls,
 };
 
 use movara_core::{CoreError, RoadNetwork, parse_xodr_file};

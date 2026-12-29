@@ -10,7 +10,7 @@ import { Bridges } from './Bridges'
 import { RoadDetails } from './RoadDetails'
 import { useStreetAssets } from './streetAssets'
 import { CityEnvironment, Trees } from './CityEnvironment'
-import { useCamera } from '@/store/camera'
+import { currentSequence, useCamera } from '@/store/camera'
 import { usePreferences } from '@/store/preferences'
 import { usePreparation } from '@/store/loading'
 import { useLayoutEffect, useCallback, useRef, useState, useMemo } from 'react'
@@ -107,7 +107,7 @@ export default function Street3DLayer({
         if (active && (scenery?.timeline || scenery?.pickup || scenery?.gates)) {
             const mode = useUI.getState().mode
             const sample = mode === 'drive' || mode === 'simulate' ? sampleForRender() : undefined
-            scenery.timeline?.seek(sample?.time ?? 0)
+            scenery.timeline?.seek(currentSequence(useCamera.getState())?.sceneTime ?? sample?.time ?? 0)
             scenery.pickup?.(camera.position, sample)
             scenery.gates?.(camera.position, sample)
         }

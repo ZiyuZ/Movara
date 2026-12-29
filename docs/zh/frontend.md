@@ -122,6 +122,40 @@ Three.js 在 `useFrame` 回调中直接读取可变帧缓冲，完成位姿插�
 
 已有 `.local/assets/carla/` 的开发者可以运行 `just pack-actors`，也可以用 `just pack-actors roadbike` 仅处理指定模型。首次运行通过 Bun 获取固定版本的 glTF Transform。工具对几何访问器和贴图去重，将 PNG 转为无损 WebP，在原始文件和处理结果中选取较小版本写入 `.local/optimized-assets/carla/`。原文件保持不变。在本地工作台可直接选择这个输出目录。
 
+## 镜头演示
+
+在工程文档的 `viewpoints` 中，普通条目出现在「机位」菜单。带非空 `shots` 数组的条目出现在「演示脚本」菜单。两者共用唯一名称，均可用 `?local=RiverPark&view=River%20crossing` 这样的本机链接打开。工程包的静态部分保留镜头。下例先跟拍桥面，再切至桥下。
+
+```json
+{
+  "name": "River crossing",
+  "eye": {"x": 12, "y": 0, "z": 19},
+  "target": {"x": 0, "y": 0, "z": 6},
+  "shots": [
+    {
+      "label": "桥面",
+      "duration_s": 7,
+      "scene_time_s": 26,
+      "eye": {"x": 12, "y": 0, "z": 19},
+      "target": {"x": 0, "y": 0, "z": 6},
+      "end_eye": {"x": 12, "y": 48, "z": 19},
+      "end_target": {"x": 0, "y": 48, "z": 6}
+    },
+    {
+      "label": "桥下",
+      "duration_s": 5,
+      "scene_time_s": 33,
+      "eye": {"x": 8, "y": 47, "z": 2},
+      "target": {"x": 0, "y": 55, "z": 5}
+    }
+  ]
+}
+```
+
+坐标使用工程的米制坐标系，Z 轴向上。`duration_s` 为播放秒数，必须大于零。镜头之间直接切换，每个镜头内从 `eye`、`target` 线性移到可选的 `end_eye`、`end_target`，省略哪个就保持哪个不动。眼点和目标在移动中须保持至少 1 厘米的距离。顶层眼点和目标用于初次定位，建议与第一镜头一致。
+
+演示等三维首帧就绪后开始。每个镜头将本机的场景动画定位到 `scene_time_s` 指定的非负秒数，再随演示播放。适合展示循环列车、机械等场景动画。下方播放条可暂停、跳转镜头、拖动和重播。切换视角、手动拖动镜头或按 Esc 结束，场景动画恢复跟随仿真。播放和拖动演示不会更改共享交通会话，路上的车辆、行人和信号始终跟随原仿真时钟。需要还原特定交通事件时请使用仿真回放。
+
 ## 重建新街口场景
 
 [新街口广场](scene/README.md#南京新街口广场示例)随库提供可直接使用的场景。重建时在仓库根目录启动 `cargo server`，使用 Blender 5.3.1、Python 3.13 对应的 Shapely、NumPy 和 Pillow，以及文泉驿正黑字体。另开终端执行下列命令。

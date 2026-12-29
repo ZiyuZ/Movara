@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ArrowRight } from 'lucide-react'
 import { apiBase, manifestUrl } from '@/api/http'
@@ -113,6 +113,10 @@ function Reveal({
         height = hi.y - lo.y
     const [size, setSize] = useState(0)
     const box = useRef<HTMLDivElement>(null)
+    useLayoutEffect(() => {
+        usePreparation.setState({ overview: true })
+        return () => usePreparation.setState({ overview: false })
+    }, [])
     useEffect(() => {
         const observer = new ResizeObserver(([{ contentRect: rect }]) => {
             setSize(Math.min(rect.width / width, rect.height / height) * 0.845)
