@@ -263,19 +263,66 @@ class ControlledPath(LaneRoute):
         u, v = self.unit[i:j].T
         h = other['pose']['yaw']
         a, b = cos(h), sin(h)
+        hit = self.footprints_overlap(dx, dy, u, v, a, b, box)
+        found = np.flatnonzero(hit)
+        if not len(found):
+            return float('inf')
+        return self.samples[i + found[0]] - s
+
+    def footprints_overlap(self, dx, dy, u, v, a, b, box):
         dot, cross = np.abs(a * u + b * v), np.abs(a * v - b * u)
         front, side = self.length * 0.5 + 0.32, self.width * 0.5 + 0.19
         x, y = box['length'] * 0.5, box['width'] * 0.5
-        hit = (
+        return (
             (np.abs(dx * u + dy * v) <= front + x * dot + y * cross)
             & (np.abs(dx * v - dy * u) <= side + y * dot + x * cross)
             & (np.abs(dx * a + dy * b) <= x + front * dot + side * cross)
             & (np.abs(dx * b - dy * a) <= y + side * dot + front * cross)
         )
-        found = np.flatnonzero(hit)
-        if not len(found):
+
+    def crossing_speed(self, other, x, y, speed, yaw, s, box):
+        """Yield before the nose sweeps through an occupied crossing.
+
+        Crossing traffic may not be in the forward lane yet. Compare both
+        vehicles at the same future instants. A bus body turns later than
+        its path tangent because the rear axle follows the curve.
+        """
+        if other['speed'] < 0.55:
             return float('inf')
-        return self.samples[i + found[0]] - s
+        h = other['pose']['yaw']
+        if abs(sin(h - yaw)) < 0.32:
+            return float('inf')
+        ox, oy = xy(other['pose']['position'])
+        vx, vy = xy(other['linear_velocity'])
+        if (ox - x) * vx + (oy - y) * vy > 0.0:
+            return float('inf')
+        times = np.arange(0.1, min(3.3, 1.5 + speed / 3.5), 0.1)
+        # A stopped driver should still check the first few metres of
+        # a restart. Do not assume a crawling vehicle is already at speed.
+        d = times * speed + np.minimum(0.85 * times**2, max(0., 3.0 - speed) * times)
+        at = s + d
+        tail = at - 0.5 * self.wheelbase
+        # Restrict interpolation to the swept section, even on very long routes.
+        lo, hi = np.searchsorted(self.samples, [min(s, tail[0]), at[-1]])
+        window = slice(max(0, lo - 1), hi + 1)
+        samples = self.samples[window]
+        road_x, road_y = self.coords[window].T
+        residual = np.maximum(0., 1. - d / max(1., self.wheelbase))
+        px = np.interp(at, samples, road_x) + residual * (x - np.interp(s, samples, road_x))
+        py = np.interp(at, samples, road_y) + residual * (y - np.interp(s, samples, road_y))
+        u = np.interp(tail, samples, self.unit[window, 0])
+        v = np.interp(tail, samples, self.unit[window, 1])
+        u = u + residual * (cos(yaw) - u)
+        v = v + residual * (sin(yaw) - v)
+        norm = np.maximum(np.hypot(u, v), 1e-6)
+        hit = self.footprints_overlap(
+            px - ox - vx * times, py - oy - vy * times, u / norm, v / norm, cos(h), sin(h), box
+        )
+        if not hit.any():
+            return float('inf')
+        i = int(np.argmax(hit))
+        # Preserve a braking reserve before the first predicted contact.
+        return max(0., (d[i] - 1.25) / (times[i] + 0.75))
 
     def merge_speed(self, other, s, v, yaw, dx, dy, box):
         """Look over the shoulder before entering an adjacent lane.
@@ -325,6 +372,10 @@ class ControlledPath(LaneRoute):
             dx, dy = ox - x, oy - y
             gap = dx * u + dy * w
             car = other['kind'].endswith('Vehicle')
+            if car and 0 < gap < 32 and abs(dx * w - dy * u) < 26:
+                rectangle = other['footprint'].get('Rectangle')
+                if rectangle:
+                    speed = min(speed, self.crossing_speed(other, x, y, v, yaw, s, rectangle))
             if merging and car and -21 < gap < 39 and abs(dx * w - dy * u) < 8:
                 rectangle = other['footprint'].get('Rectangle')
                 if rectangle:

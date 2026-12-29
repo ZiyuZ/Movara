@@ -1,0 +1,74 @@
+"""Controller regressions. Run with python -m unittest discover -s scripts."""
+
+import unittest
+from math import cos, pi, sin
+
+from drive_route import ControlledPath, RouteRules
+
+
+def bus(points):
+    road = {
+        "key": {"road_id": "1", "lane_id": -1},
+        "kind": "driving",
+        "is_junction_lane": False,
+        "travel_path": [{"x": x, "y": y} for x, y in points],
+    }
+    view = {"signals": [], "road_surfaces": [road]}
+    path = ControlledPath(view, "1:-1", [], RouteRules(speed=5.0))
+    path.length, path.width, path.wheelbase = 10.49, 2.55, 5.7
+    path.entity = 1
+    return path
+
+
+def van(x, y, z=0, yaw=0, speed=4.167):
+    return {
+        "id": 2,
+        "kind": "Vehicle",
+        "pose": {"position": {"x": x, "y": y, "z": z}, "yaw": yaw},
+        "speed": speed,
+        "linear_velocity": {"x": cos(yaw) * speed, "y": sin(yaw) * speed},
+        "footprint": {"Rectangle": {"length": 5.22, "width": 1.88}},
+    }
+
+
+class CrossingTests(unittest.TestCase):
+    def setUp(self):
+        self.path = bus([(0, -15), (0, 60)])
+
+    def allowed(self, other, speed=5):
+        return self.path.controls(0, 0, 0, speed, pi / 2, 15, [other])[2]
+
+    def test_brakes_before_vehicle_enters_our_lane(self):
+        self.assertLess(self.allowed(van(-8, 11)), 4)
+        self.assertLess(self.allowed(van(8, 11, yaw=pi)), 4)
+        self.assertLess(self.allowed(van(-7, 6), speed=0), 1)
+
+    def test_only_simultaneous_overlap_counts(self):
+        for vehicle in [
+            van(8, 11),
+            van(-8, 11, z=6),
+            van(-8, 30),
+            van(-8, 11, yaw=pi / 2),
+            van(-8, 11, speed=0),
+        ]:
+            with self.subTest(vehicle=vehicle):
+                self.assertEqual(self.allowed(vehicle), 5)
+        self.assertEqual(self.allowed(van(0, 8, yaw=pi / 2, speed=0)), 0)
+
+    def test_outer_front_of_bus_turning_right(self):
+        arc = [
+            (12 * (1 - cos(i * pi / 120)), 12 * sin(i * pi / 120)) for i in range(61)
+        ]
+        path = bus([(0, -15), *arc, (60, 12)])
+
+        # The van stays on the far side of the receiving road. The overhang
+        # still occupies its lane as the rear wheels round the corner.
+        def speed(x, y):
+            return path.controls(0.25, 2.5, 0, 3.35, 1.47, 17.5, [van(x, y)])[2]
+
+        self.assertLess(speed(-5, 15.5), 3.35)
+        self.assertGreater(speed(-5, 19), 3.35)
+
+
+if __name__ == "__main__":
+    unittest.main()
