@@ -93,6 +93,15 @@ run-server-watch *args:
 run-server *args:
     cargo server "$@"
 
+# Serve a production build and the API in one process on one loopback port.
+[positional-arguments]
+preview port="8765":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    (cd app && bun install --frozen-lockfile && VITE_SERVER_URL='' bun run vite build --outDir ../.cache/preview-web --emptyOutDir)
+    cargo build --locked --release --bin movara-server
+    exec "${CARGO_TARGET_DIR:-.cache/target}/release/movara-server" --listen "127.0.0.1:$1" --web-dir .cache/preview-web
+
 check-wasm:
     cargo build --locked --target wasm32-unknown-unknown -p movara-core -p movara-scene -p movara-wasm --lib
 

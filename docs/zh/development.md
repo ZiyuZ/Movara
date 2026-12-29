@@ -12,6 +12,12 @@
 
 在 Linux 原生文件系统中使用 Bash、Rust stable（2024 edition）、C 链接器、just、uv 和 Python 3.14 或更新版本。检查代码需要 rustfmt 与 Clippy。文档维护使用 rumdl 和 Bun。[工作台](workbench.md)优先在 Windows 浏览器中联调。目标模块与接口见[平台架构](platform.md)。
 
+### 单进程预览
+
+运行 `just preview` 后打开 [本地工作台](http://127.0.0.1:8765/)。也可以用 `just preview 5299` 指定端口。构建完成后只有一个服务进程，网页、API、WebSocket 和命令行客户端共用同一端口。用 Ctrl+C 停止预览。代码修改后重新运行此命令。
+
+已有前端产物时可直接运行 `movara-server --web-dir .cache/preview-web`。前端构建时将 `VITE_SERVER_URL` 留空，浏览器会使用当前页面的源。该目录中的文件都可以通过 HTTP 访问，请只指定用于发布的网页目录。工程和本地资源保存在该目录外。
+
 ### 控制编译缓存
 
 在仓库根目录执行一次 `just setup-cache`，为当前工作区启用 [cargo-autoprune](https://docs.rs/crate/cargo-autoprune/0.1.2)。之后直接运行 Cargo 或使用 `just` 都会生效。工具在编译结束后按需清理过时产物，每个构建目录的容量目标为 4 GiB。本机开发、浏览器目标和发布构建分别计量。可用 `du -sh .cache/target` 查看总占用。
