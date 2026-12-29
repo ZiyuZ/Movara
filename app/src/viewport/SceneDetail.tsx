@@ -8,8 +8,9 @@ import type { StreetVisibility } from './streetVisibility'
 import i18n from 'i18next'
 import { notify } from '@/store/notices'
 import { tileProgress } from '@/store/background'
+import { readModel } from '@/api/modelFiles'
 import { load, release } from './models'
-import { tilePool, type SceneTile } from './sceneTiles'
+import { tilePool, tileReader, type SceneTile } from './sceneTiles'
 import { weatherSurfaces } from './weather'
 import { spatialIndex } from './streetTriangles'
 
@@ -94,7 +95,11 @@ export function SceneDetail({
         }
         const live = tilePool(
             tiles,
-            async (path, signal) => (await load(path, signal)).scene,
+            tileReader(
+                readModel,
+                async (path, signal, bytes) => (await load(path, signal, bytes)).scene,
+                24 * 1024 * 1024,
+            ),
             (model) => {
                 parent.add(model)
                 let detail = prepared.get(model)

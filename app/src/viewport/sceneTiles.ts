@@ -29,6 +29,43 @@ export function sceneTiles(path: string, entries: unknown): SceneTile[] {
     return tiles
 }
 
+// One reader per mounted scene. Retain the original GLB after the much larger
+// decoded model is evicted. GLTFLoader transfers slices, never this buffer.
+export function tileReader<T>(
+    read: (path: string, signal: AbortSignal) => Promise<ArrayBuffer>,
+    decode: (path: string, signal: AbortSignal, bytes: ArrayBuffer) => Promise<T>,
+    maxBytes: number,
+) {
+    const files = new Map<string, ArrayBuffer>()
+    let retained = 0
+    function forget(path: string) {
+        retained -= files.get(path)?.byteLength ?? 0
+        files.delete(path)
+    }
+    return async (path: string, signal: AbortSignal) => {
+        signal.throwIfAborted()
+        const bytes = files.get(path) ?? (await read(path, signal))
+        if (bytes.byteLength && bytes.byteLength <= maxBytes) {
+            forget(path)
+            files.set(path, bytes)
+            retained += bytes.byteLength
+            for (const key of files.keys()) {
+                if (retained <= maxBytes) break
+                forget(key)
+            }
+        }
+        signal.throwIfAborted()
+        try {
+            return await decode(path, signal, bytes)
+        } catch (error) {
+            // Camera motion can cancel parsing of a valid file. A genuine
+            // decoding failure must allow a corrected file to be read again.
+            if (!signal.aborted && files.get(path) === bytes) forget(path)
+            throw error
+        }
+    }
+}
+
 // Keep a wider release radius to avoid reloading on every boundary crossing.
 // The base scene stays visible even while streaming, offline or zoomed out.
 export function tilePool<T>(
