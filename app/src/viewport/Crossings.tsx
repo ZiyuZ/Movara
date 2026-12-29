@@ -66,9 +66,10 @@ export function walkColor(l: ReturnType<typeof crossingLamps>[number], snap?: Li
 }
 // Integrate each pixel's footprint along the strip, converging to mean coverage at distance.
 const Basic = extend(MeshBasicNodeMaterial)
-const v = attribute('station', 'float').sub(0.15).div(0.95)
+// GB 5768.3-2009 §4.9.3. Use a 40 cm stripe and 60 cm clear interval.
+const v = attribute('station', 'float').sub(0.30)
 const w = fwidth(v).max(0.001)
-const integral = (x: typeof v) => x.floor().mul(0.5263).add(x.fract().min(0.5263))
+const integral = (x: typeof v) => x.floor().mul(0.4).add(x.fract().min(0.4))
 const coverage = integral(v.add(w.mul(0.5)))
     .sub(integral(v.sub(w.mul(0.5))))
     .div(w)

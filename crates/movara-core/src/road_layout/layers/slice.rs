@@ -25,7 +25,10 @@ fn strokes(lines: &[RoadMarkLine], start: f64, end: f64) -> Vec<RoadMarkLine> {
     for source in lines {
         let mut line = source.clone();
         let cycle = line.length + line.space;
-        if !line.explicit && cycle > 0. && line.s_offset < start {
+        if !line.explicit && line.space == 0. {
+            // A continuous stripe has no gap. It can resume at the cut.
+            line.s_offset = line.s_offset.max(start);
+        } else if !line.explicit && cycle > 0. && line.s_offset < start {
             line.s_offset += ((start - line.s_offset) / cycle).floor() * cycle;
             // Retain the tail of a dash interrupted by the cut, then restart
             // the repeating pattern at the next complete dash.
@@ -61,23 +64,44 @@ fn strokes(lines: &[RoadMarkLine], start: f64, end: f64) -> Vec<RoadMarkLine> {
     result
 }
 
-fn markings(marks: &[RoadMarkSpec], start: f64, end: f64) -> Vec<RoadMarkSpec> {
-    let mut result = Vec::new();
-    for (index, mark) in marks.iter().enumerate() {
-        let from = start.max(mark.s_offset);
-        let to = marks.get(index + 1).map_or(end, |m| end.min(m.s_offset));
-        if to <= from {
-            continue;
+impl RoadMarkSpec {
+    /// Preserve the paint in [start, end), expressed in the original
+    /// lane section's stations. A cut may lie inside a dash, inside a
+    /// gap, or before the first stroke of a compound marking.
+    pub fn clipped(&self, start: f64, end: f64) -> Self {
+        let (lo, hi) = (start - self.s_offset, end - self.s_offset);
+        let mut mark = Self {
+            s_offset: start,
+            sway: polynomials(&self.sway, lo, hi),
+            lines: strokes(&self.lines, lo, hi),
+            ..self.clone()
+        };
+        if !self.lines.is_empty() && !mark.lines.iter().any(|l| !l.explicit) {
+            // A type without repeating lines cannot round-trip. A piece
+            // entirely between strokes must not gain fallback paint.
+            mark.type_name = None;
+            mark.type_width = None;
+            if mark.lines.is_empty() {
+                mark.kind = "none".into();
+            }
         }
-        let (lo, hi) = (from - mark.s_offset, to - mark.s_offset);
-        result.push(RoadMarkSpec {
-            s_offset: from - start,
-            sway: polynomials(&mark.sway, lo, hi),
-            lines: strokes(&mark.lines, lo, hi),
-            ..mark.clone()
-        });
+        mark
     }
-    result
+
+    /// Slice the ordered roadMark records and rebase them to a new lane section.
+    pub fn clip_profile(marks: &[Self], start: f64, end: f64) -> Vec<Self> {
+        let mut result = Vec::new();
+        for (index, mark) in marks.iter().enumerate() {
+            let from = start.max(mark.s_offset);
+            let to = marks.get(index + 1).map_or(end, |m| end.min(m.s_offset));
+            if to > from {
+                let mut local = mark.clipped(from, to);
+                local.s_offset -= start;
+                result.push(local);
+            }
+        }
+        result
+    }
 }
 
 pub(super) fn lane(
@@ -100,7 +124,7 @@ pub(super) fn lane(
     let (lo, hi) = (start - section.s, end - section.s);
     out.properties.clip(lo, hi);
     out.widths = polynomials(&lane.widths, lo, hi);
-    out.road_marks = markings(&lane.road_marks, lo, hi);
+    out.road_marks = RoadMarkSpec::clip_profile(&lane.road_marks, lo, hi);
     let index = lane
         .speeds
         .partition_point(|v| v.s_offset <= lo)

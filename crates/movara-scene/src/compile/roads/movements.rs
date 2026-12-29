@@ -351,8 +351,10 @@ pub(super) fn connect(
                 side[id.unsigned_abs() as usize - 1].widths[0].a
             };
             connector_width(&mut link, width(from, src), width(to, dst))?;
+            guides::bicycle(from, src, &mut link);
             record_connection(junction, out, from, src, link);
         }
+        let mut turns = guides::Turns::default();
         let incoming = section::counts(&roads[a.road])[usize::from(a.inbound > 0)];
         for rank in 1..=incoming as i32 {
             let src = a.inbound * rank;
@@ -492,6 +494,9 @@ pub(super) fn connect(
                         link.lane_sections[0].right[0].lane_type = "restricted".into();
                     } else {
                         allowed[slot] = true;
+                        if !straight && left && !a.source.roundabout && !b.source.roundabout {
+                            turns.add(from, to, b.road, src, dst, link);
+                        }
                     }
                     if straight {
                         let section = &from.lane_sections[0];

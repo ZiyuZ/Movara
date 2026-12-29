@@ -42,8 +42,11 @@ export function edges(line: Vec3[], width: number, shift = 0) {
 // Collapse repeated translations after computing both edges. This retains
 // the normals on either side of a corner and every change of grade, bank or
 // width. Keep short triangles near the camera for depth precision.
-export function compactStrip(a: Vec3[], b: Vec3[], axis = a): [Vec3[], Vec3[], Vec3[]] {
-    if (a.length < 3 || b.length !== a.length || axis.length !== a.length) return [a, b, axis]
+export function compactStrip(
+    a: Vec3[], b: Vec3[], axis = a, roadS?: number[],
+): [Vec3[], Vec3[], Vec3[], number[]?] {
+    if (roadS?.length !== axis.length) roadS = undefined
+    if (a.length < 3 || b.length !== a.length || axis.length !== a.length) return [a, b, axis, roadS]
     const kept = [0]
     let start = 0
     let dx = 0, dy = 0, dz = 0
@@ -60,6 +63,7 @@ export function compactStrip(a: Vec3[], b: Vec3[], axis = a): [Vec3[], Vec3[], V
         const span = i + 1 - start
         if (
             span <= 32 &&
+            (!roadS || Math.abs(roadS[i + 1] + roadS[i - 1] - 2 * roadS[i]) < 1e-8) &&
             span * span * (dx * dx + dy * dy + dz * dz) <= 16 * 16 &&
             matches(a[i], a[i + 1]) &&
             matches(b[i - 1], b[i]) && matches(b[i], b[i + 1]) &&
@@ -69,9 +73,9 @@ export function compactStrip(a: Vec3[], b: Vec3[], axis = a): [Vec3[], Vec3[], V
         start = i
     }
     kept.push(a.length - 1)
-    if (kept.length === a.length) return [a, b, axis]
+    if (kept.length === a.length) return [a, b, axis, roadS]
     const left = kept.map(i => a[i])
-    return [left, kept.map(i => b[i]), axis === a ? left : kept.map(i => axis[i])]
+    return [left, kept.map(i => b[i]), axis === a ? left : kept.map(i => axis[i]), roadS && kept.map(i => roadS[i])]
 }
 
 // Bake independent triangles in one local coordinate system. Sharp curb edges keep flat normals.
@@ -257,14 +261,19 @@ class Batch {
         start = 0,
         shift = 0,
         once = false,
+        reference?: number[],
     ) {
         if (line.length < 2 || on <= 0) return
-        const [a, b, stations] = compactStrip(...edges(line, width, shift), line)
+        const [a, b, stations, roadS] = compactStrip(...edges(line, width, shift), line, reference)
         let station = 0
         for (let i = 1; i < stations.length; i++) {
             const p = stations[i - 1],
                 q = stations[i]
-            const length = Math.hypot(q.x - p.x, q.y - p.y, q.z - p.z)
+            // A lane border on a curve can be substantially shorter than
+            // the reference line. OpenDRIVE patterns are measured along s.
+            const length = roadS
+                ? roadS[i] - roadS[i - 1]
+                : Math.hypot(q.x - p.x, q.y - p.y, q.z - p.z)
             if (length < 1e-6) continue
             const end = station + length
             const at = (side: Vec3[], s: number) => {
@@ -315,6 +324,7 @@ class Batch {
                     l.s_offset,
                     l.t_offset,
                     l.explicit,
+                    m.stations,
                 )
         } else {
             const kinds = m.kind.split(' ')

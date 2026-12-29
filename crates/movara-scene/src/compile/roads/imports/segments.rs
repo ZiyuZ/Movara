@@ -84,23 +84,14 @@ pub(crate) fn segment(
             clip_transitions(side, start, end)?;
         }
     }
-    if source.auto_junctions {
-        for l in section
-            .center
-            .iter_mut()
-            .chain(&mut section.left)
-            .chain(&mut section.right)
-        {
-            let marks = &mut l.road_marks;
-            let first = marks
-                .partition_point(|m| m.s_offset <= start)
-                .saturating_sub(1);
-            marks.drain(..first);
-            marks.retain(|m| m.s_offset < end);
-            for m in marks {
-                m.s_offset = (m.s_offset - start).max(0.);
-            }
-        }
+    for lane in section
+        .center
+        .iter_mut()
+        .chain(&mut section.left)
+        .chain(&mut section.right)
+    {
+        lane.road_marks =
+            movara_core::road_layout::RoadMarkSpec::clip_profile(&lane.road_marks, start, end);
     }
     for l in section.left.iter_mut().chain(&mut section.right) {
         {
@@ -256,14 +247,16 @@ pub(in crate::compile::roads) fn trim_dividers(road: &mut AuthoredRoad, first_ob
             .collect::<Vec<_>>();
         stations.sort_by(f64::total_cmp);
         stations.dedup();
-        for at in stations {
+        stations.push(road.spec.length);
+        for pair in stations.windows(2) {
+            let (at, end) = (pair[0], pair[1]);
             if at >= road.spec.length - 1e-8 {
                 continue;
             }
             let Some(i) = source.partition_point(|m| m.s_offset <= at).checked_sub(1) else {
                 continue;
             };
-            let mut mark = imports::paint_from(source[i].clone(), at);
+            let mut mark = source[i].clipped(at, end);
             if gaps.iter().any(|&(a, b)| a <= at && at < b) {
                 if marks.is_empty() || marks.last().is_some_and(|m| m.kind == "none") {
                     continue;

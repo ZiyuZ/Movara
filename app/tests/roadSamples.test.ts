@@ -5,6 +5,22 @@ import type { NetworkView, Vec3 } from '../src/generated'
 
 const straight = (y: number) => Array.from({ length: 33 }, (_, x) => ({ x, y, z: 0.02 * x }))
 
+test('an inner junction guide keeps the reference station pattern across offset changes', () => {
+    const polyline = Array.from({ length: 9 }, (_, x) => ({ x, y: 0, z: 0 }))
+    const draw = (stations: number[]) =>
+        surfaces({
+            pavement_marks: [], sidewalks: [], road_surfaces: [],
+            road_markings: [{
+                polyline, stations, width: 0.15, color: 'yellow', kind: 'broken',
+                lines: [{ length: 2, space: 2, width: 0.15, s_offset: 0, t_offset: 0 }],
+            }],
+        } as unknown as NetworkView, new Vector3())[1].positions
+    const endpoints = (stations: number[]) =>
+        [...new Set(draw(stations).filter((_, i) => i % 3 === 0))].sort((a, b) => a - b)
+    expect(endpoints(polyline.map(p => 99 + 2 * p.x))).toEqual([0, 1, 2, 3, 4, 5, 6, 7])
+    expect(endpoints([0, 1, 2, 3, 4, 6, 8, 10, 12])).toEqual([0, 2, 4, 5, 6, 7])
+})
+
 test('the cycle shoulder and gutter share a seam and taper together without extra paint', () => {
     const inner = straight(0)
     const outer = straight(1.8).map(p => p.x < 4 ? { ...p, y: 1.8 * p.x / 4 } : p)

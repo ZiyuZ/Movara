@@ -8,7 +8,6 @@ use crate::model::AuthoredLane;
 use super::*;
 pub(super) use links::apply;
 pub use links::{ImportedMovement, imported_movements};
-use movara_core::road_layout::RoadMarkSpec;
 pub(crate) use segments::segment;
 pub(super) use segments::{attach, check_approach_space, clipped, trim_dividers};
 use std::collections::BTreeMap;
@@ -148,42 +147,6 @@ pub(super) fn check_clear(r: &AuthoredRoad, reserved: &[(f64, f64)]) -> Result<(
     Ok(())
 }
 
-// Translate the active paint record to a new origin without restarting its
-// dash cycle. Explicit strokes retain only their remaining painted length.
-pub(super) fn paint_from(mut mark: RoadMarkSpec, at: f64) -> RoadMarkSpec {
-    let d = at - mark.s_offset;
-    mark.s_offset = at;
-    if d <= 0. {
-        return mark;
-    }
-    mark.lines.retain_mut(|l| {
-        l.s_offset -= d;
-        if l.s_offset < 0. && !l.explicit && l.space == 0. {
-            // A continuous offset line resumes immediately after the cut.
-            l.s_offset = 0.;
-        } else if l.s_offset < 0. && !l.explicit && l.length + l.space > 0. {
-            l.s_offset = -(-l.s_offset).rem_euclid(l.length + l.space);
-        }
-        if l.explicit && l.s_offset < 0. {
-            l.length += l.s_offset;
-            l.s_offset = 0.;
-            return l.length > 0.;
-        }
-        true
-    });
-    let first = mark.sway.partition_point(|p| p.s0 <= d).saturating_sub(1);
-    mark.sway.drain(..first);
-    for p in &mut mark.sway {
-        if p.s0 < d {
-            p.a = p.eval(d);
-            p.b = p.deriv(d);
-            p.c += 3. * p.d * (d - p.s0);
-        }
-        p.s0 = (p.s0 - d).max(0.);
-    }
-    mark
-}
-
 pub(super) fn slice(part: &mut AuthoredRoad, start: f64, end: f64, source: &AuthoredRoad) {
     let index = section::index_at(source, start);
     let origin = source.lane_sections[index].s;
@@ -229,19 +192,6 @@ pub(super) fn slice(part: &mut AuthoredRoad, start: f64, end: f64, source: &Auth
         }
         if end < limit {
             l.successors = Default::default();
-        }
-        let (start, end) = (start - origin, end - origin);
-        let first = l
-            .road_marks
-            .partition_point(|m| m.s_offset <= start)
-            .saturating_sub(1);
-        l.road_marks.drain(..first);
-        l.road_marks.retain(|m| m.s_offset < end);
-        for m in &mut l.road_marks {
-            if m.s_offset < start {
-                *m = paint_from(m.clone(), start);
-            }
-            m.s_offset -= start;
         }
     }
 }

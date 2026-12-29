@@ -3,6 +3,7 @@ mod axis;
 mod connectors;
 #[cfg(test)]
 mod divided_tests;
+mod guides;
 mod identity;
 mod imports;
 mod intersection;
