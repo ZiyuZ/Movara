@@ -25,6 +25,7 @@ cargo run --release --locked -p movara-runtime --example driving_metrics -- asse
 | `emergency_episodes`、`hard_braking_episodes` | 分别统计连续的紧急制动请求和实际减速度超过 4.5 m/s² 的片段。后者是回归筛选阈值。 |
 | `hard_braking_onsets` | 每个强制动片段只记起始一步。按 `cause` 确定制动原因，`stop` 是当时最近的停车目标。例如，一辆跟车制动的车也可能看到远处的红灯。 |
 | `brake_limit_exceedances` | 逐步记录原生车辆实际减速度超过该步物理制动上限的情况，同一制动片段可能有多条记录。车道、路口与信号相位取步末状态，驾驶员的观察时刻见 `step.native_driver.observation_time_s`。 |
+| `signal_crossings` | 在步初红灯或黄灯时，沿接触结算后的实际路径检查车头是否跨越停止线。若连续以信号灯为停车目标，`signal_approach` 给出首次以该灯为目标时的车速、立即全力制动的预计距离和到线的实际行程。离场后不在步末车辆表的车辆不计入这项采样。 |
 | `ego_trace` | 在命令末尾加 `--trace-ego` 后，记录初始主车从零时刻开始每 0.2 秒的位置、车速、该步加速度、换道与开门状态。没有主车时返回空数组。到达时刻以 `ego_arrival_s` 为准。 |
 | `peak_jerk_mps3`、`peak_jerk_event` | 同一车辆连续两步的纵向加速度差绝对值除以步长，包含紧急制动和刹停。峰值事件列出车辆、车道、时刻、前后两步的加速度和生效约束。 |
 | `closest_observation` | 记录最小感知纵向间距及该步末的两车速度、OpenDRIVE 车道、中心平面距离和车身平面重叠检查。轨迹投影和观测延迟都会影响间距。前车已离场等情况下无法复核的字段为 `null`。 |
@@ -33,6 +34,8 @@ cargo run --release --locked -p movara-runtime --example driving_metrics -- asse
 | `arrivals`、`ego_arrival_s` | 仅统计有出行任务且实际产生到达事件的车辆。主车没有到达事件时可查看 `initial_ego_at_end`。 |
 
 用最后一条命令检查路口停车。先比较 `step.start_speed`、`step.requested_speed` 和 `end_speed_mps`。如果步末速度骤降，检查 `step.path_limited_m` 与 `step.swept_clipped_m`，分别核对沿路行程限制和碰撞检测对位移的影响。结合 `immobilizing_contact` 和停车原因复核是否发生碰撞。正常的紧急制动也可能超过 4.5 m/s²，仍在车辆制动能力内时不会进入 `brake_limit_exceedances`。
+
+对越线记录比较 `signal_approach.distance_m` 和 `minimum_braking_m`。前者更小时，按当步附着与建压状态，立即请求紧急制动也会越线。复核时还需检查信号是否可见、驾驶员反应时间和后续冲突。灯色切换瞬间应以步初信号为准，步末相位仅供定位。单步观测无法覆盖所有车辆与所有时刻。
 
 比较两版车流时固定工程、方案、种子、时长和步长。同时报告到达数、接触、换道完成数和峰值车辆数。对行人、骑行者及突发障碍的避险要复核停车距离和路权。单纯减少强制动次数可能掩盖避让不足或通行量下降。
 
