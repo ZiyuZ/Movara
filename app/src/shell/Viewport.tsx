@@ -116,48 +116,41 @@ function LoadingProgress() {
         stream?.phase === 'Packaging project' || stream?.phase === 'Downloading package'
             ? stream
             : waiting
-              ? {
-                    phase: waiting.phase,
-                    total: 100,
-                    loaded: { requested: 15, rendering: 55, submitted: 85 }[waiting.stage],
-                }
+              ? { phase: waiting.phase, total: 0, loaded: 0 }
               : loading.owner
                 ? loading
                 : stream
     if (!task) return null
     const { phase, loaded, total } = task
+    const measurable = total > 1 && loaded < total
     const detail =
         phase === 'Downloading package'
             ? downloadSize(loaded, total)
             : task === loading && downloads.pending
               ? downloadSize(downloads.received, downloads.total)
-              : !waiting && total > 1
+              : total > 1
                 ? loaded + ' / ' + total
                 : ''
     return (
         <div
             className="background-progress pointer-events-none w-full overflow-hidden rounded-sm border bg-background/90 shadow-sm text-[11px] tabular-nums text-foreground"
-            role="progressbar"
+            role={measurable ? 'progressbar' : 'status'}
             aria-label={t(phase)}
-            aria-valuenow={total ? loaded : undefined}
-            aria-valuemax={total || undefined}
+            aria-valuenow={measurable ? loaded : undefined}
+            aria-valuemax={measurable ? total : undefined}
         >
             <div className="flex items-center justify-between gap-1 px-2 py-1">
                 <span className="truncate">{t(phase)}</span>
                 {detail && <span className="shrink-0 text-muted-foreground">{detail}</span>}
             </div>
-            <div className="h-0.5 bg-muted">
-                <div
-                    className={
-                        total
-                            ? 'h-full origin-left bg-primary transition-transform'
-                            : 'package-progress h-full w-1/3 bg-primary'
-                    }
-                    style={
-                        total ? { transform: `scaleX(${Math.min(loaded / total, 1)})` } : undefined
-                    }
-                />
-            </div>
+            {measurable && (
+                <div className="h-0.5 bg-muted">
+                    <div
+                        className="h-full origin-left bg-primary transition-transform"
+                        style={{ transform: `scaleX(${loaded / total})` }}
+                    />
+                </div>
+            )}
         </div>
     )
 }
@@ -359,7 +352,7 @@ function CameraMenu({ items, label, icon }: {
     return (
         <DropdownMenu>
             <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="xs" aria-label={label}>
+                <Button variant="ghost" size="xs" aria-label={label} title={label}>
                     {icon}
                     <span className="hidden sm:inline">{label}</span>
                 </Button>
@@ -427,7 +420,6 @@ function ViewTools({
                     {t('Fly keys')}
                 </span>
             )}
-            {sequence && <CameraPlayer sequence={sequence} />}
             <div className="view-tools">
                 <Hint label={t('Reset north')}>
                     <Button
@@ -508,6 +500,7 @@ function ViewTools({
                 {!follow && !!scripts?.length && (
                     <CameraMenu items={scripts} label={t('Camera sequences')} icon={<Clapperboard />} />
                 )}
+                {sequence && <CameraPlayer key={sequence.name} sequence={sequence} />}
                 {!follow && !!views?.length && (
                     <CameraMenu items={views} label={t('Camera views')} icon={<Camera />} />
                 )}

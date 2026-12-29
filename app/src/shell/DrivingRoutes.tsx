@@ -43,6 +43,7 @@ export function DrivingRoutes({ data }: { data: WorkspaceData }) {
                     variant="ghost"
                     size="xs"
                     aria-label={t('Driving routes')}
+                    title={t('Driving routes')}
                     disabled={data.create.isPending}
                 >
                     <RouteIcon />

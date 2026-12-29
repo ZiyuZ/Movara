@@ -800,7 +800,6 @@ button.example:hover {
     pointer-events: none;
     transition: left var(--slide), right var(--slide), bottom var(--slide);
 }
-.camera-player,
 .view-tools,
 .drive-bar,
 .collision {
@@ -835,26 +834,63 @@ button.example:hover {
     height: 18px;
 }
 .camera-player {
-    position: absolute;
-    right: 0;
-    bottom: calc(100% + 8px);
-    width: min(384px, 100%);
-    padding: 5px 7px;
+    display: flex;
+    align-items: center;
+    max-width: 100%;
+    gap: 2px;
+    border-inline: 1px solid var(--border);
+    padding-inline: 4px;
+}
+.camera-player .shot-menu {
+    width: 152px;
+    justify-content: space-between;
+}
+.shot-time {
+    display: flex;
+    align-items: center;
     gap: 4px;
-    border-radius: 6px;
-    box-shadow: var(--overlay-shadow);
-    background: color-mix(in srgb, var(--popover) 97%, transparent);
+    margin-inline: 4px;
+    font: 11px var(--data-font);
+    color: var(--muted-foreground);
+    white-space: nowrap;
 }
-.camera-player input {
-    display: block;
-    width: 100%;
-    height: 13px;
-    accent-color: var(--primary);
-    cursor: pointer;
+.shot-time input {
+    height: 23px;
+    width: 56px;
+    font-size: 12px;
+    color: var(--foreground);
+    border-radius: 3px;
+    padding: 1px 5px;
+    text-align: right;
 }
-.camera-player svg {
-    width: 14px;
-    height: 14px;
+@container (max-width: 930px) {
+    .view-tools:has(.camera-player) > button[data-size="xs"] > span {
+        display: none;
+    }
+    .camera-player .shot-menu {
+        width: 132px;
+    }
+}
+@container (max-width: 700px) {
+    .view-tools:has(.camera-player) {
+        width: min(440px, 100%);
+    }
+    .camera-player {
+        order: 1;
+        flex-basis: 100%;
+        border-inline: none;
+        border-top: 1px solid var(--border);
+        padding: 3px 0 0;
+    }
+    .camera-player .shot-menu {
+        flex: 1;
+        min-width: 0;
+    }
+}
+@container (max-width: 365px) {
+    .shot-time > span {
+        display: none;
+    }
 }
 .map-scale {
     order: 1;
@@ -1737,7 +1773,7 @@ html[data-reveal='fade']::view-transition-old(workspace) {
     width: min(208px, 27%, calc(100% - var(--left) - var(--right) - 24px));
 }
 .background-progress {
-    animation: scene-fade 120ms 280ms ease-out reverse both;
+    animation: scene-fade 120ms 650ms ease-out reverse both;
 }
 @keyframes progress-pass {
     from { transform: translateX(-100%); }
