@@ -104,7 +104,8 @@ pub(super) struct Frame {
     pub hazards: Vec<RoadHazard>,
     pub crashes: Vec<u64>,
     pub ego: Option<Vehicle>,
-    red: BTreeSet<usize>,
+    // Last sighting, not the time of the most recent inference.
+    red: BTreeMap<usize, f64>,
     // Absolute times observed at visible countdown displays. Delayed
     // drivers receive the same readings through their normal sensor queue.
     green_until: BTreeMap<usize, f64>,
@@ -123,7 +124,23 @@ impl Frame {
     }
 
     pub fn red_or_yellow(&self, lane: &DirectedLane) -> bool {
-        self.red.contains(&lane.index)
+        self.red.contains_key(&lane.index)
+    }
+
+    fn remember_signal(&mut self, previous: &Self, i: usize, now: f64) {
+        // A bus or column can briefly hide the lamp as the queue advances.
+        // Continue the observed countdown on the driver's clock. Never read
+        // a hidden change of phase or refresh the original observation time.
+        const MEMORY_S: f64 = 0.8;
+        if let Some(&seen) = previous.red.get(&i)
+            && now - seen <= MEMORY_S
+        {
+            self.red.insert(i, seen);
+        } else if let Some(&end) = previous.green_until.get(&i)
+            && now - end <= MEMORY_S
+        {
+            self.green_until.insert(i, end);
+        }
     }
 
     pub(super) fn green_time(&self, lane: &DirectedLane, now: f64) -> Option<f64> {
@@ -517,6 +534,7 @@ impl Driver {
                 lane.left_adjacent_lane,
                 lane.right_adjacent_lane,
             ];
+            let previous = self.pending.back().unwrap_or(&self.frame);
             for i in lanes
                 .into_iter()
                 .flatten()
@@ -537,13 +555,14 @@ impl Driver {
                     .any(|&point| vision.can_observe(point, None))
                 {
                     if red_or_yellow(target, &world.signals.controller) {
-                        frame.red.insert(i);
+                        frame.red.insert(i, now);
                     } else if let Some(time) = world.signals.controller.displayed_green_s(target) {
                         frame.green_until.insert(i, now + time);
                     }
+                } else {
+                    frame.remember_signal(previous, i, now);
                 }
             }
-            let previous = self.pending.back().unwrap_or(&self.frame);
             frame.remember(previous, world, &vision)?;
             if config.reaction_delay_s <= 1e-9 && self.pending.is_empty() {
                 self.frame = Arc::new(frame);
@@ -741,4 +760,26 @@ impl World {
             })
             .unwrap_or_default())
     }
+}
+
+#[test]
+fn hidden_signal_expires_from_the_original_sighting_or_countdown() {
+    let mut frame = Frame::default();
+    frame.red.insert(1, 12.);
+    frame.green_until.insert(2, 13.);
+    let obscured = |prev: &Frame, time| {
+        let mut next = Frame::default();
+        for i in 1..=3 {
+            next.remember_signal(prev, i, time);
+        }
+        next
+    };
+    let brief = obscured(&frame, 12.55);
+    assert_eq!(brief.red, frame.red);
+    assert_eq!(brief.green_until, frame.green_until);
+    let longer = obscured(&brief, 13.1);
+    assert!(longer.red.is_empty());
+    assert_eq!(longer.green_until, frame.green_until);
+    let expired = obscured(&longer, 13.85);
+    assert!(expired.red.is_empty() && expired.green_until.is_empty());
 }

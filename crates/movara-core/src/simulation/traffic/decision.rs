@@ -4,6 +4,34 @@ use super::*;
 use crate::network::lane_permissions::MERGE_BUFFER_M;
 use crate::simulation::{braking::Motion, native::Driver};
 
+/// Estimate progress at normal launch power. Include a margin for reading the
+/// countdown and for queues that move off more slowly than a single car.
+pub(super) fn stopping_for_countdown(
+    left: f64,
+    distance: f64,
+    speed: f64,
+    cruise: f64,
+    acceleration: f64,
+    braking: f64,
+    dt: f64,
+) -> bool {
+    if distance <= 0. {
+        return false;
+    }
+    let t = (left - 0.8).max(0.);
+    let accel = 0.65 * acceleration;
+    let launch = t.min((cruise - speed).max(0.) / accel.max(1e-6));
+    let reach = speed * t + accel * launch * (t - 0.5 * launch);
+    if distance <= reach {
+        return false;
+    }
+    // Avoid reacting to the margin itself by emergency braking at the
+    // line if coasting will clear it before the displayed green ends.
+    let comfortable = speed * (0.35 + speed / (2. * braking.max(0.1)));
+    let coasting = speed.min(cruise) * (left - dt - 0.08);
+    !(distance < comfortable && coasting > distance + 0.35)
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct DecisionInputs<'a> {
     pub dt: f64,
@@ -449,29 +477,35 @@ impl World {
         let past_line = past_signal_line(overhang, original.speed * dt, aspect(lane, signals));
         let pass_signal =
             (rtor_permitted && model != TrafficModelPreset::CarlaTm) || rush_light || past_line;
-        let mut stop_line = if pass_signal { None } else { light_stop(lane) };
+        let approach_stop = |lane: &DirectedLane, offset: f64| {
+            light_stop(lane)
+                .or_else(|| {
+                    let left = view?.green_time(lane, self.scenario.event_time)?;
+                    let distance = offset + self.signal_line(lane, length) - station;
+                    stopping_for_countdown(
+                        left,
+                        distance,
+                        original.speed,
+                        cruise,
+                        parameters.max_accel,
+                        braking,
+                        dt,
+                    )
+                    .then(|| self.signal_stop(lane, length))
+                })
+                .map(|s| s + offset)
+        };
+        let mut stop_line = if pass_signal {
+            None
+        } else {
+            approach_stop(lane, 0.)
+        };
         let mut line_reason = StopReason::Signal;
-        if !pass_signal
-            && stop_line.is_none()
-            && let Some(left) = view.and_then(|v| v.green_time(lane, self.scenario.event_time))
-        {
-            // Read the display as an approaching driver. Do not speed up
-            // to beat the light. Allow a stopped queue to accelerate, and
-            // keep a small margin for reading and timing uncertainty.
-            let distance = self.signal_line(lane, length) - station;
-            let t = (left - 0.35).max(0.);
-            let accel = parameters.max_accel;
-            let launch = t.min((cruise - original.speed).max(0.) / accel.max(1e-6));
-            let reach = original.speed * t + accel * launch * (t - 0.5 * launch);
-            if distance > reach && distance > 0. {
-                stop_line = Some(self.signal_stop(lane, length));
-            }
-        }
         // Only react to a downstream signal observed by this driver.
         if view.is_some() && stop_line.is_none() {
             stop_line = self
                 .approach_sections(&vehicle)
-                .find_map(|(section, offset)| light_stop(section).map(|stop| offset + stop));
+                .find_map(|(section, offset)| approach_stop(section, offset));
         }
         if let Some(entry) = vehicle.carla_tm_queue_entry() {
             line_reason = StopReason::JunctionQueue;
