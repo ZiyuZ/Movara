@@ -1469,12 +1469,11 @@ impl World {
                 sweep_m,
                 steering_bias: 0.,
             };
-            if let Some(frame) = view {
-                if !change.plan_steering(self, vehicle, runout, yielding)?
-                    || self.pedestrian_blocks_change(vehicle, change, frame, params.max_accel)?
-                {
-                    return Ok(None);
-                }
+            if let Some(frame) = view
+                && (!change.plan_steering(self, vehicle, runout, yielding)?
+                    || self.pedestrian_blocks_change(vehicle, change, frame, params.max_accel)?)
+            {
+                return Ok(None);
             }
             vehicle.lc2013 = LaneChangeMemory::default();
             vehicle.lane_change = Some(change);
