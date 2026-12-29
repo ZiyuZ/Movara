@@ -4,6 +4,31 @@
 
 用[最小实验](prototype.md)复核工程和会话。科研行为对照使用 [SUMO](sumo.md) 和 [CARLA](carla_tm.md) 参考数据，分别报告通过量、等待、停车和放行。私有地图单独记录来源、版本和实际覆盖的工况。
 
+## 复核驾驶行为
+
+在仓库根目录运行以下命令。第一条输出标准驾驶员直路换道、分段限速、红灯停车、接管交还等测试结果。第二条在带信号灯的路网上检查六车排队。最后两条读取指定工程的交通方案并输出 JSON，适合比较同一输入在两次构建中的变化。
+
+```sh
+cargo test --locked -p movara-core --lib native_ -- --nocapture
+cargo test --locked -p movara-core --test native_driving -- --nocapture
+cargo run --release --locked -p movara-runtime --example driving_metrics -- assets/maps/HarborAvenue.movara.json 30
+cargo run --release --locked -p movara-runtime --example driving_metrics -- assets/maps/ConflictLab.movara.json 30 0
+```
+
+`driving_metrics` 直接读取本地工程，使用方案中的模型、初始车辆和随机种子，固定步长 0.05 秒。路径后的两个可选参数依次为整秒时长和从零开始的方案编号，默认运行当前方案 30 秒。运行时无需启动服务、重新导出工程或加载三维模型。
+
+| 字段 | 解读 |
+| --- | --- |
+| `native_braking` | 按生效约束统计减速度超过 0.1 m/s² 的累计车秒，并记录峰值所在的车辆和时刻。 |
+| `emergency_episodes`、`hard_braking_episodes` | 分别统计连续的紧急制动请求和实际减速度超过 4.5 m/s² 的片段。后者是回归筛选阈值。 |
+| `peak_jerk_mps3`、`peak_jerk_event` | 同一车辆连续两步的纵向加速度差绝对值除以步长，包含紧急制动和刹停。峰值事件列出车辆、车道、时刻、前后两步的加速度和生效约束。 |
+| `closest_observation` | 记录最小感知纵向间距及该步末的两车速度、OpenDRIVE 车道、中心平面距离和车身平面重叠检查。轨迹投影和观测延迟都会影响间距。前车已离场等情况下无法复核的字段为 `null`。 |
+| `impacts` | 统计本次运行新发生的动态接触。单步末的平面重叠检查只用于复核最小间距，连续碰撞检测还会考虑步内运动。 |
+| `lane_changes_started`、`lane_changes_completed` | 记录进入换道状态和进入目标车道的次数。统计结束时可能还有车正在换道。 |
+| `arrivals`、`ego_arrival_s` | 仅统计有出行任务且实际产生到达事件的车辆。主车没有到达事件时可查看 `initial_ego_at_end`。 |
+
+高模缓存与视点预取可在 `app` 目录运行 `bun test tests/vehicleDetail.test.ts tests/vehicleTemplates.test.ts`。在桌面端保持场景、视点和时刻相同，等首次预取结束再往返切换仿真与驾驶面板，核对重复资源请求和纹理解码次数。切换到新视点或超出闲置缓存容量时允许加载新的资源。
+
 ## 重构时如何确定预期结果
 
 从实验目的、原始输入和独立参考确定断言。先检查旧测试使用的地图、参数、单位、默认值与当前研究问题是否一致。旧接口、字段名和固定快照的差异用于定位变化。对过时的假设，更新用例和预期依据，保留原始样本与差异说明。
