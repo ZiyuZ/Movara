@@ -5,7 +5,7 @@ import { useBackground } from '@/store/background'
 import { downloadSize } from '@/lib/bytes'
 import { useDownloads } from '@/store/downloads'
 import { ProfileChart } from '@/road/ProfileChart'
-import { preparingView, useLoading, usePreparation } from '@/store/loading'
+import { phasePercent, preparingView, useLoading, usePreparation } from '@/store/loading'
 import { useTranslation } from 'react-i18next'
 import { diagnostic } from '@/i18n'
 import { Collision } from './Interventions'
@@ -548,77 +548,71 @@ function Preparation() {
             phase === 'Loading 3D assets' ||
             phase === 'Loading project model' ||
             phase === 'Building city layout')
-    const fraction = total ? Math.min(received / total, 1) : pending ? 0 : 1
+    if (!active || preparation.overview) return null
     const switching = !preparation.weather && preparation.switching
-    const percent = switching
-        ? switching === 'starting'
-            ? 8
-            : switching === 'presenting'
-              ? 95
-              : 32 + Math.floor(fraction * 48)
-        : preparation.weather && preparation.active
-          ? 83 + Math.floor(progress * 0.16)
-          : assets
-            ? 39 + Math.floor(fraction * 23)
-            : progress
+    // Transfer sizes and renderer callbacks are phase-specific. A new stage
+    // must never inherit the previous stage's percentage.
+    const percent = downloading
+        ? phasePercent(total > 0 ? received / total : undefined)
+        : switching
+          ? undefined
+          : progress
     const label = switching
         ? 'Switching graphics quality'
         : assets
-          ? fraction === 1
-              ? 'Processing materials'
-              : 'Downloading scene assets'
+          ? downloading
+              ? 'Downloading scene assets'
+              : 'Processing materials'
           : phase
     return (
-        <div
-            aria-hidden={!active}
-            className={`pointer-events-none absolute inset-0 z-20 grid place-items-center bg-background/20 transition-opacity duration-200 ${active ? 'opacity-100' : 'opacity-0'}`}
-        >
+        <div className="view-preparation pointer-events-none absolute inset-0 z-20 grid place-items-center bg-background/20">
             <div
                 role="status"
                 className="w-72 border bg-popover/95 px-4 py-3 text-xs font-medium shadow-sm"
             >
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                     {t(label)}
-                    <LoaderCircle
-                        className={
-                            active
-                                ? 'size-3 animate-spin text-muted-foreground'
-                                : 'size-3 text-muted-foreground'
-                        }
-                    />
+                    {percent === undefined ? (
+                        <LoaderCircle className="size-3 shrink-0 text-muted-foreground motion-safe:animate-spin" />
+                    ) : (
+                        <span className="tabular-nums text-muted-foreground">{percent}%</span>
+                    )}
                 </div>
-                <div className="mt-2 flex justify-between font-mono text-[11px] text-muted-foreground">
-                    <span>{downloading ? downloadSize(received, total) : ''}</span>
-                    <span>
-                        {t('Overall progress')} {percent}%
-                    </span>
-                </div>
-                <div className="mt-1 mb-2 h-1 overflow-hidden bg-muted">
+                {downloading && (
+                    <div className="mt-1 text-[11px] tabular-nums text-muted-foreground">
+                        {downloadSize(received, total)}
+                    </div>
+                )}
+                {percent !== undefined && (
                     <div
-                        className="h-full origin-left bg-primary transition-transform duration-200"
+                        className="mt-2 h-0.5 overflow-hidden bg-muted"
                         role="progressbar"
                         aria-label={t(label)}
                         aria-valuenow={percent}
-                        style={{ transform: `scaleX(${active ? percent / 100 : 1})` }}
-                    />
-                </div>
+                    >
+                        <div
+                            className="h-full origin-left bg-primary"
+                            style={{ transform: `scaleX(${percent / 100})` }}
+                        />
+                    </div>
+                )}
                 {waiting && (
                     <p className="mt-1 text-[11px] text-muted-foreground">
                         {t('Resume when ready')}
                     </p>
                 )}
-                {active && (
-                    <button
-                        className="pointer-events-auto mt-2 text-[11px] text-primary hover:underline"
-                        onClick={() =>
-                            preparation.weather
-                                ? usePreferences.setState({ enhancedWeather: false })
-                                : setProjection('2d')
-                        }
-                    >
-                        {preparation.weather ? t('Use standard weather') : t('Return to 2D')}
-                    </button>
-                )}
+                <Button
+                    className="pointer-events-auto mt-2"
+                    variant="outline"
+                    size="xs"
+                    onClick={() =>
+                        preparation.weather
+                            ? usePreferences.setState({ enhancedWeather: false })
+                            : setProjection('2d')
+                    }
+                >
+                    {preparation.weather ? t('Use standard weather') : t('Return to 2D')}
+                </Button>
             </div>
         </div>
     )

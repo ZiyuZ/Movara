@@ -39,22 +39,12 @@ function WeatherCompileProgress() {
     const weather = usePreparation((s) => s.weather)
     if (!weather) return null
     return (
-        <div className="setting-progress" role="status">
-            <div className="flex items-center justify-between text-[11px] text-muted-foreground">
-                <span>{t(weather.phase)}</span>
-                <span className="font-mono">{weather.progress}%</span>
-            </div>
-            <div
-                className="mt-1 h-0.5 overflow-hidden bg-muted"
-                role="progressbar"
-                aria-label={t(weather.phase)}
-                aria-valuenow={weather.progress}
-            >
-                <div
-                    className="h-full origin-left bg-primary transition-transform"
-                    style={{ transform: `scaleX(${weather.progress / 100})` }}
-                />
-            </div>
+        <div
+            className="setting-progress flex justify-between text-[11px] text-muted-foreground"
+            role="status"
+        >
+            <span>{t(weather.phase)}</span>
+            {weather.progress !== undefined && <span className="tabular-nums">{weather.progress}%</span>}
         </div>
     )
 }

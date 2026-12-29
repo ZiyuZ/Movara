@@ -8,7 +8,7 @@ import { usePlacement } from '@/events/placement'
 import { WalkOverlay, type WalkOverlayProps } from './WalkOverlay'
 import { i18n } from '@/i18n'
 import { notify } from '@/store/notices'
-import { startLoading, usePreparation } from '@/store/loading'
+import { reportPreparation, startLoading, usePreparation } from '@/store/loading'
 import { PCFShadowMap } from 'three'
 import { useBackend, usePreferences } from '@/store/preferences'
 import { WebGPURenderer } from 'three/webgpu'
@@ -199,7 +199,7 @@ function Network({
     const [warm, retain] = useState(false)
     const [presented, markPresented] = useState(false)
     const onReady = useCallback(() => {
-        usePreparation.setState({ phase: 'Rendering first frame', progress: 99 })
+        reportPreparation('Rendering first frame')
         retain(true)
     }, [])
     const ortho = useCamera((s) => s.view === 'ortho')
@@ -225,10 +225,7 @@ function Network({
     const requested = street || preload
     useLayoutEffect(() => {
         if (!requested || warm) return
-        usePreparation.setState({
-            phase: 'Loading street scene',
-            progress: 5,
-        })
+        reportPreparation('Loading street scene')
     }, [requested, warm])
     useLayoutEffect(() => {
         usePreparation.setState({ active: street && !presented })

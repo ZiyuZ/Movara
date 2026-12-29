@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { packagePath, packagePreview } from '../src/api/package'
 import { detailPath, projectVehicles } from '../src/lib/streetFiles'
 import { backgroundTask, tileProgress, useBackground } from '../src/store/background'
-import { preparingView, usePreparation } from '../src/store/loading'
+import { phasePercent, preparingView, reportPreparation, usePreparation } from '../src/store/loading'
 import { sceneTiles, tilePool } from '../src/viewport/sceneTiles'
 
 function prefix(version = 1, flags = 0, vehicle_details?: number) {
@@ -65,6 +65,25 @@ test('package picker reads only the bounded metadata prefix and sends targets on
         'projects/import/package?part=static',
     )
     expect(packagePath({ file, part: 'all' })).toBe('projects/import/package?part=all')
+})
+
+test('a measured renderer phase never leaves a percentage on an unmeasured phase', () => {
+    const before = usePreparation.getState()
+    try {
+        expect(phasePercent()).toBeUndefined()
+        expect(phasePercent(NaN)).toBeUndefined()
+        expect(phasePercent(2)).toBe(100)
+        reportPreparation('Processing materials', 0.375)
+        expect(usePreparation.getState().progress).toBe(37)
+        reportPreparation('Compiling 3D scene')
+        expect(usePreparation.getState().progress).toBeUndefined()
+        reportPreparation('Compiling 3D scene', 0)
+        expect(usePreparation.getState().progress).toBe(0)
+        reportPreparation('Rendering first frame')
+        expect(usePreparation.getState().progress).toBeUndefined()
+    } finally {
+        usePreparation.setState(before, true)
+    }
 })
 
 test('background exports and camera streams have separate lifetimes and never gate the viewport', () => {

@@ -5,7 +5,7 @@ import { rainGround } from './rainGround'
 import { notify } from '@/store/notices'
 import { Color as DustTint } from 'three'
 import i18n from 'i18next'
-import { usePreparation, type WeatherPhase } from '@/store/loading'
+import { phasePercent, reportPreparation, usePreparation, type WeatherPhase } from '@/store/loading'
 import { MapBlend, submitted } from './transition'
 import type { Skies } from './streetAssets'
 import { useMemo, useRef, useLayoutEffect, useState } from 'react'
@@ -68,12 +68,13 @@ function useEnhancedWeather(
         const controller = new AbortController()
         const { signal } = controller
         let instance: EnhancedWeather | undefined
-        function report(phase: WeatherPhase, progress: number) {
-            if (!signal.aborted) usePreparation.setState({ weather: { phase, progress } })
+        function report(phase: WeatherPhase, fraction?: number) {
+            if (!signal.aborted)
+                usePreparation.setState({ weather: { phase, progress: phasePercent(fraction) } })
         }
         async function load() {
             try {
-                report('Loading enhanced weather', 2)
+                report('Loading enhanced weather')
                 await new Promise(requestAnimationFrame)
                 signal.throwIfAborted()
                 const { makeWeather } = await import('./allWeather')
@@ -281,21 +282,16 @@ export function SceneAtmosphere({
             try {
                 if (map) map.visible = false
                 pipeline.current?.bindForCompile()
-                const report = (fraction: number) => {
+                const report = (fraction?: number) => {
                     if (cancelled) return
-                    if (weather) {
-                        const progress = 60 + Math.floor(fraction * 36)
-                        if (usePreparation.getState().weather?.progress !== progress)
-                            usePreparation.setState({
-                                weather: { phase: 'Updating reflections and shadows', progress },
-                            })
-                    } else {
-                        const progress = 85 + Math.floor(fraction * 13)
-                        if (usePreparation.getState().progress !== progress)
-                            usePreparation.setState({ progress })
-                    }
+                    if (!weather) return reportPreparation('Compiling 3D scene', fraction)
+                    const progress = phasePercent(fraction)
+                    const phase = 'Updating reflections and shadows'
+                    const previous = usePreparation.getState().weather
+                    if (previous?.phase !== phase || previous.progress !== progress)
+                        usePreparation.setState({ weather: { phase, progress } })
                 }
-                report(0)
+                report()
                 const work = gl.compileAsync(scene, perspective, null, (event) => {
                     if (event.total) report(event.loaded / event.total)
                 })
@@ -307,7 +303,7 @@ export function SceneAtmosphere({
                 if (!cancelled && weather) {
                     weather.compiled = true
                     usePreparation.setState({
-                        weather: { phase: 'Rendering first frame', progress: 98 },
+                        weather: { phase: 'Rendering first frame' },
                     })
                 }
             } catch (error) {

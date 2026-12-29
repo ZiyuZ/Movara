@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Layers3, Map, CarFront, FileArchive, LoaderCircle, Check } from 'lucide-react'
+import { FileArchive, LoaderCircle } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
     Dialog,
@@ -31,16 +31,14 @@ export function PackageDialog({
     const targets = data.projects.filter((p) => p.editable && p.driving_lanes)
     const selected = part === 'traffic' ? targets.find((p) => p.project_id === target) : undefined
     const options = [
-        ['all', Layers3, t('Full project'), t('Open the scene and run the active traffic plan.')],
+        ['all', t('Full project'), t('Open the scene and run the active traffic plan.')],
         [
             'static',
-            Map,
             t('Static scene only'),
             t('Keep the roads, scenery and basemap. Start with no traffic.'),
         ],
         [
             'traffic',
-            CarFront,
             t('Traffic only'),
             t('Import plans, signals, routes, events and vehicle models.'),
         ],
@@ -54,6 +52,7 @@ export function PackageDialog({
         m.aerial ? t('Satellite basemap') : '',
         m.opendrive ? 'OpenDRIVE' : '',
     ]
+    const disabled = isPending || (part === 'traffic' && !!target && !selected)
     return (
         <Dialog
             open
@@ -63,78 +62,64 @@ export function PackageDialog({
         >
             <DialogContent
                 showCloseButton={!isPending}
-                className="max-h-[90dvh] overflow-y-auto sm:max-w-[456px]"
+                className="max-h-[90dvh] gap-0 overflow-y-auto rounded-sm p-0 sm:max-w-[456px]"
             >
-                <div>
-                    <DialogTitle className="flex gap-2 items-center">
+                <div className="min-w-0 border-b px-4 py-3">
+                    <DialogTitle className="flex items-center gap-2 pr-6">
                         <FileArchive className="size-4" />
                         {t('Import project package')}
                     </DialogTitle>
-                    <DialogDescription className="mt-2 truncate" title={file.name}>
-                        {t(m.name)} · {downloadSize(file.size, 0)}
+                    <DialogDescription className="mt-2 flex gap-2 text-xs">
+                        <span className="truncate" title={file.name}>{t(m.name)}</span>
+                        <span className="shrink-0 tabular-nums">{downloadSize(file.size, 0)}</span>
                     </DialogDescription>
-                    <div className="mt-2 flex flex-wrap gap-1 text-[11px]">
-                        {facts.filter(Boolean).map((f) => (
-                            <span key={f} className="rounded-sm bg-muted px-2 py-1">
-                                {f}
-                            </span>
+                    <ul className="mt-1 flex flex-wrap gap-x-4 text-xs leading-relaxed text-muted-foreground">
+                        {facts.filter(Boolean).map((fact) => (
+                            <li key={fact}>{fact}</li>
                         ))}
-                    </div>
+                    </ul>
                 </div>
-                {isPending ? (
-                    <div role="status" className="flex flex-col gap-3 py-4">
-                        <span className="flex items-center gap-2 text-sm">
-                            <LoaderCircle className="size-4 animate-spin" />
-                            {t('Checking package and compiling roads')}
-                        </span>
-                        <div
-                            role="progressbar"
-                            aria-label={t('Import project package')}
-                            className="h-1 overflow-hidden bg-muted"
-                        >
-                            <div className="package-progress h-full w-1/3 bg-primary" />
-                        </div>
-                        <p className="text-xs text-muted-foreground">
-                            {t('Validating lane connections and traffic references.')}
-                        </p>
-                    </div>
-                ) : (
-                    <>
-                        <fieldset className="grid gap-2" aria-label={t('Import project package')}>
-                            {options.map(([key, Icon, title, description]) => (
-                                <label
-                                    key={key}
-                                    className="cursor-pointer has-checked:border-primary has-checked:bg-primary/5 has-focus-visible:ring-2 has-focus-visible:ring-ring flex gap-3 items-start p-3 rounded-md border hover:bg-accent/40"
-                                >
-                                    <input
-                                        type="radio"
-                                        className="sr-only"
-                                        name="part"
-                                        value={key}
-                                        checked={part === key}
-                                        onChange={() => {
-                                            choose(key)
-                                            data.load.reset()
-                                        }}
-                                    />
-                                    <Icon className="mt-0.5 size-4 shrink-0" />
-                                    <span className="grid gap-1">
-                                        <span className="text-sm font-medium">{title}</span>
-                                        <span className="text-xs text-muted-foreground leading-relaxed">
-                                            {description}
-                                        </span>
+                <form
+                    className="min-w-0"
+                    onSubmit={(event) => {
+                        event.preventDefault()
+                        if (!disabled) data.load.mutate({ file, part, target: selected })
+                    }}
+                >
+                    <fieldset
+                        disabled={isPending}
+                        aria-label={t('Import options')}
+                        className="min-w-0 px-2 py-2 disabled:opacity-60"
+                    >
+                        {options.map(([key, title, description]) => (
+                            <label
+                                key={key}
+                                className="flex gap-2.5 px-2 py-2 text-xs has-checked:bg-accent has-focus-visible:outline has-focus-visible:outline-primary"
+                            >
+                                <input
+                                    type="radio"
+                                    className="mt-0.5 size-3.5 shrink-0 accent-primary"
+                                    name="part"
+                                    value={key}
+                                    checked={part === key}
+                                    onChange={() => {
+                                        choose(key)
+                                        data.load.reset()
+                                    }}
+                                />
+                                <span className="grid gap-0.5">
+                                    <span className="font-medium">{title}</span>
+                                    <span className="leading-relaxed text-muted-foreground">
+                                        {description}
                                     </span>
-                                    {part === key && (
-                                        <Check className="ml-auto shrink-0 size-4 text-primary" />
-                                    )}
-                                </label>
-                            ))}
-                        </fieldset>
+                                </span>
+                            </label>
+                        ))}
                         {part === 'traffic' && (
-                            <label className="grid gap-2 text-xs">
+                            <label className="mt-2 grid gap-1.5 pr-2 pl-8 text-xs">
                                 {t('Road network to use')}
                                 <select
-                                    className="h-8 w-full rounded-sm border px-2 bg-background text-sm"
+                                    className="h-7 min-w-0 rounded-sm border bg-background px-1.5"
                                     value={target}
                                     onChange={(e) => {
                                         pick(e.target.value)
@@ -152,29 +137,38 @@ export function PackageDialog({
                                 </select>
                             </label>
                         )}
-                        <p className="text-xs text-muted-foreground">
-                            {t(
-                                'A new project will be created. Existing projects and runs stay unchanged.',
+                    </fieldset>
+                    {error && (
+                        <p role="alert" className="px-4 pb-2 text-xs text-destructive">
+                            {diagnostic(error)}
+                        </p>
+                    )}
+                    <div className="border-t bg-muted/30 px-4 py-3 text-xs">
+                        <p role="status" className="mb-3 flex items-center gap-2 text-muted-foreground">
+                            {isPending ? (
+                                <>
+                                    <LoaderCircle className="size-3.5 shrink-0 motion-safe:animate-spin" />
+                                    {t('Checking package and compiling roads')}
+                                </>
+                            ) : (
+                                t('A new project will be created. Existing projects and runs stay unchanged.')
                             )}
                         </p>
-                        {error && (
-                            <p role="alert" className="text-xs text-destructive">
-                                {diagnostic(error)}
-                            </p>
-                        )}
-                        <DialogFooter>
-                            <Button variant="outline" onClick={data.closePackage}>
+                        <DialogFooter className="flex-row justify-end">
+                            <Button
+                                type="button"
+                                variant="outline"
+                                disabled={isPending}
+                                onClick={data.closePackage}
+                            >
                                 {t('Cancel')}
                             </Button>
-                            <Button
-                                disabled={part === 'traffic' && !!target && !selected}
-                                onClick={() => data.load.mutate({ file, part, target: selected })}
-                            >
+                            <Button type="submit" disabled={disabled}>
                                 {t('Import as new project')}
                             </Button>
                         </DialogFooter>
-                    </>
-                )}
+                    </div>
+                </form>
             </DialogContent>
         </Dialog>
     )

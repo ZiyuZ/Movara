@@ -68,13 +68,26 @@ export const usePreparation = create<{
     /** The opening map can cover an already prepared 3D frame. */
     overview?: boolean
     effect?: { phase: EffectPhase; stage: 'requested' | 'rendering' | 'submitted' }
-    weather?: { phase: WeatherPhase; progress: number }
+    weather?: { phase: WeatherPhase; progress?: number }
     switching?: 'starting' | 'applying' | 'presenting'
     preload: boolean
     active: boolean
     phase: PreparationPhase
-    progress: number
-}>(() => ({ preload: false, active: false, phase: 'Loading street scene', progress: 0 }))
+    // Completion of the named phase only. There is no reliable total across phases.
+    progress?: number
+}>(() => ({ preload: false, active: false, phase: 'Loading street scene' }))
+
+export function phasePercent(fraction?: number) {
+    if (fraction === undefined || !Number.isFinite(fraction)) return undefined
+    return Math.floor(100 * Math.min(1, Math.max(0, fraction)))
+}
+
+export function reportPreparation(phase: PreparationPhase, fraction?: number) {
+    const progress = phasePercent(fraction)
+    const current = usePreparation.getState()
+    if (current.phase !== phase || current.progress !== progress)
+        usePreparation.setState({ phase, progress })
+}
 
 export function preparingView(state: ReturnType<typeof usePreparation.getState>) {
     return state.active || !!state.weather || !!state.switching

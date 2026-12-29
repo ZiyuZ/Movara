@@ -12,7 +12,7 @@ import { useStreetAssets } from './streetAssets'
 import { CityEnvironment, Trees } from './CityEnvironment'
 import { currentSequence, useCamera } from '@/store/camera'
 import { usePreferences } from '@/store/preferences'
-import { usePreparation } from '@/store/loading'
+import { reportPreparation, usePreparation } from '@/store/loading'
 import { useLayoutEffect, useCallback, useRef, useState, useMemo } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import { Mesh, MeshStandardMaterial, type Object3D, type PerspectiveCamera, Vector3 } from 'three'
@@ -151,7 +151,7 @@ export default function Street3DLayer({
     useLayoutEffect(() => {
         if (!scenery || stage >= 6) return
         if (!settled) {
-            usePreparation.setState({ phase: 'Loading materials and trees', progress: 39 })
+            reportPreparation('Loading materials and trees')
             return
         }
         if (!stage && gl instanceof WebGPURenderer) {
@@ -169,10 +169,7 @@ export default function Street3DLayer({
             let frame: number
             const upload = () => {
                 if (index === queue.length) return setStage(1)
-                usePreparation.setState({
-                    phase: 'Processing materials',
-                    progress: 62 + Math.floor((5 * index) / queue.length),
-                })
+                reportPreparation('Processing materials', index / queue.length)
                 try {
                     gl.initTexture(queue[index++])
                 } catch {
@@ -190,11 +187,11 @@ export default function Street3DLayer({
         // Fold the arrival models into the existing street compile. A missing
         // asset or slow connection must never hold the camera indefinitely.
         if (stage === 5 && !actorsReady) {
-            usePreparation.setState({ phase: 'Loading 3D assets', progress: 82 })
+            reportPreparation('Loading 3D assets')
             const timeout = window.setTimeout(actorsPrepared, 2400)
             return () => clearTimeout(timeout)
         }
-        usePreparation.setState({ phase: 'Compiling 3D scene', progress: 63 + stage * 4 })
+        reportPreparation('Compiling 3D scene')
         const frame = requestAnimationFrame(() => setStage(stage + 1))
         return () => cancelAnimationFrame(frame)
     }, [stage, scenery, settled, gl, scans, trees, skies, kit, standby, actorsReady, actorsPrepared])

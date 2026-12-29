@@ -88,17 +88,17 @@ export async function makeWeather(
     camera: PerspectiveCamera,
     groundAt: (x: number, z: number) => number,
     signal: AbortSignal,
-    report: (phase: WeatherPhase, percent: number) => void,
+    report: (phase: WeatherPhase, fraction?: number) => void,
     veil: (sky: Node<'vec3'>) => Node<'vec3'>,
     initial: () => [number, LightingQuality, Vector3],
 ) {
     // Keep the asynchronous construction detached from the live scene.
     const layer = new Scene()
-    report('Preparing clouds', 10)
+    report('Preparing clouds')
     const fields = await prepareSky()
     signal.throwIfAborted()
     const { skyRenderer, prepare } = skyPasses(renderer)
-    report('Preparing sky lighting', 25)
+    report('Preparing sky lighting')
     await new Promise(requestAnimationFrame)
     signal.throwIfAborted()
     const clouds = await createWeatherSky({ scene: layer, renderer: skyRenderer, camera, fields })
@@ -211,9 +211,7 @@ export async function makeWeather(
             for (const mesh of particles.group.children) mesh.visible = true
             groundAt(camera.position.x, camera.position.z)
         }
-        await prepare(signal, (fraction) =>
-            report('Preparing sky lighting', 30 + Math.floor(30 * fraction)),
-        )
+        await prepare(signal, (fraction) => report('Preparing sky lighting', fraction))
         return instance
     } catch (error) {
         instance.dispose()

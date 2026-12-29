@@ -104,7 +104,7 @@ function Reveal({
     const [entering, setEntering] = useState(false)
     const busy = usePreparation(preparingView)
     const phase = usePreparation((s) => s.weather?.phase ?? s.phase)
-    const progress = usePreparation((s) => s.weather?.progress ?? s.progress)
+    const progress = usePreparation((s) => (s.weather ?? s).progress)
     const [l, b, r, u] = map.bounds
     const w = r - l,
         h = u - b
@@ -176,7 +176,7 @@ function Reveal({
             {traced && busy && !entering && (
                 <div className="aerial-progress">
                     {t(phase)}
-                    <span>{Math.round(progress)}%</span>
+                    {progress !== undefined && <span>{progress}%</span>}
                 </div>
             )}
             <AerialCredit map={map} />

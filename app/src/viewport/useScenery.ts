@@ -12,7 +12,7 @@ import { staticInstances } from './sceneInstances'
 import { Box3, Mesh, Matrix4, Vector3, type Group } from 'three'
 import i18n from 'i18next'
 import { usePreferences } from '@/store/preferences'
-import { usePreparation } from '@/store/loading'
+import { reportPreparation } from '@/store/loading'
 import { load, release } from './models'
 import { weatherSurfaces } from './weather'
 import { species } from '@/lib/streetFiles'
@@ -158,7 +158,7 @@ export function useScenery(
                 return
             }
             if (asset) {
-                usePreparation.setState({ phase: 'Loading project model', progress: 12 })
+                reportPreparation('Loading project model')
                 try {
                     const file = await asset.take(signal)
                     if (file) {
@@ -238,7 +238,7 @@ export function useScenery(
                 return
             }
             if (signal.aborted || !layoutView || !layoutLayers) return
-            usePreparation.setState({ phase: 'Building city layout', progress: 21 })
+            reportPreparation('Building city layout')
             const { bounds_min, bounds_max, road_surfaces, crosswalks, signals, junction_centers } =
                 layoutView
             const geometry = layoutLayers.map(({ positions }) => ({ positions: positions.slice() }))
