@@ -5,7 +5,7 @@ import {
     Uint16BufferAttribute,
     Uint32BufferAttribute,
 } from 'three'
-import type { Reduction } from './personDetail.worker'
+import type { MeshReduction } from './meshReduction'
 
 // A passenger behind glass can use a simpler silhouette at a closer range.
 // Two thresholds per switch avoid rapid swaps as a vehicle comes to a stop.
@@ -28,14 +28,10 @@ export function shareVertices(source: BufferGeometry, reduced: Uint32Array) {
 
 type Rig = { mesh: SkinnedMesh; levels: BufferGeometry[] }
 export class PersonDetail {
-    private worker?: Worker
     private levels = new Map<BufferGeometry, BufferGeometry[]>()
-    private pending = new Map<number, BufferGeometry[]>()
-    private serial = 0
-    private failed = false
 
-    prepare(scene: Object3D) {
-        if (this.failed) return
+    prepare(scene: Object3D, reduction: MeshReduction) {
+        if (reduction.disabled) return
         scene.traverse((mesh) => {
             if (!(mesh instanceof SkinnedMesh)) return
             const g = mesh.geometry
@@ -64,36 +60,13 @@ export class PersonDetail {
                 attributes[i * 5 + 4] = normal.getZ(i)
             }
             const index = new Uint32Array(g.index.array)
-            const id = ++this.serial
             const list = [g]
             this.levels.set(g, list)
-            this.pending.set(id, list)
-            try {
-                if (!this.worker) {
-                    this.worker = new Worker(new URL('./personDetail.worker.ts', import.meta.url), {
-                        type: 'module',
-                    })
-                    this.worker.onmessage = ({
-                        data,
-                    }: MessageEvent<{ id: number; levels: Uint32Array[] }>) => {
-                        const slots = this.pending.get(data.id)
-                        if (!slots) return
-                        this.pending.delete(data.id)
-                        for (const indices of data.levels) {
-                            if (indices.length) slots.push(shareVertices(slots[0], indices))
-                        }
-                    }
-                    this.worker.onerror = () => this.disable()
+            reduction.request({ index, positions, attributes }, (levels) => {
+                for (const indices of levels) {
+                    if (indices.length) list.push(shareVertices(g, indices))
                 }
-                this.worker.postMessage({ id, index, positions, attributes } satisfies Reduction, [
-                    index.buffer,
-                    positions.buffer,
-                    attributes.buffer,
-                ])
-            } catch {
-                // Geometry reduction is optional. Always keep the original mesh usable.
-                this.disable()
-            }
+            })
         })
     }
 
@@ -112,14 +85,7 @@ export class PersonDetail {
         }
     }
 
-    private disable() {
-        this.worker?.terminate()
-        this.worker = undefined
-        this.pending.clear()
-        this.failed = true
-    }
     dispose() {
-        this.disable()
         for (const levels of this.levels.values()) {
             for (const geometry of levels.slice(1)) geometry.dispose()
         }

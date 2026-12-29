@@ -46,6 +46,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { clone } from 'three/addons/utils/SkeletonUtils.js'
 import { manifestUrl } from '@/api/http'
 import { PersonDetail } from './personDetail'
+import { MeshReduction } from './meshReduction'
 import { vehicleShadow } from './vehicleShadow'
 import type { AssetManifest, EntitySnapshot } from '@/generated'
 
@@ -634,6 +635,7 @@ export class ModelLibrary {
         return shape?.version === 1 && shape.model === model ? template : undefined
     }, () => this.completed + Number(this.started))
     private detail = new PersonDetail()
+    private reductions = new MeshReduction()
     private backpacks = new Backpacks()
     private available: Record<Category, string[]> = {
         vehicles: [],
@@ -747,8 +749,9 @@ export class ModelLibrary {
                     model.strides.push(await measureStride(scene, clip, model.angle, signal))
                 }
                 if (signal.aborted) return
-                if (embedded) this.detail.prepare(scene)
+                if (embedded) this.detail.prepare(scene, this.reductions)
             }
+            if (!this.reductions.disabled) model.shadow?.simplify(this.reductions)
             this.templates.set(path, model)
         } finally {
             if (!this.templates.has(path)) release(scene)
@@ -987,6 +990,7 @@ export class ModelLibrary {
         this.progress?.finish()
         for (const [id, item] of this.instances) this.remove(id, item)
         this.parking.dispose()
+        this.reductions.dispose()
         this.detail.dispose()
         for (const model of this.templates.values()) {
             release(model.scene)

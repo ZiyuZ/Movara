@@ -9,6 +9,7 @@ import {
     Vector3,
 } from 'three'
 import { shadowOnly } from './daylight'
+import type { MeshReduction } from './meshReduction'
 import type { DoorState } from '@/generated'
 
 // Keep the source hierarchy and materials intact for editing and street views.
@@ -56,7 +57,22 @@ export function vehicleShadow(source: Object3D) {
     template.name = 'Vehicle shadow'
     template.layers.set(shadowOnly)
     template.castShadow = true
+    let disposed = false
     return {
+        simplify(reducer: Pick<MeshReduction, 'request'>) {
+            if (indices.length < 18_000) return
+            reducer.request({ index: new Uint32Array(indices), positions: positions.slice() }, ([out]) => {
+                if (disposed || !out?.length || out.length >= indices.length) return
+                // All current and future instances share this draw range.
+                // Reuse the original GPU binding if it was already uploaded.
+                indices.set(out)
+                const index = geometry.index!
+                index.clearUpdateRanges()
+                index.addUpdateRange(0, out.length)
+                index.needsUpdate = true
+                geometry.setDrawRange(0, out.length)
+            })
+        },
         bind(body: Object3D) {
             const panels: Mesh[] = []
             body.traverseVisible((o) => {
@@ -79,6 +95,7 @@ export function vehicleShadow(source: Object3D) {
             }
         },
         dispose() {
+            disposed = true
             geometry.dispose()
             material.dispose()
         },

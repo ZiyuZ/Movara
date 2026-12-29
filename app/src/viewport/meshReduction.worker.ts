@@ -2,9 +2,9 @@ import { MeshoptSimplifier } from 'meshoptimizer/simplifier'
 
 export interface Reduction {
     id: number
-    index: Uint32Array
-    positions: Float32Array
-    attributes: Float32Array
+    index: Uint32Array<ArrayBuffer>
+    positions: Float32Array<ArrayBuffer>
+    attributes?: Float32Array<ArrayBuffer>
 }
 
 // Index-only simplification. Penalize texture distortion and hard-normal
@@ -13,6 +13,16 @@ self.onmessage = async ({ data }: MessageEvent<Reduction>) => {
     const { id, index, positions, attributes } = data
     try {
         await MeshoptSimplifier.ready
+        if (!attributes) {
+            // A closed vehicle's shadow has no UV or colour boundaries.
+            // Physical units keep a long bus under the same 15 mm error
+            // budget as a hatchback. The full model remains untouched.
+            const [shell] = MeshoptSimplifier.simplify(index, positions, 3, 4500, 0.015, [
+                'ErrorAbsolute', 'Prune',
+            ])
+            self.postMessage({ id, levels: [shell] }, { transfer: [shell.buffer] })
+            return
+        }
         const reduce = (triangles: number, tolerance: number) =>
             MeshoptSimplifier.simplifyWithAttributes(
                 index,
