@@ -186,14 +186,26 @@ impl LaneSigns {
     }
 
     pub fn approach(&self, lane: &DirectedLane, s: f64, profile: SpeedEnvelope) -> f64 {
+        self.approach_from(lane, s.max(0.), (-s).max(0.), profile)
+    }
+
+    /// Entry can be in the middle of an adjacent lane. Count the travel
+    /// to that station once, and ignore changes already behind the entry.
+    pub(super) fn approach_from(
+        &self,
+        lane: &DirectedLane,
+        s: f64,
+        offset: f64,
+        profile: SpeedEnvelope,
+    ) -> f64 {
         let mut limit = self
-            .posted_limit(s.max(0.0))
-            .or_else(|| (s < 0.).then_some(lane.speed_limit))
-            .map_or(f64::INFINITY, |v| profile.approaching(v, -s));
+            .posted_limit(s)
+            .or_else(|| (offset > 0.).then(|| lane.speed_limit_at(s)))
+            .map_or(f64::INFINITY, |v| profile.approaching(v, offset));
         // Preview lower limits using the same braking envelope as signs.
         for &(at, target) in &lane.speed_changes {
             if at >= s && self.posted_limit(at).is_none() {
-                limit = limit.min(profile.approaching(target, at - s));
+                limit = limit.min(profile.approaching(target, offset + at - s));
             }
         }
         for marker in &self.markers {
@@ -210,7 +222,7 @@ impl LaneSigns {
                 }
                 _ => continue,
             };
-            limit = limit.min(profile.approaching(target, ahead));
+            limit = limit.min(profile.approaching(target, offset + ahead));
         }
         limit
     }

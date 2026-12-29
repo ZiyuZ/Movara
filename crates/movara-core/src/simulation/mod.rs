@@ -13,6 +13,7 @@ mod native;
 mod pedestrians;
 pub mod population;
 mod riding;
+mod route_preview;
 mod routing;
 mod scenario;
 mod signs;

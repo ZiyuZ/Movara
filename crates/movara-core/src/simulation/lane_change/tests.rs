@@ -160,6 +160,25 @@ fn merge_queue(
     queue_on(count, width, "<line/>", cars)
 }
 
+#[test]
+fn preview_can_see_a_ramp_across_two_shifts_without_following_the_wrong_lane() {
+    let world = merge_queue(3, 3.5, &[(VehicleModel::ModelY, -1, 15., -3, None)]);
+    let mut car = world.vehicles()[0].clone();
+    let path = car.motor_trip().unwrap().remaining().to_vec();
+    assert_eq!(path.len(), 3);
+    let sections: Vec<_> = world.speed_sections(&car, 200.).collect();
+    assert_eq!(sections.len(), 3);
+    for (i, (lane, station, distance)) in sections.iter().enumerate() {
+        assert_eq!(lane.index, path[i]);
+        assert!((distance - i as f64 * MIN_CHANGE_ROOM_M).abs() < 1e-5);
+        assert!((station - car.s_along_lane - distance).abs() < 1e-5);
+    }
+    assert_eq!(world.driving_sections(&car, 200.).count(), 1);
+    assert_eq!(world.speed_sections(&car, 20.).count(), 2);
+    car.s_along_lane = 140.;
+    assert_eq!(world.speed_sections(&car, 200.).count(), 1);
+}
+
 fn queue_on(
     count: i32,
     width: f64,
@@ -778,4 +797,58 @@ fn native_sweep_comfort_on_a_straight_road() {
         );
         last_v = peak_v;
     }
+}
+
+#[test]
+fn merge_gap_extends_across_short_links_but_does_not_guess_a_fork() {
+    let (w, source) = crate::simulation::two_lane_test_world();
+    let mut net = w.network().clone();
+    let mut vehicle = w.vehicles()[0].clone();
+    vehicle.lane_index = source;
+    vehicle.speed = 12.;
+    let target = net.driving_lanes[source].left_adjacent_lane.unwrap();
+    // Two upstream feeders, then a short deceleration section before a fork.
+    let first = net.driving_lanes.len();
+    for i in first..first + 5 {
+        let mut link = net.driving_lanes[target].clone();
+        link.index = i;
+        link.length = if i < first + 2 { 80. } else { 6. };
+        link.successors.clear();
+        link.predecessors.clear();
+        net.driving_lanes.push(link);
+    }
+    net.driving_lanes[target].predecessors = vec![first, first + 1];
+    net.driving_lanes[target].successors = vec![first + 2];
+    net.driving_lanes[first + 2].successors = vec![first + 3, first + 4];
+    let mut frame = crate::simulation::native::Frame::default();
+    frame.lane_views.push(LaneView {
+        lane: target,
+        rear: -45.,
+        front: 80.,
+    });
+    let mut occupants = vec![vec![]; net.driving_lanes.len()];
+    occupants[first] = vec![(41, 75., 28.)];
+    occupants[first + 1] = vec![(42, 66., 24.)];
+    occupants[first + 3] = vec![(51, 1., 0.)];
+    let projected = |network: &RoadNetwork| {
+        Neighbors::target_gap(
+            &network.driving_lanes[target],
+            network,
+            &occupants,
+            &vehicle,
+            65.,
+            Some(&frame),
+            4.,
+        )
+    };
+    let gap = projected(&net);
+    // A 70 m rear gap is relevant when the follower is closing at 16 m/s.
+    assert_eq!(gap.behind, Some((41, -5., 28.)));
+    assert!(gap.ahead.is_none());
+    net.driving_lanes[first + 2].successors.truncate(1);
+    assert_eq!(projected(&net).ahead, Some((51, 87., 0.)));
+    assert_eq!(
+        net.preview_successor(&net.driving_lanes[first + 2], None, Some(first + 4)),
+        None
+    );
 }

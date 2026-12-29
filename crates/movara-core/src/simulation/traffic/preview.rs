@@ -62,7 +62,8 @@ impl World {
             .map
             .network
             .usable_successors(lane, is_cyclist, vehicle.approach);
-        if remaining < preview_range {
+        let changing_route = pace.is_some() && vehicle.planned_change(self.network()).is_some();
+        if remaining < preview_range || changing_route {
             // Before committing at a fork, allow for the tightest turn.
             // Once a native driver has chosen a usable connector, a turn
             // in a different direction must not slow the through movement.
@@ -70,13 +71,13 @@ impl World {
             // the braking distance. Anticipate bends across these seams.
             let mut selected = false;
             if pace.is_some() && !is_cyclist {
-                for (next, station, offset) in self.driving_sections(vehicle, preview_range).skip(1)
-                {
+                for (next, station, offset) in self.speed_sections(vehicle, preview_range).skip(1) {
                     selected = true;
                     curve_speed = curve_speed.min(curve_limit(next.index, station, offset));
-                    sign_speed = sign_speed.min(lane_signs[next.index].approach(
+                    sign_speed = sign_speed.min(lane_signs[next.index].approach_from(
                         next,
-                        -offset,
+                        station,
+                        offset,
                         signs_profile,
                     ));
                 }
@@ -133,7 +134,13 @@ impl World {
                 change.target_station(&self.map.network, station),
             );
         }
-        if remaining < CURVE_LOOKAHEAD_M {
+        if pace.is_some() && remaining < preview_range {
+            // Signals and STOP signs belong to physically connected lanes.
+            // A future lane change can inform speed, but has not happened yet.
+            for (next, _, offset) in self.driving_sections(vehicle, preview_range).skip(1) {
+                consider(next.index, -offset);
+            }
+        } else if pace.is_none() && remaining < CURVE_LOOKAHEAD_M {
             let mut options = successors.clone();
             let next = vehicle
                 .planned_successor
@@ -161,4 +168,66 @@ impl World {
             stop,
         }
     }
+}
+
+#[test]
+fn an_interchange_exit_limit_is_visible_through_a_chain_of_short_sections() {
+    let (base, _) = crate::simulation::two_lane_test_world();
+    let mut vehicle = base.vehicles()[0].clone();
+    vehicle.planned_successor = None;
+    vehicle.s_along_lane = 75.;
+    vehicle.speed = 22.;
+    let mut xml = String::from(r#"<OpenDRIVE><header revMajor="1" revMinor="8"/>"#);
+    let mut x = 0;
+    for i in 0..13 {
+        let length = if i == 0 { 80 } else { 4 };
+        let limit = if i == 12 { 6 } else { 28 };
+        xml.push_str(&format!(r#"<road id="{i}" length="{length}" junction="-1">
+            <type s="0" type="town"><speed max="{limit}" unit="m/s"/></type>
+            <planView><geometry s="0" x="{x}" y="0" hdg="0" length="{length}"><line/></geometry></planView>
+            <lanes><laneSection s="0"><right><lane id="-1" type="driving">
+            <width sOffset="0" a="3.5" b="0" c="0" d="0"/>
+            </lane></right></laneSection></lanes></road>"#));
+        x += length;
+    }
+    xml.push_str("</OpenDRIVE>");
+    let mut net = RoadNetwork::from_xodr(&crate::parse_xodr(&xml).unwrap(), 1.).unwrap();
+    let indexes: Vec<_> = (0..13)
+        .map(|i| {
+            net.driving_lanes
+                .iter()
+                .find(|lane| lane.key.road_id == i.to_string())
+                .unwrap()
+                .index
+        })
+        .collect();
+    for pair in indexes.windows(2) {
+        net.driving_lanes[pair[0]].successors = vec![pair[1]];
+        net.driving_lanes[pair[1]].predecessors = vec![pair[0]];
+    }
+    vehicle.lane_index = indexes[0];
+    let w = World::new(
+        net,
+        crate::WorldConfig {
+            traffic_model: TrafficModelPreset::MovaraNative,
+            target_vehicle_count: 0,
+            target_pedestrian_count: Some(0),
+            target_cyclist_count: Some(0),
+            ..Default::default()
+        },
+        2,
+    )
+    .unwrap();
+    let links = w.speed_sections(&vehicle, 55.).collect::<Vec<_>>();
+    assert_eq!(links.len(), 13);
+    assert_eq!(links.last().unwrap().2, 49.);
+    // Less than 49 metres does not include the final link.
+    assert_eq!(w.speed_sections(&vehicle, 48.).count(), 12);
+    let pace = RoadPace::new(vehicle.speed, 3., 1., 0.05, Default::default());
+    let preview = w.road_preview(&vehicle, 28., 3., Some(pace), w.traffic_model_params());
+    assert!(
+        (preview.sign_speed - pace.profile.approaching(6., 49.)).abs() < 1e-6,
+        "{}",
+        preview.sign_speed
+    );
 }

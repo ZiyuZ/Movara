@@ -1,4 +1,7 @@
+mod choice;
 mod courtesy;
+mod forecast;
+mod gaps;
 mod timing;
 mod trajectory;
 use timing::SIGNAL_LEAD_S;
@@ -8,9 +11,9 @@ pub(super) use courtesy::MergeRequest;
 
 use crate::TrafficModelPreset;
 use crate::error::CoreError;
-use crate::math::{DeterministicRng, Pose3};
+use crate::math::Pose3;
 use crate::signal::JunctionSignalController;
-use crate::simulation::models::sumo::{Integration, Leader};
+use crate::simulation::models::sumo::Leader;
 use crate::simulation::models::{DriverProfile, DriverStyle, TrafficModelParams};
 
 use super::traffic::{LaneOccupants, Occupant, red_or_yellow};
@@ -379,181 +382,6 @@ pub(super) fn shared_spacing(
     (projected.min(required) - 0.01).max(body + super::traffic::FOLLOW_CLEARANCE_M)
 }
 
-impl Neighbors {
-    // A follower midway through a merge can already be queued behind us
-    // in *both* lanes. Its current leader is unchanged by our departure.
-    // Requiring a second acceleration buffer in that case locks both cars
-    // at their standstill spacing forever. Keep the actual bumper gap,
-    // allowing for slightly different stationing on parallel curves.
-    fn shared_queue(
-        &self,
-        source: &Self,
-        frame: &super::native::Frame,
-        car: &Vehicle,
-        (lane, target): (&DirectedLane, &DirectedLane),
-        length: f64,
-        gap: f64,
-    ) -> bool {
-        let (Some((id, pos, v)), Some((other, here, _))) = (self.behind, source.behind) else {
-            return false;
-        };
-        if id != other
-            || car.stopped_s < 1.
-            || v > 0.01
-            || car.speed > 0.01
-            || frame.remembered.contains_key(&id)
-        {
-            return false;
-        }
-        let Some(follower) = frame.observed_length(id) else {
-            return false;
-        };
-        let body = 0.5 * (length + follower);
-        let s = car.s_along_lane;
-        s - here >= body + gap - 0.01
-            && lane.parallel_station(target, s) - pos >= shared_spacing(lane, target, s, body, gap)
-    }
-
-    fn observed_gap_safe(
-        &self,
-        target: &DirectedLane,
-        vehicle: &Vehicle,
-        frame: &super::native::Frame,
-        world: &World,
-        horizon: f64,
-        queued: bool,
-    ) -> bool {
-        let Some(time) = frame.time else {
-            return false;
-        };
-        let age = world.scenario.event_time - time;
-        if age > MAX_VIEW_AGE_S + 1e-9 {
-            return false;
-        }
-        let length = vehicle.dimensions(world.config).0;
-        let Some(view) = frame.lane_views.iter().find(|v| v.lane == target.index) else {
-            return false;
-        };
-        let s = world.map.network.driving_lanes[vehicle.lane_index]
-            .parallel_station(target, vehicle.s_along_lane);
-        let speed = vehicle.speed;
-        // Outside the observed interval assume a stopped leader and a follower
-        // at the lane limit. A detected neighbor can itself end the sightline.
-        let params = driver_parameters(world.traffic_model_params(), vehicle.driver_profile);
-        let margin = length + params.min_gap_m;
-        let mut front = s + margin + speed * horizon;
-        let mut rear = s
-            - margin
-            - rear_lookback(
-                target.speed_limit_at(s),
-                speed,
-                age,
-                horizon,
-                params.time_headway_s,
-            );
-        // Gaps use the projected positions now. Visibility was measured at
-        // frame.time, so clip its required interval to each sampled bumper.
-        // Using a projected bumper would require seeing through the leader
-        // and would skip blind space in front of an approaching follower.
-        let spacing = |id| {
-            let half = 0.5 * frame.observed_length(id).unwrap_or(length);
-            (half + 0.5 * length + params.min_gap_m, half + PROBE_STEP_M)
-        };
-        if let Some((id, position, v)) = self.ahead {
-            let (margin, edge) = spacing(id);
-            let dv = (9.81 * age).min(v);
-            if frame.remembered.contains_key(&id)
-                || position - s < margin + dv * age + (speed - v + dv).max(0.) * horizon
-                // Do not start a shift into the tail of a stopped queue if
-                // there is no room for the car to straighten. A diagonal
-                // body here obscures both rear-view mirrors of the leader.
-                || (v < 0.5 && position - s < margin + MIN_SWEEP_M)
-            {
-                return false;
-            }
-            let sampled_station = position - v * age;
-            front = front.min(sampled_station - edge);
-        }
-        if let Some((id, position, v)) = self.behind {
-            let (margin, edge) = spacing(id);
-            let dv = params.max_accel * age;
-            if frame.remembered.contains_key(&id)
-                || (!queued
-                    && s - position < margin + 0.5 * dv * age + (v + dv - speed).max(0.) * horizon)
-            {
-                return false;
-            }
-            let sampled_station = position - v * age;
-            rear = rear.max(sampled_station + edge);
-        }
-        if target.predecessors.is_empty() {
-            rear = rear.max(0.);
-        }
-        if vehicle.planned_change(&world.map.network) == Some(target.index) {
-            // The longitudinal controller keeps the vehicle inside both
-            // lane ends until the lane change has physically completed.
-            front = front.min(target.length);
-        }
-        view.covers(rear, front)
-    }
-
-    pub(super) fn at(lane: &[Occupant], vehicle_id: u64, at: f64) -> Self {
-        let mut neighbors = Self::default();
-        for &(id, station, speed) in lane {
-            if id == vehicle_id {
-                continue;
-            }
-            let other = (id, station, speed);
-            if station >= at {
-                if neighbors
-                    .ahead
-                    .is_none_or(|(_, nearest, _)| station < nearest)
-                {
-                    neighbors.ahead = Some(other);
-                }
-            } else if neighbors
-                .behind
-                .is_none_or(|(_, nearest, _)| station > nearest)
-            {
-                neighbors.behind = Some(other);
-            }
-        }
-        neighbors
-    }
-
-    // A change reserves the adjacent lane immediately. A compiled cut can
-    // put its nearest follower just upstream of station zero. Keep the gap in
-    // the target lane's coordinates and use the same observed occupants.
-    fn target_gap(
-        target: &DirectedLane,
-        network: &RoadNetwork,
-        occupants: &LaneOccupants,
-        vehicle_id: u64,
-        at: f64,
-    ) -> Self {
-        let mut gap = Self::at(&occupants[target.index], vehicle_id, at);
-        if !target.predecessors.is_empty() && gap.behind.is_none() && at < 60. {
-            for (upstream, offset) in approaches(network, target, 60. - at) {
-                if let Some((id, s, v)) =
-                    Self::at(&occupants[upstream.index], vehicle_id, f64::INFINITY).behind
-                    && gap
-                        .behind
-                        .is_none_or(|(_, previous, _)| s - offset > previous)
-                {
-                    gap.behind = Some((id, s - offset, v));
-                }
-            }
-        }
-        gap
-    }
-
-    pub(super) fn leader(&self, station: f64, cruise: f64) -> (f64, f64) {
-        self.ahead.map_or((f64::INFINITY, cruise), |(_, s, speed)| {
-            (s - station, speed)
-        })
-    }
-}
-
 impl World {
     fn consecutive_changes(&self, path: &[usize]) -> usize {
         path.windows(2)
@@ -876,13 +704,6 @@ impl World {
         let station = vehicle.s_along_lane;
         let speed = vehicle.speed;
         let horizon = default_timing.horizon();
-        let permitted = |target: &DirectedLane| {
-            self.may_change_lane(
-                vehicle,
-                target.index,
-                self.change_timing(vehicle, target.index),
-            )
-        };
         let remaining = lane.length - station;
         let is_approach = |lane: &DirectedLane| {
             lane.successors
@@ -890,28 +711,9 @@ impl World {
                 .any(|&index| self.map.network.driving_lanes[index].is_junction_lane)
         };
 
-        if requested.is_none()
-            && vehicle.planned_successor.is_none()
-            && (25.0..=60.0).contains(&remaining)
-            && adjacent
-                .clone()
-                .any(|target| permitted(target) && is_approach(target))
-        {
-            let mut routes: Vec<_> = std::iter::once(lane)
-                .chain(adjacent.clone().filter(|target| permitted(target)))
-                .flat_map(|lane| self.map.network.motor_successors(lane))
-                .filter(|&index| {
-                    self.map.network.driving_lanes[index].is_junction_lane
-                        && !self.map.network.driving_lanes[index].bicycle_only
-                })
-                .collect();
-            routes.sort_unstable();
-            routes.dedup();
-            if routes.iter().any(|index| !lane.successors.contains(index)) {
-                let mut rng = DeterministicRng::from_seed_and_entity(lane.index as u64, vehicle.id);
-                vehicle.planned_successor =
-                    Some(routes[(rng.next_u64() % routes.len() as u64) as usize]);
-            }
+        let choice = choice::approach_window(speed, default_timing, params, view.is_some());
+        if requested.is_none() && choice.contains(&remaining) {
+            self.choose_exit(vehicle);
         }
         // An open boundary ends a trip. An ending lane with a legal
         // parallel continuation instead needs space to wait for a gap.
@@ -966,97 +768,17 @@ impl World {
         let here = Neighbors::at(&occupants[lane.index], vehicle.id, station);
         let dimensions = vehicle.dimensions(self.config);
         let length = dimensions.0;
-        let desired = |lane: &DirectedLane, car: &Vehicle, s: f64| {
-            let limit = self.signals.lane_signs[lane.index].limit_at(lane, s);
-            if carla_tm && !car.is_cyclist() {
-                car.carla_tm_cruise(limit, params.speed_diff_pct)
-            } else {
-                limit.min(self.config.cruise_speed_mps * car.driver_profile.speed_scale)
-            }
+        let forecast = forecast::Forecast {
+            world: self,
+            ego: vehicle.id,
+            view,
+            length,
+            dt,
         };
-        let source_cruise = desired(lane, vehicle, station);
+        let source_cruise = forecast.desired(lane, vehicle, station);
         let source_gap = here.leader(station, source_cruise).0;
-        // Native drivers estimate follower behavior using their own profile
-        // and sampled kinematics. Other presets know each driver's profile.
-        let predict = |state: Occupant, lane: &DirectedLane, front: Option<Occupant>| {
-            let (id, position, velocity) = state;
-            let profile_id = if view.is_some() { vehicle.id } else { id };
-            let car = self.vehicle_by_id(profile_id).expect("known lane occupant");
-            let cruise = desired(lane, car, position);
-            let grip = self.effective_friction_at(car.pose.position);
-            let mut p = if car.is_cyclist() {
-                super::cyclists::parameters()
-            } else {
-                driver_parameters(self.traffic_model_params(), car.driver_profile)
-            };
-            let model = if car.is_cyclist() {
-                TrafficModelPreset::IdmStandard
-            } else {
-                self.traffic_model()
-            };
-            let own_length = view
-                .and_then(|f| f.observed_length(id))
-                .unwrap_or_else(|| car.dimensions(self.config).0);
-            let lead = front.map(|(id, s, v)| {
-                let other = if view.is_some() {
-                    None
-                } else {
-                    self.vehicle_by_id(id)
-                };
-                let other_length = view
-                    .and_then(|f| f.observed_length(id))
-                    .unwrap_or_else(|| other.map_or(length, |o| o.dimensions(self.config).0));
-                let clearance = 0.5 * (own_length + other_length);
-                Leader {
-                    gap: s - position - clearance,
-                    speed: v,
-                    apparent_decel: other
-                        .map_or(p.comfort_decel * grip, |o| self.apparent_decel(o)),
-                }
-            });
-            let gap = lead.map_or(f64::INFINITY, |l| l.gap);
-            let relative = velocity - lead.map_or(cruise, |l| l.speed);
-            let driver = model.sumo_driver(p, grip);
-            let accel = if model == TrafficModelPreset::CarlaTm {
-                p.min_gap_m = car.carla_tm_margin(p.min_gap_m);
-                let effective = TrafficModelParams {
-                    comfort_decel: p.comfort_decel * grip,
-                    ..p
-                };
-                let (id, v) = front.map_or((0, cruise), |(id, _, v)| (id, v));
-                let (speed, _) = car.carla_tm_controller().drive(
-                    velocity,
-                    cruise,
-                    (gap, v, id),
-                    f64::INFINITY,
-                    effective,
-                    dt,
-                );
-                (speed - velocity) / dt
-            } else if let Some(driver) = driver
-                && model == TrafficModelPreset::Krauss
-            {
-                (driver
-                    .follow(Integration::Ballistic, velocity, cruise, lead, dt)
-                    .speed
-                    - velocity)
-                    / dt
-            } else {
-                p.compute_idm_acceleration(velocity, cruise, gap, relative, grip)
-            };
-            let mut required = p.min_gap_m.max(1.0) + relative.max(0.0) * 0.6;
-            if let (Some(driver), Some(lead)) = (driver, lead) {
-                required =
-                    required.max(driver.secure_gap(velocity, lead.speed, lead.apparent_decel));
-            }
-            (
-                accel,
-                gap >= required && accel >= -p.comfort_decel * grip,
-                lead,
-            )
-        };
         let current = (vehicle.id, station, speed);
-        let source_accel = predict(current, lane, here.ahead).0;
+        let source_accel = forecast.predict(current, lane, here.ahead).0;
         let stalled = view.is_none()
             && here.ahead.is_some_and(|(id, s, _)| {
                 s - station - length <= 30.0
@@ -1180,7 +902,8 @@ impl World {
                             length + params.min_gap_m,
                         )
                 {
-                    let (_, front_safe, front) = predict((id, joining_s, v), lane, here.ahead);
+                    let (_, front_safe, front) =
+                        forecast.predict((id, joining_s, v), lane, here.ahead);
                     let seconds = memory.merge_seconds(end - s, dt);
                     let model = self
                         .traffic_model()
@@ -1241,7 +964,7 @@ impl World {
                 || merge
                 || vehicle.planned_successor.is_some_and(|index| {
                     !lane.successors.contains(&index) && target.successors.contains(&index)
-                }) && (25.0..=60.0).contains(&remaining);
+                }) && choice.contains(&remaining);
             if !required
                 && (vehicle
                     .planned_successor
@@ -1254,8 +977,15 @@ impl World {
             if self.hazard_distance(view, target_pose, dimensions) <= 30.0 {
                 continue;
             }
-            let neighbors =
-                Neighbors::target_gap(target, &self.map.network, occupants, vehicle.id, target_s);
+            let neighbors = Neighbors::target_gap(
+                target,
+                &self.map.network,
+                occupants,
+                vehicle,
+                target_s,
+                view,
+                horizon,
+            );
             let yielding = view.and_then(|frame| {
                 self.yielding_neighbour(vehicle, target.index, neighbors.behind, frame)
             });
@@ -1276,9 +1006,10 @@ impl World {
             {
                 continue;
             }
-            let cruise = desired(target, vehicle, target_s);
+            let cruise = forecast.desired(target, vehicle, target_s);
             let front_gap = neighbors.leader(target_s, cruise).0;
-            let (target_accel, front_safe, lead) = predict(projected, target, neighbors.ahead);
+            let (target_accel, front_safe, lead) =
+                forecast.predict(projected, target, neighbors.ahead);
             if merge
                 && let Some(LaneDrop::Current(end)) = drop
                 && let Some(driver) = sumo
@@ -1314,7 +1045,8 @@ impl World {
             }
             let mut new_follower_delta = 0.0;
             if let Some(follower) = neighbors.behind {
-                let (after, rear_safe, rear_lead) = predict(follower, target, Some(projected));
+                let (after, rear_safe, rear_lead) =
+                    forecast.predict(follower, target, Some(projected));
                 // Reserving this lane immediately makes us the follower's
                 // leader. Leave room for its next ballistic step as well.
                 let rear_step = (follower.2 + 0.5 * after * dt).max(0.) * dt;
@@ -1326,10 +1058,11 @@ impl World {
                 {
                     continue;
                 }
-                new_follower_delta = after - predict(follower, target, neighbors.ahead).0;
+                new_follower_delta = after - forecast.predict(follower, target, neighbors.ahead).0;
             }
             let old_follower_delta = here.behind.map_or(0.0, |follower| {
-                predict(follower, lane, here.ahead).0 - predict(follower, lane, Some(current)).0
+                forecast.predict(follower, lane, here.ahead).0
+                    - forecast.predict(follower, lane, Some(current)).0
             });
             let incentive = target_accel - source_accel
                 + politeness * (new_follower_delta + old_follower_delta);

@@ -1,6 +1,6 @@
 //! The path describes the axle midpoint. A tangent at this point is the
 //! direction of velocity, not the orientation of the vehicle body.
-use super::{DirectedLane, Vehicle, World, lane_velocity};
+use super::{Vehicle, World, lane_velocity};
 use crate::math::{Pose3, Vec3, normalize_angle};
 
 pub(super) const MAX_STEER: f64 = 0.6;
@@ -59,49 +59,6 @@ pub(super) fn rolling_yaw(from: Pose3, to: Pose3, wheelbase: f64) -> f64 {
 }
 
 impl World {
-    /// Driver's route within sight, with the starting station in each
-    /// section and the path distance from here to that point. Do not choose
-    /// a branch for an undecided driver or follow an upcoming lane change
-    /// as if it were a longitudinal connection.
-    pub(super) fn driving_sections<'a>(
-        &'a self,
-        car: &'a Vehicle,
-        horizon: f64,
-    ) -> impl Iterator<Item = (&'a DirectedLane, f64, f64)> + 'a {
-        let net = &self.map.network;
-        let path = car.motor_trip().map(|t| t.remaining()).unwrap_or_default();
-        let mut lane = &net.driving_lanes[car.lane_index];
-        let mut from = car.s_along_lane;
-        let mut approach = car.approach;
-        let mut offset = 0.;
-        // Bound even a chain of very short or degenerate connectors.
-        (0..8).map_while(move |hop| {
-            if hop > 0 {
-                offset += (lane.length - from).max(0.);
-                if offset >= horizon {
-                    return None;
-                }
-                let planned = if path.get(hop - 1) == Some(&lane.index) {
-                    path.get(hop).copied()
-                } else if hop == 1 {
-                    car.planned_successor
-                } else {
-                    None
-                };
-                let mut candidates = net.motor_successors_from(lane, approach);
-                let next = if let Some(n) = planned {
-                    candidates.find(|&candidate| candidate == n)?
-                } else {
-                    candidates.next().filter(|_| candidates.next().is_none())?
-                };
-                approach = net.next_approach(approach, lane.index, next);
-                lane = &net.driving_lanes[next];
-                from = 0.;
-            }
-            Some((lane, from, offset))
-        })
-    }
-
     /// Advance the observed body over the driver's selected route. A
     /// connector can end before the far zebra. Continue onto the exit
     /// lane but never choose a branch on behalf of an undecided driver.
