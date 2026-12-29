@@ -220,6 +220,12 @@ fn vacate(occupants: &mut LaneOccupants, vehicle: &Vehicle) {
     }
 }
 
+const QUEUE_GAP_M: f64 = 9.;
+
+fn stopped_leader(gap: f64, speed: f64) -> bool {
+    gap <= QUEUE_GAP_M && speed < 0.15
+}
+
 impl Vehicle {
     pub(super) fn occupied_station(&self, network: &RoadNetwork, index: usize) -> Option<f64> {
         if self.on_path() {
@@ -252,13 +258,13 @@ impl Vehicle {
             return false;
         }
         // The native braking model can approach standstill asymptotically.
-        if red && remaining <= 36.5 && self.speed < 0.001 && gap <= 9.0 {
+        if red && remaining <= 36.5 && self.speed < 0.001 && gap <= QUEUE_GAP_M {
             self.departure_delay_s = Some(reaction);
         }
         let Some(delay) = self.departure_delay_s else {
             return false;
         };
-        if red || (gap <= 9.0 && leader_speed < 0.15) {
+        if red || stopped_leader(gap, leader_speed) {
             self.departure_delay_s = Some(reaction);
             return true;
         }

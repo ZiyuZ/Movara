@@ -1014,6 +1014,11 @@ impl World {
             leader_gap_m: nearest_gap.is_finite().then_some(nearest_gap),
             stop_reason,
             stop_id: match stop_reason {
+                // Distinguish waiting on a stationary queue from the
+                // driver's own reaction time after its leader pulls away.
+                Some(StopReason::DepartureDelay) if stopped_leader(gap, leader_speed) => {
+                    Some(lead_id)
+                }
                 Some(StopReason::BlockedExit | StopReason::JunctionQueue) => blocker,
                 Some(StopReason::MergeCourtesy) => courtesy.map(|(_, id)| id),
                 Some(StopReason::Conflict) => conflict_id,

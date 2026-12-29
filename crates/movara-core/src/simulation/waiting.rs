@@ -54,6 +54,7 @@ impl WaitCause {
             Self::Constraint {
                 reason:
                     StopReason::BlockedExit
+                    | StopReason::DepartureDelay
                     | StopReason::MergeCourtesy
                     | StopReason::JunctionQueue
                     | StopReason::Conflict

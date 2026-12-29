@@ -15,7 +15,14 @@ fn committed_to_cross(
     speed: f64,
     dt: f64,
     color: Option<SignalColor>,
+    granted: bool,
 ) -> bool {
+    // A vehicle placed just beyond its braking aim on a fresh green
+    // still has to give way to the previous phase. A car already
+    // admitted on green retains its reservation as it crosses the line.
+    if color == Some(SignalColor::Green) && !granted {
+        return false;
+    }
     // Reserve conflicts for vehicles rolling beyond the braking aim and for
     // anyone already in the intersection. A car stopped on its own red at
     // the stripe must not consume the entire opposing protected phase.
@@ -267,7 +274,14 @@ impl World {
             let color = aspect(lane, signals);
             let red = color.is_some_and(|c| c != SignalColor::Green);
             let overhang = c.s_along_lane - offset - self.signal_line(lane, length);
-            let committed = committed_to_cross(distance, overhang, c.speed, dt, color);
+            let committed = committed_to_cross(
+                distance,
+                overhang,
+                c.speed,
+                dt,
+                color,
+                c.junction_grant == Some(next),
+            );
             // A braking vehicle can overrun its waiting point. An overrun
             // must not cancel a prior refusal, otherwise it accelerates into
             // the very stream it was braking for. Retry the same request
@@ -503,13 +517,21 @@ mod tests {
     fn a_stopped_red_approach_cannot_hold_the_protected_crossing() {
         use SignalColor::*;
         // A 0.5 m stand-off. The car stopped 0.4 m beyond the driver's aim.
-        assert!(!committed_to_cross(-0.4, -0.1, 0., 0.05, Some(Red)));
-        assert!(!committed_to_cross(-0.5, 0., 0., 0.05, Some(Yellow)));
-        assert!(committed_to_cross(-0.4, -0.1, 0., 0.05, Some(Green)));
-        assert!(committed_to_cross(-0.4, -0.1, 0., 0.05, None));
+        assert!(!committed_to_cross(-0.4, -0.1, 0., 0.05, Some(Red), false));
+        assert!(!committed_to_cross(-0.5, 0., 0., 0.05, Some(Yellow), false));
+        assert!(!committed_to_cross(
+            -1.4,
+            0.9,
+            1.5,
+            0.05,
+            Some(Green),
+            false
+        ));
+        assert!(committed_to_cross(-0.4, -0.1, 0., 0.05, Some(Green), true));
+        assert!(committed_to_cross(-0.4, -0.1, 0., 0.05, None, false));
         // Retain protection for an overshoot or a moving straddler.
-        assert!(committed_to_cross(-0.9, 0.4, 0., 0.05, Some(Red)));
-        assert!(committed_to_cross(-0.4, -0.1, 7., 0.05, Some(Red)));
+        assert!(committed_to_cross(-0.9, 0.4, 0., 0.05, Some(Red), false));
+        assert!(committed_to_cross(-0.4, -0.1, 7., 0.05, Some(Red), false));
         assert!(past_signal_line(0.1, 0.36, Some(Yellow)));
         assert!(!past_signal_line(0.1, 0., Some(Yellow)));
     }
