@@ -43,6 +43,64 @@ pub(super) fn past_signal_line(overhang: f64, advance: f64, color: Option<Signal
         || (overhang > 0. && overhang + advance > 0.35 && color == Some(SignalColor::Yellow))
 }
 
+/// All stations use the source lane's origin, including approaches split
+/// across several short sections. Occupying a conflict is distinct from
+/// having permission to accelerate through it.
+pub(super) struct SignalPosition {
+    pub target: f64,
+    pub distance: f64,
+    pub restricted: bool,
+    pub clearing: bool,
+    stopping: bool,
+    overhang: f64,
+    color: Option<SignalColor>,
+}
+
+impl SignalPosition {
+    pub fn occupies(&self, speed: f64, dt: f64, granted: bool) -> bool {
+        (!self.stopping || speed > 0.15)
+            && committed_to_cross(self.distance, self.overhang, speed, dt, self.color, granted)
+    }
+}
+
+impl World {
+    pub(super) fn signal_position(
+        &self,
+        vehicle: &Vehicle,
+        lane: &DirectedLane,
+        offset: f64,
+        signals: &JunctionSignalController,
+        dt: f64,
+    ) -> SignalPosition {
+        let length = vehicle.dimensions(self.config).0;
+        let target = offset + self.signal_stop(lane, length);
+        let distance = target - vehicle.s_along_lane;
+        let overhang = vehicle.s_along_lane - offset - self.signal_line(lane, length);
+        let color = aspect(lane, signals);
+        let restricted = color.is_some_and(|c| c != SignalColor::Green);
+        // A braking overrun must not become a green light on the next tick.
+        // Continue braking while still on this approach. Once the reference
+        // point physically enters a connector its own conflicts take over.
+        let stopping = restricted
+            && vehicle.longitudinal_step.is_some_and(|step| {
+                step.stop_reason == Some(StopReason::Signal)
+                    && step
+                        .native_driver
+                        .is_some_and(|n| n.crossed_stop_line || step.stop_distance_m == Some(0.))
+            });
+        let clearing = !stopping && past_signal_line(overhang, vehicle.speed * dt, color);
+        SignalPosition {
+            target,
+            distance,
+            restricted,
+            clearing,
+            stopping,
+            overhang,
+            color,
+        }
+    }
+}
+
 pub(super) fn committed_to_cross(
     distance: f64,
     overhang: f64,
@@ -132,10 +190,8 @@ impl World {
                         .max(0.)
                 })
         };
-        // Overshooting the clearance target is not permission to enter on red.
-        let overhang = station - self.signal_line(lane, length);
-        let past_line = past_signal_line(overhang, vehicle.speed * dt, aspect(lane, signals));
-        let pass_signal = exception || past_line;
+        let position = self.signal_position(vehicle, lane, 0., signals, dt);
+        let pass_signal = exception || position.clearing;
         let approach_stop = |lane: &DirectedLane, offset: f64| {
             light_stop(lane)
                 .or_else(|| {

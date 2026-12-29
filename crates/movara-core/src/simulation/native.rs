@@ -80,6 +80,10 @@ pub struct NativeDriverStep {
     pub first_brake_request_s: Option<f64>,
     pub brake_start_s: Option<f64>,
     pub crossed_stop_line: bool,
+    /// Travel from the step origin to the first restricted stripe crossed
+    /// by the front bumper, after resolving contacts on the actual path.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub crossing_travel_m: Option<f64>,
     pub travel_m: f64,
 }
 

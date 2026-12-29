@@ -1,6 +1,7 @@
 //! Coordinate autonomous junction movements before the stop line.
 //! Grants constrain requests to the longitudinal controller, never physical motion.
-use super::signal_approach::committed_to_cross;
+#[cfg(test)]
+use super::signal_approach::{committed_to_cross, past_signal_line};
 use super::*;
 
 #[derive(Clone, Copy, Debug)]
@@ -260,19 +261,10 @@ impl World {
                 continue;
             };
             let length = c.dimensions(self.config).0;
-            let stop = offset + self.signal_stop(lane, length);
-            let distance = stop - c.s_along_lane;
-            let color = aspect(lane, signals);
-            let red = color.is_some_and(|c| c != SignalColor::Green);
-            let overhang = c.s_along_lane - offset - self.signal_line(lane, length);
-            let committed = committed_to_cross(
-                distance,
-                overhang,
-                c.speed,
-                dt,
-                color,
-                c.junction_grant == Some(next),
-            );
+            let position = self.signal_position(c, lane, offset, signals, dt);
+            let stop = position.target;
+            let distance = position.distance;
+            let red = position.restricted;
             // A braking vehicle can overrun its waiting point. An overrun
             // must not cancel a prior refusal, otherwise it accelerates into
             // the very stream it was braking for. Retry the same request
@@ -287,7 +279,7 @@ impl World {
             let yields = self.signals.lane_signs[next].must_yield(0., lanes[next].length);
             // A yield approach can request a gap before the priority stream
             // comes into range. Recheck while a comfortable stop is possible.
-            if (committed && !waiting)
+            if (position.occupies(c.speed, dt, c.junction_grant == Some(next)) && !waiting)
                 || (front
                     && c.junction_grant == Some(next)
                     && (!yields || distance <= c.speed.powi(2) / (2. * self.apparent_decel(c)))
@@ -326,7 +318,7 @@ impl World {
                 preview,
                 yields,
                 since,
-                red: red && !past_signal_line(overhang, c.speed * dt, color),
+                red: red && !position.clearing,
             });
         }
         // Resolve leading vehicles first. Read the resulting reservations

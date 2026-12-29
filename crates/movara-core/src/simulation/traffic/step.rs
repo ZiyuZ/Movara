@@ -202,6 +202,8 @@ impl World {
                         && line < end.min(start + left)
                     {
                         step.crossed_stop_line = true;
+                        step.crossing_travel_m
+                            .get_or_insert(step.travel_m - left + line - start);
                     }
                     left -= (end - start).max(0.0);
                     if left <= 0.0 {

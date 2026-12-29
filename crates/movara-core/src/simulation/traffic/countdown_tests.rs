@@ -33,6 +33,16 @@ fn approach(
     strategy: SignalControlStrategy,
     mode: JunctionSignalOverride,
 ) -> World {
+    approach_at(countdown, strategy, mode, 25., 12.)
+}
+
+fn approach_at(
+    countdown: Option<bool>,
+    strategy: SignalControlStrategy,
+    mode: JunctionSignalOverride,
+    x: f64,
+    speed_mps: f64,
+) -> World {
     let doc = parse_xodr(include_str!("../../../tests/data/plaza_crossing.xodr")).unwrap();
     let mut net = RoadNetwork::from_xodr(&doc, 1.).unwrap();
     let lane = net
@@ -60,14 +70,14 @@ fn approach(
             name: "approach".to_owned(),
             start: Location {
                 key: lane.key.clone(),
-                x: 25.,
+                x,
                 y: -1.75,
             },
             model: Some(VehicleModel::ModelY),
             headsign: None,
             exit: None,
             stops: None,
-            speed_mps: 12.,
+            speed_mps,
             curb_stop: None,
         }],
         ..Default::default()
@@ -141,4 +151,82 @@ fn only_a_visible_scheduled_countdown_anticipates_the_end_of_green() {
         assert!(now.s_along_lane < 78.);
     }
     assert!(scheduled.vehicles()[0].speed < 0.1);
+}
+
+#[test]
+fn an_infeasible_stop_follows_the_brake_trajectory_and_waits_for_green() {
+    // A car is placed less than half a metre before the stripe with its
+    // brakes released. A full stop fits on the approach but beyond the paint.
+    let mut w = approach_at(
+        None,
+        SignalControlStrategy::FixedTime,
+        JunctionSignalOverride::HoldEastWestGreen,
+        77.45,
+        3.5,
+    );
+    let car = &w.vehicles()[0];
+    let stripe = w.signal_line(
+        &w.network().driving_lanes[car.lane_index],
+        car.dimensions(w.config).0,
+    );
+    assert!(car.s_along_lane < stripe);
+    let mut crossings = 0;
+    for _ in 0..65 {
+        let before = &w.vehicles()[0];
+        let (s, v) = (before.s_along_lane, before.speed);
+        w.step(0.05).unwrap();
+        let after = &w.vehicles()[0];
+        let step = after.longitudinal_step.unwrap();
+        let driver = step.native_driver.unwrap();
+        crossings += usize::from(driver.crossed_stop_line);
+        assert!(v - after.speed <= 0.05 * driver.physical_limit_mps2 + 1e-8);
+        assert!((after.s_along_lane - s - driver.travel_m).abs() < 1e-7);
+        assert!(step.path_limited_m < 1e-8);
+    }
+    assert_eq!(crossings, 1);
+    assert!(w.vehicles()[0].s_along_lane > stripe);
+    assert_eq!(w.vehicles()[0].speed, 0.);
+    w.set_junction_signal(
+        14,
+        JunctionTiming::default(),
+        JunctionSignalOverride::HoldNorthSouthGreen,
+    )
+    .unwrap();
+    // Include the sampled observation and departure reaction delay.
+    for _ in 0..40 {
+        w.step(0.05).unwrap();
+        if w.vehicles()[0].speed > 0.1 {
+            return;
+        }
+    }
+    panic!(
+        "green released no traffic: {:?}",
+        w.vehicles()[0].longitudinal_step
+    );
+}
+
+#[test]
+fn ordinary_red_stops_before_the_stripe_across_timestep_sizes() {
+    for dt in [0.02, 0.05, 0.1] {
+        let mut w = approach(
+            None,
+            SignalControlStrategy::FixedTime,
+            JunctionSignalOverride::HoldEastWestGreen,
+        );
+        for _ in 0..(20. / dt) as usize {
+            w.step(dt).unwrap();
+            let step = w.vehicles()[0].longitudinal_step.unwrap();
+            assert!(!step.native_driver.unwrap().crossed_stop_line);
+            assert_eq!(step.path_limited_m, 0.);
+        }
+        let car = &w.vehicles()[0];
+        assert!(car.speed < 1e-3, "dt {dt}, {:?}", car.longitudinal_step);
+        assert!(
+            car.s_along_lane
+                < w.signal_line(
+                    &w.network().driving_lanes[car.lane_index],
+                    car.dimensions(w.config).0
+                )
+        );
+    }
 }

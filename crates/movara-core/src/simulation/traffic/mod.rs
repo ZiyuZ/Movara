@@ -8,7 +8,6 @@ mod following;
 mod preview;
 mod signal_approach;
 pub(super) use signal_approach::red_or_yellow;
-use signal_approach::{aspect, past_signal_line};
 mod diverge;
 pub(super) mod longitudinal;
 mod motion;

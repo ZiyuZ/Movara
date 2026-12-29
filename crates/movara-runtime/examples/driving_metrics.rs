@@ -27,6 +27,17 @@ struct Previous {
     cause: Option<LongitudinalCause>,
     emergency: bool,
     changing_to: Option<usize>,
+    signal: Option<SignalApproach>,
+}
+
+/// Compare two distances from the same decision instant. At a crossing,
+/// distance_m includes only the fraction of the last step up to the stripe.
+#[derive(Clone, Copy, Serialize)]
+struct SignalApproach {
+    first_signal_target_s: f64,
+    speed_mps: f64,
+    minimum_braking_m: Option<f64>,
+    distance_m: f64,
 }
 
 #[derive(Default, Serialize)]
@@ -78,11 +89,11 @@ struct BrakeOnset {
     leader: Option<u64>,
 }
 
-/// A final speed change that the brakes alone cannot explain. Keep the
+/// Keep actual crossings separate from nonphysical speed changes. Keep the
 /// original request and the path/sweep reductions even when the onset of
 /// hard braking occurred on an earlier step.
 #[derive(Serialize)]
-struct BrakeLimitEvent {
+struct MotionEvent {
     time_s: f64,
     vehicle: u64,
     lane: LaneKey,
@@ -91,6 +102,7 @@ struct BrakeLimitEvent {
     junction_id: Option<u64>,
     phase_at_end: Option<JunctionPhase>,
     immobilizing_contact: Option<ContactId>,
+    signal_approach: Option<SignalApproach>,
     step: LongitudinalStep,
 }
 
@@ -139,7 +151,8 @@ struct Metrics {
     native_braking: BTreeMap<LongitudinalCause, Braking>,
     hard_braking_episodes: u64,
     hard_braking_onsets: Vec<BrakeOnset>,
-    brake_limit_exceedances: Vec<BrakeLimitEvent>,
+    brake_limit_exceedances: Vec<MotionEvent>,
+    signal_crossings: Vec<MotionEvent>,
     impacts: usize,
     arrivals: usize,
     ego_arrival_s: Option<f64>,
@@ -174,6 +187,20 @@ impl Metrics {
             self.peak_deceleration_mps2 = self.peak_deceleration_mps2.max(-acceleration);
             // Count actual episodes separately from emergency requests.
             let cause = step.native_driver.map(|driver| driver.cause);
+            let signal = step
+                .native_driver
+                .filter(|_| step.stop_reason == Some(StopReason::Signal))
+                .map(|driver| {
+                    let mut approach =
+                        old.signal.filter(|_| contiguous).unwrap_or(SignalApproach {
+                            first_signal_target_s: (tick - 1) as f64 * DT,
+                            speed_mps: step.start_speed,
+                            minimum_braking_m: driver.estimated_stop_distance_m,
+                            distance_m: 0.,
+                        });
+                    approach.distance_m += driver.crossing_travel_m.unwrap_or(driver.travel_m);
+                    approach
+                });
             let lane = |i: usize| world.network().driving_lanes[i].key.clone();
             if acceleration < -HARD_BRAKING && (!contiguous || old.acceleration >= -HARD_BRAKING) {
                 self.hard_braking_episodes += 1;
@@ -189,7 +216,7 @@ impl Metrics {
                 });
             }
             if let Some(driver) = step.native_driver
-                && -acceleration > driver.physical_limit_mps2 + 1e-6
+                && (driver.crossed_stop_line || -acceleration > driver.physical_limit_mps2 + 1e-6)
             {
                 let junction_id = world.network().driving_lanes[car.lane_index].signal_junction_id;
                 let phase_at_end = junction_id.and_then(|id| {
@@ -199,7 +226,7 @@ impl Metrics {
                         .find(|j| j.junction_id == id)
                         .map(|j| j.phase)
                 });
-                self.brake_limit_exceedances.push(BrakeLimitEvent {
+                let event = || MotionEvent {
                     time_s: tick as f64 * DT,
                     vehicle: car.id,
                     lane: lane(car.lane_index),
@@ -208,8 +235,15 @@ impl Metrics {
                     junction_id,
                     phase_at_end,
                     immobilizing_contact: car.accident_contact_id(),
+                    signal_approach: signal,
                     step,
-                });
+                };
+                if driver.crossed_stop_line {
+                    self.signal_crossings.push(event());
+                }
+                if -acceleration > driver.physical_limit_mps2 + 1e-6 {
+                    self.brake_limit_exceedances.push(event());
+                }
             }
             if acceleration < -0.1
                 && let Some(driver) = step.native_driver
@@ -290,6 +324,7 @@ impl Metrics {
                 acceleration,
                 cause,
                 emergency: step.emergency_braking,
+                signal: signal.filter(|_| !step.native_driver.is_some_and(|d| d.crossed_stop_line)),
                 changing_to,
             };
         }

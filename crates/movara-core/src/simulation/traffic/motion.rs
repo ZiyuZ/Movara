@@ -277,14 +277,16 @@ impl World {
                         vehicle.speed = vehicle.speed.min(rules.limit_at(lane, end));
                     }
                 }
-                if !(path.is_empty() && pass_signal) && red_or_yellow(lane, signals) {
-                    // Native drivers brake to the buffered target with finite pressure.
-                    // The last guard is the physical line, never a backwards position correction.
-                    let stop = if motion.is_some() {
-                        self.signal_line(lane, length).max(0.)
-                    } else {
-                        self.signal_stop(lane, length)
-                    };
+                // Reference models impose a discrete stop. For the native
+                // model the same integrated motion must drive position, speed,
+                // conflict occupancy and the swept impact test. A painted
+                // line cannot absorb kinetic energy. Record actual crossings
+                // after contact resolution in settle_motion.
+                if motion.is_none()
+                    && !(path.is_empty() && pass_signal)
+                    && red_or_yellow(lane, signals)
+                {
+                    let stop = self.signal_stop(lane, length);
                     limited_by_traffic |= s > stop.max(lane_start_s);
                     s = s.min(stop.max(lane_start_s));
                     if s >= stop {
