@@ -5881,7 +5881,32 @@
           "plaza_pedestrians": 20,
           "seed": 1912,
           "model": "MovaraNative",
-          "timings": {},
+          "timings": {
+            "4": {
+              "countdown": true
+            },
+            "5": {
+              "countdown": true
+            },
+            "6": {
+              "countdown": true
+            },
+            "7": {
+              "countdown": true
+            },
+            "8": {
+              "countdown": true
+            },
+            "9": {
+              "countdown": true
+            },
+            "10": {
+              "countdown": true
+            },
+            "11": {
+              "countdown": true
+            }
+          },
           "flows": [
             {
               "entry": {
@@ -6207,7 +6232,32 @@
           "plaza_pedestrians": 18,
           "seed": 1913,
           "model": "MovaraNative",
-          "timings": {},
+          "timings": {
+            "4": {
+              "countdown": true
+            },
+            "5": {
+              "countdown": true
+            },
+            "6": {
+              "countdown": true
+            },
+            "7": {
+              "countdown": true
+            },
+            "8": {
+              "countdown": true
+            },
+            "9": {
+              "countdown": true
+            },
+            "10": {
+              "countdown": true
+            },
+            "11": {
+              "countdown": true
+            }
+          },
           "flows": [
             {
               "entry": {
@@ -6537,7 +6587,32 @@
           "plaza_pedestrians": 12,
           "seed": 1914,
           "model": "MovaraNative",
-          "timings": {},
+          "timings": {
+            "4": {
+              "countdown": true
+            },
+            "5": {
+              "countdown": true
+            },
+            "6": {
+              "countdown": true
+            },
+            "7": {
+              "countdown": true
+            },
+            "8": {
+              "countdown": true
+            },
+            "9": {
+              "countdown": true
+            },
+            "10": {
+              "countdown": true
+            },
+            "11": {
+              "countdown": true
+            }
+          },
           "flows": [
             {
               "entry": {

@@ -17,7 +17,7 @@ for name in ("HarborAvenue", "RoadLab", "ConflictLab", "XinjiekouSquare"):
             "cars": 24,
             "urban_fleet": True,
             "flows": [],
-            "timings": {},
+            "timings": project["traffic"]["current"]["plans"][0]["timings"],
             "environment": {
                 "sun_elevation_deg": 56,
                 "sun_azimuth_deg": 35,

@@ -1,7 +1,8 @@
 //! Replay one project plan without a server, a viewport or changes to the project.
 //! Run with a .movara.json path, optional whole seconds, then a zero-based plan index.
+//! Use --trace-ego, --seed=N, --countdown=on|off and --step-ms=N for comparisons.
 use movara_core::{
-    ContactId, JunctionPhase, LaneKey, World,
+    ContactId, JunctionPhase, LaneKey, SignalColor, World,
     contact::footprints_overlap,
     simulation::{LongitudinalCause, LongitudinalStep, StopReason, TripEvent},
 };
@@ -17,12 +18,29 @@ use std::{
     fs,
 };
 
-const DT: f64 = 0.05;
 const HARD_BRAKING: f64 = 4.5;
+
+// Use integer millisecond boundaries like the session API. A final short
+// interval ends exactly at the requested duration even for e.g. 33 ms.
+#[derive(Clone, Copy, Default)]
+struct Interval {
+    start_ms: usize,
+    end_ms: usize,
+}
+
+impl Interval {
+    fn dt(self) -> f64 {
+        (self.end_ms - self.start_ms) as f64 / 1000.
+    }
+
+    fn end_s(self) -> f64 {
+        self.end_ms as f64 / 1000.
+    }
+}
 
 #[derive(Default)]
 struct Previous {
-    tick: usize,
+    end_ms: usize,
     acceleration: f64,
     cause: Option<LongitudinalCause>,
     emergency: bool,
@@ -38,6 +56,31 @@ struct SignalApproach {
     speed_mps: f64,
     minimum_braking_m: Option<f64>,
     distance_m: f64,
+}
+
+impl SignalApproach {
+    fn observe(
+        previous: Option<&Previous>,
+        tick: Interval,
+        step: LongitudinalStep,
+        travel: f64,
+    ) -> Option<Self> {
+        let driver = step.native_driver?;
+        if step.stop_reason != Some(StopReason::Signal) {
+            return None;
+        }
+        let mut approach = previous
+            .filter(|p| p.end_ms == tick.start_ms)
+            .and_then(|p| p.signal)
+            .unwrap_or(Self {
+                first_signal_target_s: tick.start_ms as f64 / 1000.,
+                speed_mps: step.start_speed,
+                minimum_braking_m: driver.estimated_stop_distance_m,
+                distance_m: 0.,
+            });
+        approach.distance_m += travel;
+        Some(approach)
+    }
 }
 
 #[derive(Default, Serialize)]
@@ -101,6 +144,8 @@ struct MotionEvent {
     deceleration_mps2: f64,
     junction_id: Option<u64>,
     phase_at_end: Option<JunctionPhase>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    signal_at_start: Option<SignalColor>,
     immobilizing_contact: Option<ContactId>,
     signal_approach: Option<SignalApproach>,
     step: LongitudinalStep,
@@ -119,15 +164,17 @@ struct EgoSample {
     stop: Option<StopReason>,
 }
 
-fn sample(world: &World, tick: usize, id: u64) -> Option<EgoSample> {
+fn sample(world: &World, tick: Interval, id: u64) -> Option<EgoSample> {
     let car = world.vehicles().iter().find(|v| v.id == id)?;
     let step = car.longitudinal_step;
     Some(EgoSample {
-        time_s: tick as f64 * DT,
+        time_s: tick.end_s(),
         x: car.pose.position.x,
         y: car.pose.position.y,
         speed_mps: car.speed,
-        acceleration_mps2: step.map(|s| (car.speed - s.start_speed) / DT),
+        acceleration_mps2: step
+            .filter(|_| tick.dt() > 0.)
+            .map(|s| (car.speed - s.start_speed) / tick.dt()),
         changing_lane: car.lane_change.is_some(),
         door_open: car
             .doors
@@ -152,6 +199,7 @@ struct Metrics {
     hard_braking_episodes: u64,
     hard_braking_onsets: Vec<BrakeOnset>,
     brake_limit_exceedances: Vec<MotionEvent>,
+    green_passages: u64,
     signal_crossings: Vec<MotionEvent>,
     impacts: usize,
     arrivals: usize,
@@ -162,7 +210,7 @@ impl Metrics {
     fn observe(
         &mut self,
         world: &World,
-        tick: usize,
+        tick: Interval,
         ego: Option<u64>,
         previous: &mut HashMap<u64, Previous>,
     ) {
@@ -172,9 +220,63 @@ impl Metrics {
             if let TripEvent::Arrived { vehicle, .. } = event {
                 self.arrivals += 1;
                 if Some(*vehicle) == ego {
-                    self.ego_arrival_s.get_or_insert(tick as f64 * DT);
+                    self.ego_arrival_s.get_or_insert(tick.end_s());
                 }
             }
+        }
+        let event = |vehicle,
+                     lane_index: usize,
+                     end_speed_mps,
+                     step: LongitudinalStep,
+                     signal_approach,
+                     signal_at_start| {
+            let lane = &world.network().driving_lanes[lane_index];
+            let junction_id = lane.signal_junction_id;
+            MotionEvent {
+                time_s: tick.end_s(),
+                vehicle,
+                lane: lane.key.clone(),
+                end_speed_mps,
+                deceleration_mps2: (step.start_speed - end_speed_mps) / tick.dt(),
+                junction_id,
+                phase_at_end: junction_id.and_then(|id| {
+                    world
+                        .junction_signals()
+                        .into_iter()
+                        .find(|j| j.junction_id == id)
+                        .map(|j| j.phase)
+                }),
+                signal_at_start,
+                immobilizing_contact: world
+                    .vehicles()
+                    .iter()
+                    .find(|c| c.id == vehicle)
+                    .and_then(|c| c.accident_contact_id()),
+                signal_approach,
+                step,
+            }
+        };
+        // A crossing can end on a connector or beyond the open boundary.
+        // Read the settled path before advancing per-driver history.
+        for passage in world.signal_passages() {
+            if passage.color == SignalColor::Green {
+                self.green_passages += 1;
+                continue;
+            }
+            let approach = SignalApproach::observe(
+                previous.get(&passage.vehicle),
+                tick,
+                passage.step,
+                passage.travel_m,
+            );
+            self.signal_crossings.push(event(
+                passage.vehicle,
+                passage.lane_index,
+                passage.end_speed_mps,
+                passage.step,
+                approach,
+                Some(passage.color),
+            ));
         }
         for car in world.vehicles() {
             let Some(step) = car.longitudinal_step else {
@@ -182,31 +284,25 @@ impl Metrics {
             };
             self.samples += 1;
             let old = previous.entry(car.id).or_default();
-            let contiguous = old.tick > 0 && old.tick + 1 == tick;
-            let acceleration = (car.speed - step.start_speed) / DT;
+            let contiguous = old.end_ms > 0 && old.end_ms == tick.start_ms;
+            let acceleration = (car.speed - step.start_speed) / tick.dt();
             self.peak_deceleration_mps2 = self.peak_deceleration_mps2.max(-acceleration);
             // Count actual episodes separately from emergency requests.
             let cause = step.native_driver.map(|driver| driver.cause);
-            let signal = step
-                .native_driver
-                .filter(|_| step.stop_reason == Some(StopReason::Signal))
-                .map(|driver| {
-                    let mut approach =
-                        old.signal.filter(|_| contiguous).unwrap_or(SignalApproach {
-                            first_signal_target_s: (tick - 1) as f64 * DT,
-                            speed_mps: step.start_speed,
-                            minimum_braking_m: driver.estimated_stop_distance_m,
-                            distance_m: 0.,
-                        });
-                    approach.distance_m += driver.crossing_travel_m.unwrap_or(driver.travel_m);
-                    approach
-                });
+            let signal = step.native_driver.and_then(|d| {
+                SignalApproach::observe(
+                    Some(old),
+                    tick,
+                    step,
+                    d.crossing_travel_m.unwrap_or(d.travel_m),
+                )
+            });
             let lane = |i: usize| world.network().driving_lanes[i].key.clone();
             if acceleration < -HARD_BRAKING && (!contiguous || old.acceleration >= -HARD_BRAKING) {
                 self.hard_braking_episodes += 1;
                 self.hard_braking_onsets.push(BrakeOnset {
                     vehicle: car.id,
-                    time_s: tick as f64 * DT,
+                    time_s: tick.end_s(),
                     lane: lane(car.lane_index),
                     speed_mps: step.start_speed,
                     cause,
@@ -216,51 +312,33 @@ impl Metrics {
                 });
             }
             if let Some(driver) = step.native_driver
-                && (driver.crossed_stop_line || -acceleration > driver.physical_limit_mps2 + 1e-6)
+                && -acceleration > driver.physical_limit_mps2 + 1e-6
             {
-                let junction_id = world.network().driving_lanes[car.lane_index].signal_junction_id;
-                let phase_at_end = junction_id.and_then(|id| {
-                    world
-                        .junction_signals()
-                        .into_iter()
-                        .find(|j| j.junction_id == id)
-                        .map(|j| j.phase)
-                });
-                let event = || MotionEvent {
-                    time_s: tick as f64 * DT,
-                    vehicle: car.id,
-                    lane: lane(car.lane_index),
-                    end_speed_mps: car.speed,
-                    deceleration_mps2: -acceleration,
-                    junction_id,
-                    phase_at_end,
-                    immobilizing_contact: car.accident_contact_id(),
-                    signal_approach: signal,
+                self.brake_limit_exceedances.push(event(
+                    car.id,
+                    car.lane_index,
+                    car.speed,
                     step,
-                };
-                if driver.crossed_stop_line {
-                    self.signal_crossings.push(event());
-                }
-                if -acceleration > driver.physical_limit_mps2 + 1e-6 {
-                    self.brake_limit_exceedances.push(event());
-                }
+                    signal,
+                    None,
+                ));
             }
             if acceleration < -0.1
                 && let Some(driver) = step.native_driver
             {
                 let braking = self.native_braking.entry(driver.cause).or_default();
-                braking.seconds += DT;
+                braking.seconds += tick.dt();
                 if -acceleration > braking.peak_deceleration_mps2 {
                     braking.peak_deceleration_mps2 = -acceleration;
                     braking.vehicle_at_peak = car.id;
-                    braking.time_at_peak_s = tick as f64 * DT;
+                    braking.time_at_peak_s = tick.end_s();
                 }
             }
-            let jerk = (acceleration - old.acceleration).abs() / DT;
+            let jerk = (acceleration - old.acceleration).abs() / tick.dt();
             if contiguous && jerk > self.peak_jerk_mps3 {
                 self.peak_jerk_mps3 = jerk;
                 self.peak_jerk_event = Some(Jerk {
-                    time_s: tick as f64 * DT,
+                    time_s: tick.end_s(),
                     vehicle: car.id,
                     lane: lane(car.lane_index),
                     previous_acceleration_mps2: old.acceleration,
@@ -294,7 +372,7 @@ impl Metrics {
                     (p.x - car.pose.position.x).hypot(p.y - car.pose.position.y)
                 });
                 self.closest_observation = Some(Gap {
-                    time_s: tick as f64 * DT,
+                    time_s: tick.end_s(),
                     vehicle: car.id,
                     leader,
                     follower_lane: lane(car.lane_index),
@@ -320,7 +398,7 @@ impl Metrics {
                 self.lane_changes_completed += 1;
             }
             *old = Previous {
-                tick,
+                end_ms: tick.end_ms,
                 acceleration,
                 cause,
                 emergency: step.emergency_braking,
@@ -328,37 +406,52 @@ impl Metrics {
                 changing_to,
             };
         }
-        previous.retain(|_, state| state.tick == tick);
+        previous.retain(|_, state| state.end_ms == tick.end_ms);
     }
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let mut args = env::args_os().skip(1).collect::<Vec<_>>();
-    let trace = args.last().is_some_and(|arg| arg == "--trace-ego");
-    if trace {
-        args.pop();
+    const USAGE: &str = "expected PROJECT.movara.json [SECONDS] [PLAN_INDEX] [--trace-ego] [--seed=N] [--countdown=on|off] [--step-ms=N]";
+    let mut args = env::args_os().skip(1);
+    let path = args.next().ok_or(USAGE)?;
+    let mut trace = false;
+    let mut step_ms = 50;
+    let (mut seconds, mut index, mut seed, mut countdown) = (None, None, None, None);
+    for arg in args {
+        let value = arg.to_str().ok_or(USAGE)?;
+        match value.split_once('=') {
+            Some(("--countdown", "on")) => countdown = Some(true),
+            Some(("--countdown", "off")) => countdown = Some(false),
+            Some(("--seed", n)) => seed = Some(n.parse::<u64>()?),
+            Some(("--step-ms", n)) => step_ms = n.parse::<usize>()?,
+            None if value == "--trace-ego" => trace = true,
+            None if seconds.is_none() => seconds = Some(value.parse::<usize>()?),
+            None if index.is_none() => index = Some(value.parse::<usize>()?),
+            _ => return Err(USAGE.into()),
+        }
     }
-    let mut args = args.into_iter();
-    let path = args
-        .next()
-        .ok_or("expected PROJECT.movara.json [SECONDS] [PLAN_INDEX] [--trace-ego]")?;
-    let seconds = args
-        .next()
-        .map(|v| v.to_string_lossy().parse::<usize>())
-        .transpose()?
-        .unwrap_or(30);
-    let index = args
-        .next()
-        .map(|v| v.to_string_lossy().parse::<usize>())
-        .transpose()?;
-    if seconds == 0 || args.next().is_some() {
-        return Err("expected PROJECT.movara.json [SECONDS] [PLAN_INDEX] [--trace-ego]".into());
+    let seconds = seconds.unwrap_or(30);
+    if seconds == 0 || !(1..=1000).contains(&step_ms) {
+        return Err(USAGE.into());
     }
-    let ticks = seconds.checked_mul(20).ok_or("duration too large")?;
+    let duration_ms = seconds.checked_mul(1000).ok_or("duration too large")?;
     let project = Project::load(Source::Project(serde_json::from_slice(&fs::read(path)?)?))?;
     let plans = project.traffic().traffic_plans();
     let index = index.unwrap_or(plans.active);
-    let plan = plans.plans.get(index).ok_or("plan index out of range")?;
+    let mut plan = plans
+        .plans
+        .get(index)
+        .ok_or("plan index out of range")?
+        .clone();
+    if let Some(seed) = seed {
+        plan.seed = seed;
+    }
+    if let Some(enabled) = countdown {
+        for junction in &project.map()?.network().signalized_junctions {
+            let id = junction.junction_id.to_string();
+            plan.timings.entry(id).or_default().countdown = Some(enabled);
+        }
+    }
     let mut session = InitialState::Plan(Box::new(plan.clone())).start(project.map()?.clone())?;
     let ego = session.ego_entity_id().map(|v| v.0);
     let mut previous = HashMap::new();
@@ -366,13 +459,17 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut samples = Vec::new();
     let tracing = ego.filter(|_| trace);
     if let Some(id) = tracing {
-        samples.extend(sample(session.traffic(), 0, id));
+        samples.extend(sample(session.traffic(), Interval::default(), id));
     }
-    for tick in 1..=ticks {
-        session.step(DT)?;
+    for start_ms in (0..duration_ms).step_by(step_ms) {
+        let tick = Interval {
+            start_ms,
+            end_ms: start_ms.saturating_add(step_ms).min(duration_ms),
+        };
+        session.step(tick.dt())?;
         metrics.observe(session.traffic(), tick, ego, &mut previous);
         if let Some(id) = tracing
-            && tick.is_multiple_of(4)
+            && tick.start_ms / 200 != tick.end_ms / 200
         {
             samples.extend(sample(session.traffic(), tick, id));
         }
@@ -393,8 +490,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut report = serde_json::json!({
         "initial_ego":ego,"initial_ego_at_end":last_ego,
         "plan":plan.name,"plan_index":index,"model":plan.model,"seed":plan.seed,
-        "seconds":seconds,"step_s":DT,"metrics":metrics,
+        "seconds":seconds,"step_s":step_ms as f64 / 1000.,"metrics":metrics,
     });
+    if let Some(enabled) = countdown {
+        report["countdown_override"] = enabled.into();
+    }
     if trace {
         report["ego_trace"] = serde_json::to_value(samples)?;
     }

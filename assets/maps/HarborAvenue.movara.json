@@ -2410,6 +2410,51 @@
     "undo": [],
     "redo": []
   },
+  "traffic": {
+    "current": {
+      "active": 0,
+      "plans": [
+        {
+          "environment": {
+            "cloud_cover": 0.15,
+            "fog_start_m": 0.0,
+            "fog_visibility_m": 2000.0,
+            "global_friction_scale": 1.0,
+            "precipitation": "None",
+            "puddle_cover": 0.0,
+            "road_wetness": 0.0,
+            "sand_cover": 0.0,
+            "snow_cover": 0.0,
+            "sun_azimuth_deg": 35.0,
+            "sun_elevation_deg": 56.0,
+            "wind_intensity": 0.0
+          },
+          "name": "Plan 1",
+          "cars": 18,
+          "pedestrians": 1,
+          "seed": 42,
+          "model": "MovaraNative",
+          "timings": {
+            "0": {
+              "countdown": true
+            },
+            "2": {
+              "countdown": true
+            },
+            "4": {
+              "countdown": true
+            },
+            "6": {
+              "countdown": true
+            }
+          },
+          "flows": []
+        }
+      ]
+    },
+    "undo": [],
+    "redo": []
+  },
   "controls": {
     "auto:1+2": {
       "control": null,
