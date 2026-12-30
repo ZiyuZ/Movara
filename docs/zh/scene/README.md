@@ -87,6 +87,8 @@ Rust 组件 [movara-scene](../../../crates/movara-scene/src/lib.rs) 使用核心
 
 道路、信号和参与者由运行时绘制，静态建筑和广场由[场景构建脚本](../../../scripts/build_xinjiekou_scenery.py)导出。修改路网后请重新校验并构建模型，以保持空间对齐。
 
+从广场中心向西北看，可以通过白色窗框和圆形楼冠辨认[金陵饭店](https://upload.wikimedia.org/wikipedia/commons/3/36/Jinling_Hotel.jpg)。东南角的[南京新百](https://www.sohu.com/a/657364405_121181828)采用竖向金属饰条，西南角的[中央商场](https://www.vrqjcs.com/p/6a8eb1a371a9b018)采用弧形玻璃入口。建筑外形参考街景照片，立面尺寸为估算值。两块大屏的画面由构建脚本绘制。
+
 ## 真实路口重建顺序
 
 1. 记录资料日期、坐标原点和比例尺。分别记录每个进口的车道数、转向箭头、停止线、出口和信号相位，注明实测、文献和推定的区别。

@@ -1167,128 +1167,374 @@ def tower(name, x, y, w, d, base, top, m, cut=3, steps=1):
     place(b.mesh())
 
 
-def mall(name, x, y, h, m, trim, corner):
-    b = Batch(name)
-    w = 91
-    a, bDir = math.copysign(1, x), math.copysign(1, y)
-    steps = 8 if corner > 12 else 1
-    b.box(x, y, 0.11, w - 3, w - 3, 8.89, shops, corner - 1.5, steps)
-    b.box(x, y, 9, w, w, h - 9, m, corner, steps)
-    path = rect(x, y, w, w, corner, steps)
-    # A single thin glazing skin surrounds recessed retail bays. Each opening
-    # has a real floor, light shelf, display plinth and a separate back wall.
+# Original display artwork. Each screen has a single continuous UV field,
+# so its artwork wraps the corner without restarting at every glazing bay.
+def media_wall(name, warm):
+    w, h = 1536, 704
+    yy, xx = np.mgrid[:h, :w]
+    x, y = xx / w, yy / h
+    palette = (
+        ["261646", "702065", "e45345", "ffb454", "fff2bd"]
+        if warm
+        else ["0d2438", "145b71", "20989a", "abd8cf", "fff3d5"]
+    )
+    cols = np.array([list(bytes.fromhex(c)) for c in palette])
+
+    def gradient(t):
+        return np.stack(
+            [np.interp(t, np.linspace(0, 1, len(c)), c) for c in cols.T], -1
+        )
+
+    field = gradient(0.34 + 0.53 * y + 0.15 * x)
+    if warm:
+        # Layered silk folds, with fine gold threads following the weave.
+        for i in range(6):
+            v = y - (
+                0.34
+                + i * 0.122
+                + 0.31 * np.sin(x * 5 + i * 0.41)
+                + 0.08 * np.cos(x * 9 - i * 0.25)
+            )
+            t = 0.14 + 0.7 * np.exp(-v.clip(0) * 6) + 0.095 * np.cos(x * 12 + i)
+            field = np.where((v > 0)[:, :, None], gradient(t), field)
+            field[(v > 0.009) & (v < 0.012)] = cols[-1]
+    else:
+        # Misty mountain silhouettes, reflected in the river.
+        field[((x - 0.65) * w) ** 2 + ((y - 0.36) * h) ** 2 < 88**2] = [255, 220, 155]
+        for i in range(7):
+            ridge = (
+                0.46
+                + i * 0.064
+                + 0.09 * np.sin(x * 7 + i)
+                + 0.03 * np.cos(x * 22 + i * 3)
+                + 0.014 * np.sin(x * 57 + i)
+            )
+            field = np.where(
+                (y > ridge)[:, :, None],
+                gradient(0.66 - 0.092 * i + (y - ridge) * 0.64),
+                field,
+            )
+        water = int(h * 0.82)
+        rows = np.arange(water, h)
+        reflected = (2 * water - rows + 6 * np.sin(rows * 0.55)).astype(int)
+        field[water:] = field[reflected] * 0.84 + 22
+    img = Image.fromarray(field.astype("uint8"))
+    draw = ImageDraw.Draw(img)
+    font = ImageFont.truetype(ARGS.font, 126)
+    draw.text(
+        (w * 0.38, h * 0.43),
+        "锦  绣  金  陵" if warm else "山  水  城  林",
+        anchor="mm",
+        font=font,
+        fill="#fff9e7",
+    )
+    draw.text(
+        (w * 0.38, h * 0.60),
+        "N   A   N   J   I   N   G",
+        anchor="mm",
+        font=ImageFont.truetype(ARGS.font, 38),
+        fill="#fff9e7",
+    )
+    mat = material("Windows " + name, "ffffff", 0.42, 0.03, 1.55)
+    for channel in ("Base Color", "Emission Color"):
+        map_texture(mat, img, channel)
+    return mat
+
+
+def lettering(batch, text, x, y, z, angle, radius, size, step, mat):
+    """Raised glyphs on a drum, or on a flat lintel when radius is zero."""
+    font = bpy.data.fonts.load(ARGS.font, check_existing=True)
+    for i, char in enumerate(text):
+        if char == " ":
+            continue
+        dx = (i - (len(text) - 1) / 2) * step
+        a = angle + (dx / radius if radius else 0)
+        u = 0 if radius else dx
+        curve = bpy.data.curves.new("Inscription", "FONT")
+        curve.body = char
+        curve.font = font
+        curve.size = size
+        curve.align_x = "CENTER"
+        curve.align_y = "CENTER"
+        curve.extrude = 0.052
+        curve.resolution_u = 4
+        ob = bpy.data.objects.new("Glyph", curve)
+        bpy.context.collection.objects.link(ob)
+        # Bake into the owning building to avoid a draw call per letter.
+        mesh = ob.to_mesh()
+        for f in mesh.polygons:
+            points = []
+            for k in f.vertices:
+                px, py, pz = mesh.vertices[k].co
+                points.append(
+                    (
+                        x + (px + u) * cos(a) + (radius + pz) * sin(a),
+                        y + (px + u) * sin(a) - (radius + pz) * cos(a),
+                        z + py,
+                    )
+                )
+            batch.face(points, mat)
+        ob.to_mesh_clear()
+        bpy.data.objects.remove(ob, do_unlink=True)
+        bpy.data.curves.remove(curve)
+
+
+opal = material("Windows Opal", "fff1d7", 0.25, 0.2, 1.65)
+ruby = material("Windows Scarlet", "e02524", 0.26, 0.22, 2.6)
+smoke = material("Smoked blue mirror", "364956", 0.18, 0.53)
+alabaster = material("Windows Fritted glass", "bbcbd1", 0.32, 0.34, 0.34)
+lavender = material("Windows Ribbon", "bcb8f5", 0.32, 0.26, 1.4)
+teal = material("Windows Atrium", "174447", 0.22, 0.32, 0.29)
+
+
+room = material("Windows Guest rooms", "466169", 0.2, 0.44, 1.18)
+room.node_tree.nodes["Principled BSDF"].inputs["Emission Color"].default_value = (
+    1,
+    0.68,
+    0.38,
+    1,
+)
+
+
+def podium(x, y, h, r, wall, trim, suites):
+    """Glazed street floor below a rounded, panelled podium."""
+    hotel = y > 0
+    central = x < 0 and not hotel
+    b = Batch(
+        "Jinling arcade"
+        if hotel
+        else "Central department store"
+        if central
+        else "Xinbai podium"
+    )
+    a = math.atan2(-x, y)
+    cx, cy = x - (45.5 - r) * math.copysign(1, x), y - (45.5 - r) * math.copysign(1, y)
+
+    def outline(d):
+        return rect(x, y, 91 + 2 * d, 91 + 2 * d, r + d, 32)
+
+    def polar(theta, d, z):
+        return cx + (r + d) * sin(a + theta), cy - (r + d) * cos(a + theta), z
+
+    def band(d, z, height, m):
+        b.slab(outline(d), z, z + height, m)
+
+    band(-5.82, 0.1, 8.6, shops)
+    band(0, 8.65, h - 8.65, wall)
+    band(3.5, 0.106, 0.052, plaza)
+    band(0.48, 8.52, 0.44, charcoal)
+    band(0.51, 8.86, 0.075, strip)
+    band(0.36, h - 0.45, 0.56, trim)
+    band(0.38, h - 0.56, 0.085, strip)
+    band(-0.48, h + 0.11, 0.13, roof)
+    # Retail suites reuse the Deji interior meshes. Arcades face the street;
+    # the inset lobby is kept free of columns at the main doors.
+    path = outline(0)
+    # Shared vertices at curved corners keep the cantilever watertight.
+    canopy = []
+    for px, py in path:
+        projection = (px - cx) * sin(a) - (py - cy) * cos(a)
+        canopy.append(1.86 + 2.64 * min(1, max(0, (projection / r - 0.79) / 0.12)))
+    offsets = {d: outline(d) for d in set(canopy)}
+    front = [offsets[d][i] for i, d in enumerate(canopy)]
+    inner = outline(-5.95)
     for i, (ax, ay) in enumerate(path):
         bx, by = path[i - 1]
         length = math.hypot(ax - bx, ay - by)
-        ux, uy = (ax - bx) / length, (ay - by) / length
-        bays = max(1, round(length / 4))
+        yaw = math.atan2(ay - by, ax - bx)
 
-        def point(t, inset, z, bx=bx, by=by, ux=ux, uy=uy):
-            return bx + ux * t - uy * inset, by + uy * t + ux * inset, z
+        def at(t, d, z, bx=bx, by=by, yaw=yaw):
+            return bx + t * cos(yaw) + d * sin(yaw), by + t * sin(yaw) - d * cos(yaw), z
 
-        for j in range(bays):
-            lo, hi = length * j / bays, length * (j + 1) / bays
-            mid = (lo + hi) / 2
-            for depth, bottom, top, mat in [
-                (1.465, 0.24, 5.78, lit if j % 3 else cream),
-                (0, 0.24, 5.8, glass),
-                (0.12, 6.75, 8.55, steel),
-            ]:
-                b.face(
-                    [
-                        point(lo, depth, bottom),
-                        point(hi, depth, bottom),
-                        point(hi, depth, top),
-                        point(lo, depth, top),
-                    ],
-                    mat,
-                    [(0, 0), (1, 0), (1, 1), (0, 1)],
-                )
-            for t in (lo, mid):
-                b.rod(point(t, 0.014, 0.13), point(t, 0.014, 5.9), 0.056, charcoal)
-            if j % 2 == 0:
-                b.rod(
-                    point(lo, -0.24, 0.11), point(lo, -0.24, 8.8), 0.39, cream, 0.31, 16
-                )
-                b.rod(point(lo, -0.24, 0.11), point(lo, -0.24, 0.57), 0.46, dark, n=16)
-                b.rod(point(lo, -0.24, 5.9), point(lo, -0.24, 6.3), 0.46, gold, n=16)
-            for t in [lo, mid]:
-                # Terminate inside the coping, below the roof surface.
-                b.box(*point(t, 0, 9.1), 0.22, 0.22, h - 9.4, trim)
-            if j % 4 != 0:
-                b.box(*point(mid, 0.73, 0.16), 0.86, 0.86, 0.68, cream, 0.04)
-                b.box(
-                    *point(mid, 0.73, 0.84),
-                    0.49,
-                    0.49,
-                    0.83,
-                    gold if j % 2 else charcoal,
-                    0.12,
-                )
-                b.box(*point(mid, 0.73, 1.67), 0.6, 0.6, 0.06, strip)
-            else:
-                for t in [mid - 0.18, mid + 0.18]:
-                    b.rod(point(t, -0.12, 1), point(t, -0.12, 2.1), 0.028, gold)
-            b.rod(point(lo, 0, 6.22), point(lo, -3.3, 6.22), 0.09, trim)
-            b.rod(point(lo, 0, 8.3), point(lo, -3.2, 6.27), 0.028, silver)
-        for z, r, mat in [(6.18, 3.3, glass), (6.51, 2.5, glass), (0.14, 0.25, cream)]:
+        def panel(t, d, w, depth, z, height, m):
+            b.slab(
+                [
+                    at(t + u, d + v, 0)[:2]
+                    for u, v in [
+                        (-w / 2, 0),
+                        (w / 2, 0),
+                        (w / 2, -depth),
+                        (-w / 2, -depth),
+                    ]
+                ],
+                z,
+                z + height,
+                m,
+            )
+
+        if length > 5:
+            count = round(length / 7.4)
+            for k in range(count):
+                for data in suites[(i + k) % 3]:
+                    place(
+                        data,
+                        *at((k + 0.5) * length / count, 0, 0)[:2],
+                        yaw,
+                        (length / count / (59 / 8), 1, 1),
+                    )
+        else:
+            entrance = math.cos(yaw - a) > 0.932
+            depth = -2.25 if entrance else -0.42
             b.face(
                 [
-                    point(0, -r, z),
-                    point(length, -r, z),
-                    point(length, 1.55, z),
-                    point(0, 1.55, z),
+                    at(t, depth, z)
+                    for t, z in [(0, 0.16), (length, 0.16), (length, 8.55), (0, 8.55)]
+                ],
+                glass,
+            )
+            panel(0, depth + 0.05, 0.1, 0.18, 0.16, 8.4, trim)
+            panel(length / 2, depth + 0.08, length, 0.18, 4.55, 0.15, trim)
+            if entrance:
+                for t in (0.16, length - 0.16):
+                    b.rod(
+                        at(t, depth + 0.12, 1.04),
+                        at(t, depth + 0.12, 2.15),
+                        0.032,
+                        gold,
+                    )
+                panel(
+                    length / 2,
+                    -5.55,
+                    length,
+                    0.14,
+                    0.18,
+                    6.6,
+                    lit if i % 4 == 0 else dark,
+                )
+            elif i % 3 == 0:
+                panel(0, 0.12, 0.54, 0.73, 0.16, 8.4, trim)
+                panel(0, 0.15, 0.59, 0.78, 0.16, 0.36, dark)
+        # Keep suspension rods clear of the corner lettering.
+        section = [front[i - 1], front[i], inner[i], inner[i - 1]]
+        b.slab(section, 5.96, 6.14, trim)
+        b.face([(*xy, 5.84) for xy in reversed(section)], charcoal)
+        b.face(
+            [
+                (*xy, z)
+                for xy, z in [
+                    (front[i - 1], 5.84),
+                    (front[i], 5.84),
+                    (front[i], 5.96),
+                    (front[i - 1], 5.96),
+                ]
+            ],
+            strip,
+        )
+        n = max(1, round(length / 2.3))
+        for k in range(n):
+            t = k * length / n
+            if math.cos(yaw - a) < 0.746:
+                b.rod(at(t, 0.03, 8.54), at(t, 1.64, 6.16), 0.039, silver, n=5)
+            b.rod(at(t, 1.23, 5.85), at(t, 1.23, 5.79), 0.114, opal, n=10)
+        if length > 5 and not hotel:
+            # Glazed stair cores interrupt the long runs of vertical fins.
+            for center in (0.2 * length, 0.8 * length):
+                panel(center, 0.49, 5.24, 0.52, 9, h - 9.5, smoke)
+                for j in range(-2, 3):
+                    panel(center + 1.21 * j, 0.62, 0.087, 0.18, 9, h - 9.5, silver)
+                for z in range(10, h - 1, 4):
+                    panel(
+                        center, 0.56, 5.2, 0.1, z, 0.27, strip if central else lavender
+                    )
+            panel(length / 2, 0.52, length, 0.54, 9, 1.34, charcoal)
+            panel(length / 2, 0.54, length, 0.16, 10.31, 0.09, strip)
+        if hotel:
+            panel(length / 2, 0.12, length, 0.18, 11, 4.8, teal)
+            panel(length / 2, 0.45, length, 0.52, 10.7, 0.34, white)
+        n = max(1, round(length / (2.6 if hotel else 1.46 if central else 0.74)))
+        for k in range(n):
+            t = k * length / n
+            panel(t, 0.32, 0.14 if central else 0.23, 0.38, 9, h - 9.5, trim)
+            if not hotel and k % 3 == 0:
+                panel(t, 0.34, 0.046, 0.042, 9, h - 9.5, opal if central else lavender)
+        if not hotel:
+            for z in range(12, int(h) - 1, 4):
+                panel(length / 2, 0.035, length, 0.08, z, 0.075, silver)
+    if hotel:
+        # Low parapets, paired steps and a planted roof edge at the hotel.
+        for offset in (-1.8, -0.5):
+            outline_path = outline(offset)
+            for j, (px, py) in enumerate(outline_path):
+                b.rod(
+                    (*outline_path[j - 1], h + 0.52),
+                    (px, py, h + 0.52),
+                    0.39,
+                    lawn,
+                    n=8,
+                )
+    for k in [-1, 1]:
+        b.box(x + k * 17, y, h + 0.24, 16, 11, 2.2, roof)
+        for u in range(4):
+            px = x + k * 17 + u * 3 - 4.5
+            b.box(px, y, h + 2.44, 2.6, 6, 1.4, silver)
+            for v in [-1.4, 1.4]:
+                b.rod((px, y + v, h + 3.81), (px, y + v, h + 4), 1.06, charcoal, n=16)
+
+    def ribbon(width, depth, z, height, mat):
+        # Constant angular extent across the bezel and the active pixels.
+        for k in range(48):
+            lo, hi = (k / 48 - 0.5) * width / r, ((k + 1) / 48 - 0.5) * width / r
+            b.face(
+                [
+                    polar(lo, depth, z),
+                    polar(hi, depth, z),
+                    polar(hi, depth, z + height),
+                    polar(lo, depth, z + height),
                 ],
                 mat,
+                [(k / 48, 0), ((k + 1) / 48, 0), ((k + 1) / 48, 1), (k / 48, 1)],
             )
-            b.rod(point(0, -r, z), point(length, -r, z), 0.089, trim)
-            b.rod(point(0, -r, z - 0.09), point(length, -r, z - 0.09), 0.046, strip)
-    for z in [5.8, 8.5, 9.5, h - 2, h - 0.6]:
-        b.box(x, y, z, w + 0.85, w + 0.85, 0.58, trim, corner, steps)
-        b.box(x, y, z - 0.25, w + 0.97, w + 0.97, 0.2, strip, corner, steps)
-    for px, py in perimeter(rect(x, y, w - 2, w - 2, corner, steps), 3):
-        b.rod((px, py, h), (px, py, h + 1.25), 0.05, silver)
-    for z in (h + 0.7, h + 1.2):
-        for i, p in enumerate(path):
-            b.rod((*path[i - 1], z), (*p, z), 0.055, silver)
-    for k in [-1, 1]:
-        b.rod((x + k * 9, y + 12, h), (x + k * 9, y + 12, h + 4), 3.2, roof, 2.6, 20)
-        b.rod(
-            (x + k * 9, y + 12, h + 4),
-            (x + k * 9, y + 12, h + 4.25),
-            2.73,
-            charcoal,
-            n=20,
-        )
-    for z in range(12, h - 3, 5):
-        b.box(x, y, z, w + 0.31, w + 0.31, 0.34, trim, corner, steps)
-        b.box(x, y, z - 0.24, w + 0.24, w + 0.24, 0.22, steel, corner, steps)
-    if x < 0 and y > 0:
-        for dx in (-2, 2):
-            for j in range(24):
-                t = j * pi / 12
-                hotel_x = x + dx + 1.63 * cos(t)
-                hotel_y = y - 46.3 + 1.63 * sin(t)
-                if j % 3 == 0:
-                    b.rod((hotel_x, hotel_y, 0.12), (hotel_x, hotel_y, 4.5), 0.05, gold)
-            b.rod((x + dx, y - 46.3, 0.12), (x + dx, y - 46.3, 4.4), 1.62, glass, n=32)
-            b.rod((x + dx, y - 46.3, 4.4), (x + dx, y - 46.3, 4.66), 1.72, gold, n=32)
-            for i in range(3):
-                t = i * pi * 2 / 3
-                b.rod(
-                    (x + dx, y - 46.3, 2.2),
-                    (x + dx + 1.62 * cos(t), y - 46.3 + 1.62 * sin(t), 2.2),
-                    0.05,
-                    silver,
+
+    if hotel:
+        ribbon(22, 0.54, 8.18, 8.75, teal)
+        ribbon(22, 0.60, 16.84, 0.18, gold)
+        ribbon(22, 0.62, 8.18, 0.19, gold)
+        lettering(b, "金陵饭店", cx, cy, 13.64, a, r + 0.78, 3.44, 3.48, gold)
+        lettering(b, "JINLING HOTEL", cx, cy, 10.4, a, r + 0.76, 1.16, 0.99, opal)
+        # Stone-clad portal framing the revolving doors.
+        for side in [-1, 1]:
+            px, py, _ = polar(side * 0.44, 3, 0)
+            b.box(px, py, 0.16, 1.56, 1.56, 6.4, cream, 0.15)
+            b.box(px, py, 0.16, 1.7, 1.7, 0.5, dark, 0.15)
+            px, py, _ = polar(side * 0.133, -0.62, 0)
+            b.rod((px, py, 0.17), (px, py, 4.48), 1.63, glass, n=36)
+            b.rod((px, py, 4.48), (px, py, 4.76), 1.68, gold, n=36)
+            for i in range(4):
+                t = i * pi / 2
+                b.face(
+                    [
+                        (px + u * cos(t), py + u * sin(t), z)
+                        for u, z in [(0, 0.17), (1.58, 0.17), (1.58, 4.48), (0, 4.48)]
+                    ],
+                    glass,
                 )
-    # Corner-facing retail fascia and a horizontal public nameplate.
-    for i in [-1, 1]:
-        b.box(x + i * 18, y, h, 14, 10, 1.4, roof)
-        for k in range(4):
-            b.box(x + i * 18 + k * 3 - 4.5, y, h + 1.4, 2.5, 5, 1.4, silver)
-    orientation = math.atan2(-a, bDir)
-    offset = w / 2 - corner * (0.293 if steps > 1 else 0.5) + 0.54
-    sign(b, name, x - a * offset, y - bDir * offset, h - 9, 17, 4, orientation)
+        ribbon(23, 4.55, 5.85, 0.74, dark)
+        ribbon(23, 4.57, 6.42, 0.08, strip)
+    elif central:
+        ribbon(37, 0.58, 6.13, 5.37, smoke)
+        # A deep, square portal motif between the two inscriptions.
+        for z in (7.34, 9.73):
+            ribbon(2.58, 0.79, z, 0.26, opal)
+        for t in (-0.046, 0.046):
+            b.rod(polar(t, 0.77, 7.4), polar(t, 0.77, 9.82), 0.145, opal, n=8)
+        ribbon(1, 0.82, 7.76, 0.9, gold)
+        lettering(b, "中央商场", cx, cy, 8.57, a - 0.39, r + 0.81, 2.46, 2.62, opal)
+        lettering(b, "THE CENTRAL", cx, cy, 8.57, a + 0.375, r + 0.81, 1.85, 1.31, opal)
+        ribbon(36, 0.54, 11.46, 16.92, charcoal)
+        ribbon(35.3, 0.59, 11.83, 16.18, media_wall("River", False))
+        for z in [11.34, 28.36]:
+            ribbon(36.5, 0.61, z, 0.12, opal)
+        for t in [-0.75, 0.75]:
+            b.rod(polar(t, 0.4, 0.18), polar(t, 0.4, h), 0.53, silver, n=12)
+    else:
+        ribbon(27, 0.52, 6.15, 4.55, charcoal)
+        lettering(b, "南京新百", cx, cy, 8.37, a, r + 0.7, 2.14, 2.6, opal)
+        ribbon(29, 0.56, 12.5, 15.28, smoke)
+        ribbon(28.28, 0.6, 12.88, 14.52, media_wall("Brocade", True))
+        ribbon(26, 0.47, 30.34, 6.1, smoke)
+        ribbon(26, 0.49, 30.28, 0.08, lavender)
+        lettering(b, "新百", cx, cy, 33.5, a - 0.33, r + 0.61, 3.62, 3.72, ruby)
+        lettering(b, "CENBEST", cx, cy, 33.45, a + 0.21, r + 0.62, 2.32, 1.69, ruby)
     place(b.mesh())
 
 
@@ -1309,7 +1555,7 @@ def deji():
     )
     pane = material("Insulated blue glass", "344b56", 0.135, 0.62)
     diode = material("Windows Cove", "ffdfaa", 0.31, 0.08, 3.4)
-    lettering = material("Windows Lettering", "ffedca", 0.27, 0.28, 1.7)
+    lettering_mat = material("Windows Lettering", "ffedca", 0.27, 0.28, 1.7)
 
     def boutique(index):
         bay = Batch("Deji gallery")
@@ -1358,7 +1604,7 @@ def deji():
             x, y, z = 1.16 * cos(t), 2.96 + 0.65 * sin(t), 3.55 + 0.65 * cos(t + index)
             detail.rod((x, y, z), (x, y, 5.16), 0.009, frame, n=5)
             detail.rod((x, y, z), (x, y, z + 0.18), 0.056, brass)
-            detail.orb(x, y, z - 0.14, 0.155, 0.155, 0.155, lettering, 12)
+            detail.orb(x, y, z - 0.14, 0.155, 0.155, 0.155, lettering_mat, 12)
         for j in range(3):
             x = (j - 1) * 1.28
             z = 0.78 + 0.34 * ((j + index) % 3)
@@ -1527,7 +1773,6 @@ def deji():
         (0.02, 0.73, 0.15, 0.11, frame),
     ]:
         ring(d1, d2, z, h, mat)
-    place(b.mesh())
 
     # Pendant installation suspended behind the entrance glazing.
     art = Batch("Deji atrium")
@@ -1540,77 +1785,126 @@ def deji():
         art.rod((x, y, z - 0.64), (x, y, z), 0.064, diode if i % 3 else edge, n=10)
     place(art.mesh())
 
-    # Raised lettering follows the curvature instead of a floating billboard.
-    letters = []
-    font = bpy.data.fonts.load(ARGS.font)
-
-    def inscription(text, step, size, z, r):
-        for i, char in enumerate(text):
-            if char == " ":
-                continue
-            angle = -pi / 4 + (i - (len(text) - 1) / 2) * step / r
-            curve = bpy.data.curves.new("Deji letter", "FONT")
-            curve.body = char
-            curve.font = font
-            curve.size = size
-            curve.align_x = "CENTER"
-            curve.align_y = "CENTER"
-            curve.extrude = 0.046
-            curve.bevel_depth = 0.007
-            curve.bevel_resolution = 1
-            curve.resolution_u = 4
-            curve.materials.append(lettering)
-            ob = place(curve, 55.5 + r * sin(angle), 55.5 - r * cos(angle), angle)
-            ob.rotation_euler.x = pi / 2
-            ob.location.z = z
-            bpy.context.view_layer.objects.active = ob
-            ob.select_set(True)
-            bpy.ops.object.convert(target="MESH")
-            letters.append(ob)
-            ob.select_set(False)
-
-    bpy.ops.object.select_all(action="DESELECT")
-    inscription("德基广场", 2.38, 2.62, 12.98, 16.08)
-    inscription("DEJI PLAZA", 0.68, 0.96, 11.28, 16.06)
-    for ob in letters:
-        ob.select_set(True)
-    bpy.ops.object.join()
+    lettering(
+        b, "德基广场", 55.5, 55.5, 12.98, -pi / 4, 16.08, 2.62, 2.38, lettering_mat
+    )
+    lettering(
+        b, "DEJI PLAZA", 55.5, 55.5, 11.28, -pi / 4, 16.06, 0.96, 0.68, lettering_mat
+    )
+    place(b.mesh())
+    return suites
 
 
-deji()
-mall("金 陵 饭 店", -85, 85, 19, cream, white, 12)
-mall("南 京 新 百", 85, -85, 45, sky, silver, 19)
-mall("中 央 商 场", -85, -85, 38, cream, gold, 14)
+def hotel_tower(x, y, w, d, height, floors, asia=False):
+    b = Batch("Asia Pacific" if asia else "Jinling Hotel")
+    base = 19
+    top = height - (8 if asia else 9)
+    span = (top - base) / floors
+    b.box(x, y, base, w - 0.92, d - 0.92, top - base, smoke, 1.7)
+    # True reveals. The top and bottom of each opening share the same datum
+    # with its precast sill, including the offset bays on the newer tower.
+    for side in range(4):
+        a = side * pi / 2
+        length, depth = (w, d) if side % 2 == 0 else (d, w)
+
+        def panel(t, z, width, h, m, offset=0, thick=0.66, a=a, depth=depth, side=side):
+            u, v = cos(a), sin(a)
+            b.box(
+                x + t * u + (depth / 2 + offset - thick / 2) * v,
+                y + t * v - (depth / 2 + offset - thick / 2) * u,
+                z,
+                width if not side % 2 else thick,
+                thick if not side % 2 else width,
+                h,
+                m,
+            )
+
+        for signum in (-1, 1):
+            panel(
+                signum * (length / 2 - 1.46),
+                base,
+                2.94,
+                height - base if asia else top - base + 1.05,
+                white,
+                0.05,
+                2.92,
+            )
+        n = round((length - 6) / (6.3 if asia else 4.48))
+        width = (length - 5.8) / n
+        for row in range(floors):
+            z = base + span * row
+            panel(0, z, length - 5.8, span * 0.345, white)
+            panel(0, z + span * 0.345, length - 5.8, 0.105, silver, 0.075)
+            stagger = 0.5 if asia and row % 2 else 0
+            for i in range(n + int(bool(stagger))):
+                left = max(0, i - stagger)
+                right = min(n, i + 1 - stagger)
+                t = ((left + right) - n) * width / 2
+                if left > 0:
+                    panel(
+                        (left - n / 2) * width,
+                        z + span * 0.345,
+                        0.55,
+                        span * 0.655,
+                        white,
+                    )
+                if (row * 13 + side * 5 + i * 7) % 17 < 5:
+                    panel(
+                        t,
+                        z + span * 0.39,
+                        (right - left) * width - 0.6,
+                        span * 0.535,
+                        room,
+                        -0.435,
+                        0.08,
+                    )
+                panel(t, z + span * 0.37, 0.085, span * 0.63, charcoal, -0.36, 0.16)
+        if asia:
+            panel(0, top, length - 5.8, 8, white)
+            panel(0, top + 0.1, length - 5.8, 1.2, charcoal, 0.04)
+        else:
+            panel(0, top, length - 5.8, 1.05, white)
+            panel(0, top - 4, length - 5.8, 3.88, white, 0.12)
+            lettering(
+                b,
+                "JINLING HOTEL",
+                x + sin(a) * (depth / 2 + 0.24),
+                y - cos(a) * (depth / 2 + 0.24),
+                top - 1.85,
+                a,
+                0,
+                2.15,
+                1.61,
+                charcoal,
+            )
+    b.box(x, y, top, w - 5.82, d - 5.82, 1 if not asia else 8, roof)
+    if not asia:
+        for z, r, h, m in [
+            (1, 12.3, 1.2, steel),
+            (2.2, 15, 0.95, white),
+            (3.15, 14, 4.15, teal),
+            (7.3, 15, 0.83, white),
+            (8.13, 14, 0.87, cream),
+        ]:
+            b.rod((x, y, top + z), (x, y, top + z + h), r, m, n=64)
+        for i in range(64):
+            t = i * pi / 32
+            b.box(
+                x + 14 * cos(t), y + 14 * sin(t), top + 3.15, 0.16, 0.16, 4.15, silver
+            )
+    place(b.mesh())
+
+
+suites = deji()
+podium(-85, 85, 19, 16, cream, white, suites)
+podium(85, -85, 38, 21, steel, silver, suites)
+podium(-85, -85, 33, 25, alabaster, silver, suites)
 tower("Deji II", 108, 105, 39, 43, 32, 326, sky, 7, 4)
 tower("Deji I", 63, 86, 36, 48, 32, 180, aqua, 5)
-tower("Asia Pacific", -108, 108, 42, 42, 19, 242, steel, 5)
-tower("Xinbai", 98, -102, 49, 45, 45, 188, aqua, 7, 4)
-tower("Central Office", -100, -101, 45, 49, 38, 220, steel, 5)
-hotel = Batch("Jinling Hotel")
-hotel.box(-71, 67, 19, 51, 33, 82.4, jade, 6)
-hotel.box(-71, 67, 101.35, 51.6, 33.6, 0.25, white, 6)
-for i in range(24):
-    hotel.box(-71, 67, 19 + i * 3.5, 51.6, 33.6, 0.82, white, 6)
-for px, py in perimeter(rect(-71, 67, 51, 33, 6), 2.8):
-    hotel.box(px, py, 19, 0.39, 0.39, 82.6, white)
-for px, py in rect(-71, 67, 51, 33, 6):
-    hotel.box(px, py, 19, 1.2, 1.2, 82.6, white)
-for x in (-91, -51):
-    hotel.box(x, 67, 19, 3.4, 34, 82.6, white, 0.65)
-for z, r, h, m in [
-    (101.6, 14, 1, white),
-    (102.6, 12.5, 1.2, steel),
-    (103.8, 15, 0.9, white),
-    (104.7, 14, 3.7, jade),
-    (108.4, 15, 0.75, white),
-    (109.15, 14, 1.25, cream),
-]:
-    hotel.rod((-71, 67, z), (-71, 67, z + h), r, m, n=48)
-for i in range(48):
-    t = i * pi / 24
-    hotel.box(-71 + 14 * cos(t), 67 + 14 * sin(t), 104.7, 0.16, 0.16, 3.7, silver)
-sign(hotel, "金 陵 饭 店", -71, 49.95, 96, 17, 4)
-place(hotel.mesh())
+hotel_tower(-107, 107, 39, 39, 242, 53, True)
+hotel_tower(-71, 67, 46, 33, 110.4, 24)
+tower("Xinbai", 89, -90, 45, 42, 38, 188, aqua, 16, 10)
+tower("Central Office", -100, -101, 45, 49, 33, 220, steel, 5)
 
 
 def subway():
