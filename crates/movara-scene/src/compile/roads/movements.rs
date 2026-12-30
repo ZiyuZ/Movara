@@ -358,6 +358,8 @@ pub(super) fn connect(
         ));
     }
     junction.central_island = island.map(|r| (arms[0].center, r));
+    let mut through_guides = std::collections::BTreeMap::new();
+    let mut turn_guides = Vec::new();
     let mut prohibited = settings.map(|s| s.prohibited.clone()).unwrap_or_default();
     let mut links = settings.map(|s| s.links.clone()).unwrap_or_default();
     let mut curves = std::collections::BTreeMap::new();
@@ -588,7 +590,8 @@ pub(super) fn connect(
                     } else {
                         add_connection(junction, out, from, src, to, dst)?;
                     }
-                    let link = out.last_mut().unwrap();
+                    let index = out.len() - 1;
+                    let link = &mut out[index];
                     let z = profile::sample(a.source, a.station)[1];
                     link.elevations = profile::blend(link.length, z, z, 0., 0.);
                     let width = |arm: &Arm, id: i32| {
@@ -616,12 +619,19 @@ pub(super) fn connect(
                         link.lane_sections[0].right[0].lane_type = "restricted".into();
                     } else {
                         allowed[slot] = true;
-                        if !straight && left && !a.source.roundabout && !b.source.roundabout {
+                        // Permission belongs to this exact link. The direction flag
+                        // aggregates all destinations and is only for the approach arrow.
+                        let exit = (b.road, dst);
+                        if straight && island.is_some() {
+                            guides::edge(link, true, if rank == 1 { "yellow" } else { "white" });
+                            through_guides.insert(exit, index);
+                        } else if !straight && left && !a.source.roundabout && !b.source.roundabout
+                        {
                             turns.add(from, to, b.road, src, dst, link);
+                            if island.is_some() {
+                                turn_guides.push((exit, index));
+                            }
                         }
-                    }
-                    if island.is_some() && straight && allowed[slot] {
-                        guides::edge(link, true, if rank == 1 { "yellow" } else { "white" });
                     }
                     if straight {
                         let section = &from.lane_sections[0];
@@ -652,6 +662,11 @@ pub(super) fn connect(
                 }
             }
             direction_arrow(&mut roads[a.road], src, allowed)?;
+        }
+    }
+    for (exit, turn) in turn_guides {
+        if let Some(&straight) = through_guides.get(&exit) {
+            guides::share_exit(out, turn, straight);
         }
     }
     if !curves.is_empty() {

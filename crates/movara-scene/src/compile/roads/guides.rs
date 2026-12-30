@@ -50,6 +50,35 @@ pub(super) fn edge(road: &mut AuthoredRoad, inner: bool, color: &str) {
     }
 }
 
+/// Around a central island the exit tangent can belong to two movements.
+/// Keep a single dash pattern there, even when their upstream lengths differ.
+pub(super) fn share_exit(links: &mut [AuthoredRoad], turn: usize, straight: usize) {
+    let shared = links[turn]
+        .geometries
+        .iter()
+        .rev()
+        .zip(links[straight].geometries.iter().rev())
+        .take_while(|(a, b)| {
+            (a.x - b.x).hypot(a.y - b.y) < 1e-5
+                && (a.length - b.length).abs() < 1e-5
+                && (a.hdg - b.hdg).cos() > 1. - 1e-12
+                && (super::curvature(**a) - super::curvature(**b)).abs() < 1e-6
+        })
+        .map(|(a, _)| a.s)
+        .last();
+    if let Some(end) = shared
+        && let Some(center) = &mut links[turn].lane_sections[0].center
+        && let Some(guide) = center.road_marks.iter().find(|m| m.kind == "broken")
+    {
+        // Leave at least 3 m on each side of a complete stroke.
+        center.road_marks = if end >= 6. + DASH {
+            broken(end, &guide.color)
+        } else {
+            Vec::new()
+        };
+    }
+}
+
 fn signal(from: &AuthoredRoad, source: i32) -> bool {
     let facing = if source < 0 { "+" } else { "-" };
     from.signals
