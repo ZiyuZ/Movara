@@ -89,7 +89,7 @@ Rust 组件 [movara-scene](../../../crates/movara-scene/src/lib.rs) 使用核心
 
 从广场中心向西北看，可以通过白色窗框和圆形楼冠辨认[金陵饭店](https://upload.wikimedia.org/wikipedia/commons/3/36/Jinling_Hotel.jpg)。东南角的[南京新百](https://www.sohu.com/a/657364405_121181828)采用竖向金属饰条，西南角的[中央商场](https://www.vrqjcs.com/p/6a8eb1a371a9b018)采用弧形玻璃入口。建筑外形参考街景照片，立面尺寸为估算值。两块大屏的画面由构建脚本绘制。
 
-中央商场入口按驾驶位和人行道视角制作。雨篷、门框和展柜采用立体模型，橱窗广告和远处货架共用一张[生成的示例贴图](../../../scripts/assets/central-retail.jpg)。门前铺装用第二套 UV 记录橱窗照明，随建筑窗灯明灭。沿街场景只表现从室外可见的部分。
+沿街建筑按驾驶位和人行道视角制作。雨篷、旋转门和橱窗展柜采用立体模型，车辆经过时能看到它们与后墙之间的视差。玻璃后的远景取自两张生成的示例贴图，分别用于[橱窗广告与货架](../../../scripts/assets/central-retail.jpg)和[酒店大堂与商铺](../../../scripts/assets/street-interiors.jpg)。这些陈设只供街景展示。三处门前铺装与广场共用一张照明贴图，通过第二套 UV 对齐，随建筑窗灯明灭。
 
 ## 真实路口重建顺序
 
