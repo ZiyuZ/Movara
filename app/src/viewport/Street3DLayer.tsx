@@ -16,7 +16,7 @@ import { usePreferences } from '@/store/preferences'
 import { reportPreparation, usePreparation } from '@/store/loading'
 import { useLayoutEffect, useCallback, useRef, useState, useMemo } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
-import { Mesh, MeshStandardMaterial, type Object3D, type PerspectiveCamera, Vector3 } from 'three'
+import { Mesh, type Object3D, type PerspectiveCamera, Vector3 } from 'three'
 import { sky, useStreetWeather } from './weather'
 import { twilight } from './streetscape'
 import { RoadNetworkMesh, type MapProps, type Layers } from './RoadNetworkMesh'
@@ -70,12 +70,12 @@ export default function Street3DLayer({
     }, [bookmark, buildings, ground, skyline])
     // Only materials explicitly labelled by a scene author follow the window switch.
     const windows = useMemo(() => {
-        const lights = new Map<MeshStandardMaterial, number>()
+        const lights = new Map<{ name: string, emissiveIntensity: number }, number>()
         scenery?.model?.traverse((node) => {
             if (!(node instanceof Mesh)) return
             for (const m of [node.material].flat()) {
                 if (
-                    m instanceof MeshStandardMaterial &&
+                    typeof m.emissiveIntensity === 'number' &&
                     (m.name.startsWith('Windows ') || m.name === 'StreetLamp')
                 )
                     lights.set(m, m.emissiveIntensity)

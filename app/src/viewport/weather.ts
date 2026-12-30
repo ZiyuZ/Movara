@@ -172,7 +172,7 @@ export function leafColor(map: Texture) {
 export function weatherSurfaces(group: Group) {
     const converted = new Map<MeshStandardMaterial, MeshStandardNodeMaterial>()
     function surface(m: MeshStandardMaterial) {
-        if (!/^(Paving|Loam|Lawn|Clipped hedge|Boxwood)(\.|$)/i.test(m.name)) return m
+        if (!/^(?:Windows )?(Paving|Loam|Lawn|Clipped hedge|Boxwood)(\.|$)/i.test(m.name)) return m
         const previous = converted.get(m)
         if (previous) return previous
         const next = new MeshStandardNodeMaterial()

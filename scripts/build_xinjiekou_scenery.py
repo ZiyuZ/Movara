@@ -481,6 +481,56 @@ metro_holes = sh.union_all(
 )
 
 
+def storefront_paving():
+    """Bake the five entrance pools once. Both paving meshes share world UVs."""
+    size = 512
+    yy, xx = np.mgrid[:size, :size]
+    x, y = (xx + 0.5) * 64 / size - 72, -8 - (yy + 0.5) * 64 / size
+    energy = np.zeros_like(x)
+    cx, cy, r = central_corner
+    for j in range(-2, 3):
+        angle = (j + 2.5) * pi / 10
+        along = (x - cx) * cos(angle) + (y - cy) * sin(angle) - r
+        across = (x - cx) * sin(angle) - (y - cy) * cos(angle)
+        energy += np.exp(-((along / 5.7) ** 2 + (across / 4.3) ** 2))
+        energy += 0.55 * np.exp(-((along / 2.4) ** 2 + (across / 2.3) ** 2))
+    # Preserve the stone joints through the light wash.
+    value = np.asarray(tiles)[
+        (-y * 2048 / 6).astype(int) % 2048, (x * 2048 / 6).astype(int) % 2048, 0
+    ]
+    rgb = energy[..., None] ** 0.5 * (value[..., None] / 220) ** 0.6 * [98, 73, 49]
+    ground = plaza.copy()
+    ground.name = "Windows Paving"
+    map_texture(ground, Image.fromarray(rgb.astype(np.uint8)), "Emission Color")
+    nodes = ground.node_tree.nodes
+    shader = nodes["Principled BSDF"]
+    shader.inputs["Emission Strength"].default_value = 0.82
+    image = shader.inputs["Emission Color"].links[0].from_node
+    image.extension = "EXTEND"
+    coords = nodes.new("ShaderNodeUVMap")
+    coords.uv_map = "Illumination"
+    ground.node_tree.links.new(coords.outputs["UV"], image.inputs["Vector"])
+    return ground
+
+
+def place_paving(batch):
+    mesh = batch.mesh()
+    uv = mesh.uv_layers.new(name="Illumination")
+    uv.data.foreach_set(
+        "uv", [k for x, y, _ in batch.points for k in ((x + 72) / 64, (y + 72) / 64)]
+    )
+    place(mesh)
+
+
+central_site = (-85, -85, 25)
+central_corner = (
+    central_site[0] + 45.5 - central_site[2],
+    central_site[1] + 45.5 - central_site[2],
+    central_site[2],
+)
+lit_paving = storefront_paving()
+
+
 def paving():
     ground = Batch("Subgrade")
     # The renderer puts grass at -6 cm. Leave one centimetre of depth separation.
@@ -510,9 +560,9 @@ def paving():
                         (a, b, 0.11)
                         for a, b in list(sh.orient_polygons(tri).exterior.coords)[:3]
                     ],
-                    plaza,
+                    lit_paving,
                 )
-    place(stone.mesh())
+    place_paving(stone)
 
 
 paving()
@@ -1296,6 +1346,175 @@ room.node_tree.nodes["Principled BSDF"].inputs["Emission Color"].default_value =
 )
 
 
+def central_arcade(b, polar, r):
+    """The entrance occupies one quadrant. Distances follow its curved shopfront."""
+    bay = pi * r / 10
+
+    def p(s, depth, z):
+        return polar(s / r, depth, z)
+
+    def arc(s, w, d, z, h, m, uv=None):
+        n = max(1, math.ceil(w / 1.1))
+        for i in range(n):
+            u, v = i / n, (i + 1) / n
+            l, q = s + (u - 0.5) * w, s + (v - 0.5) * w
+            tex = None
+            if uv:
+                x, y, dx, dy = uv
+                tex = [
+                    (x + t * dx, y + k * dy)
+                    for t, k in [(u, 0), (v, 0), (v, 1), (u, 1)]
+                ]
+            b.face([p(l, d, z), p(q, d, z), p(q, d, z + h), p(l, d, z + h)], m, tex)
+
+    def shelf(s, w, d0, d1, z, h, m):
+        n = math.ceil(w / 1.1)
+        for k in range(n):
+            l = s - w / 2 + k * w / n
+            q = l + w / n
+            b.slab(
+                [p(t, d, 0)[:2] for t, d in [(l, d1), (q, d1), (q, d0), (l, d0)]],
+                z,
+                z + h,
+                m,
+            )
+
+    # One atlas for illuminated displays and the far wall behind the glazed vestibule.
+    retail = material("Central retail", "ffffff", 0.44, 0, 0.76)
+    image = bpy.data.images.load(str(ROOT / "scripts/assets/central-retail.jpg"))
+    node = retail.node_tree.nodes.new("ShaderNodeTexImage")
+    node.image = image
+    for channel in ("Base Color", "Emission Color"):
+        retail.node_tree.links.new(
+            node.outputs["Color"],
+            retail.node_tree.nodes["Principled BSDF"].inputs[channel],
+        )
+    width = 5 * bay
+    shelf(0, width, -5.75, 0, 0.158, 0.024, dark)
+    shelf(0, width, -5.75, 0.15, 5.56, 0.14, bronze)
+    for j in range(-1, 2):
+        # Keep the escalators on the central axis. The wings show display shelving.
+        arc(
+            j * width / 3,
+            width / 3,
+            -5.58,
+            0.18,
+            5.4,
+            retail,
+            (0.008, 0.586, 0.984, 0.405)
+            if not j
+            else (0.008 if j < 0 else 0.58, 0.56, 0.41, 0.34),
+        )
+    for j in range(-2, 3):
+        s = j * bay
+        shelf(s, bay, -2.2, 0.03, 0.182, 0.028, charcoal)
+        for offset in (-2.9, 2.9):
+            b.rod(
+                p(s + offset, -3.5, 0.18), p(s + offset, -3.5, 5.56), 0.25, cream, n=12
+            )
+            b.rod(
+                p(s + offset, -3.5, 0.19), p(s + offset, -3.5, 0.43), 0.26, gold, n=12
+            )
+            # Glazed retail display cases, with spotlit bottles on a raised counter.
+            t = s + offset
+            shelf(t, 1.52, -2.57, -1.93, 0.19, 0.76, bronze)
+            shelf(t, 1.55, -2.6, -1.90, 0.95, 0.045, lit)
+            for k in range(-3, 4):
+                a = t + k * 0.166
+                z = 1.15 + (0.07 * ((k + j) % 3))
+                b.rod(
+                    p(a, -2.2, 1), p(a, -2.2, z), 0.065, [gold, opal, teal][k % 3], n=6
+                )
+                b.rod(p(a, -2.2, z), p(a, -2.2, z + 0.045), 0.038, bronze, n=6)
+        for k in range(-3, 4):
+            t = s + k * bay / 7
+            for d in (-4.15, -1.8):
+                b.rod(p(t, d, 5.56), p(t, d, 5.495), 0.089, lit, n=8)
+        # Sliding glass doors, thresholds and safety bands.
+        arc(s, bay, -0.49, 0.2, 5.36, glass)
+        for k in range(-3, 4):
+            t = s + k * bay / 6
+            shelf(t, 0.066, -0.58, -0.408, 0.20, 5.36, bronze)
+        for z, h, m in (
+            (0.21, 0.16, bronze),
+            (1.38, 0.055, gold),
+            (1.48, 0.021, white),
+            (3.52, 0.34, bronze),
+            (3.87, 0.055, opal),
+        ):
+            arc(s, bay, -0.39, z, h, m)
+        for t in (-0.12, 0.12):
+            b.rod(p(s + t, -0.31, 0.84), p(s + t, -0.31, 2.13), 0.032, gold)
+            for z in (0.92, 2.05):
+                b.rod(p(s + t, -0.31, z), p(s + t, -0.49, z), 0.029, gold)
+        shelf(s, 2.82, -0.39, 0.58, 0.16, 0.043, silver)
+        for k in (-1, 1):
+            b.rod(
+                p(s + 1.64 * k, 0.76, 0.16),
+                p(s + 1.64 * k, 0.76, 0.91),
+                0.086,
+                silver,
+                n=12,
+            )
+            b.rod(
+                p(s + 1.64 * k, 0.76, 0.77),
+                p(s + 1.64 * k, 0.76, 0.83),
+                0.09,
+                gold,
+                n=12,
+            )
+    # The four lightboxes separate the entrances. Their sides remain visible at grazing angles.
+    for i in range(4):
+        s = (i - 1.5) * bay
+        shelf(s, 2.72, -0.68, 0.14, 0.16, 5.53, charcoal)
+        arc(s, 2.53, 0.16, 0.41, 5.04, retail, (i * 0.25 + 0.004, 0.008, 0.242, 0.482))
+        for t in (-1.34, 1.34):
+            b.rod(p(s + t, 0.17, 0.19), p(s + t, 0.17, 5.54), 0.046, gold)
+    # Transom glazing above the canopy and pale fritted curtain wall behind the screen.
+    arc(0, width, 0.07, 5.67, 5.92, smoke)
+    for i in range(32):
+        t = (i - 15.5) * width / 32
+        arc(
+            t,
+            width / 32 - 0.046,
+            0.105,
+            6,
+            5.55,
+            (steel, smoke, teal, smoke)[i % 4],
+            (0.14, 0.12, 0.12, 0.39),
+        )
+        shelf(t, 0.063, 0.11, 0.24, 5.69, 5.86, silver)
+    for z in (6.22, 8.17, 10.75):
+        arc(0, width, 0.26, z, 0.085, silver)
+
+    # Five fan-shaped fabric awnings. Alternating gores share their rib vertices.
+    canvas = material("Cobalt canvas", "2455a0", 0.84, 0)
+    ivory = material("Ivory canvas", "f9f6ec", 0.84, 0)
+    for j in range(-2, 3):
+        t = j * bay
+        peak = p(t, 0.19, 7.64)
+
+        def hem(f, t=t):
+            return p(
+                t + (f - 0.5) * bay,
+                0.24 + 3.88 * sin(pi * f) ** 0.62,
+                5.38 + 0.35 * abs(2 * f - 1),
+            )
+
+        for i in range(16):
+            l, q = hem(i / 16), hem((i + 1) / 16)
+            mid = hem((i + 0.5) / 16)
+            mid = (*mid[:2], mid[2] - 0.084)
+            m = canvas if i % 2 else ivory
+            b.rod(peak, l, 0.024, silver, n=5)
+            for v, w in ((l, mid), (mid, q)):
+                b.face([peak, v, w], m)
+                b.face([(*v[:2], v[2] - 0.16), (*w[:2], w[2] - 0.16), w, v], m)
+            if i % 4 == 0:
+                b.rod(p(t + (i / 16 - 0.5) * bay, -0.05, 5.25), l, 0.036, bronze, n=6)
+        b.rod(p(t, 0.21, 7.5), p(t, 0.21, 7.98), 0.066, gold, n=10)
+
+
 def podium(x, y, h, r, wall, trim, suites):
     """Glazed street floor below a rounded, panelled podium."""
     hotel = y > 0
@@ -1321,7 +1540,12 @@ def podium(x, y, h, r, wall, trim, suites):
 
     band(-5.82, 0.1, 8.6, shops)
     band(0, 8.65, h - 8.65, wall)
-    band(3.5, 0.106, 0.052, plaza)
+    if central:
+        entry = Batch("Central forecourt")
+        entry.slab(outline(3.5), 0.106, 0.158, lit_paving)
+        place_paving(entry)
+    else:
+        band(3.5, 0.106, 0.052, plaza)
     band(0.48, 8.52, 0.44, charcoal)
     band(0.51, 8.86, 0.075, strip)
     band(0.36, h - 0.45, 0.56, trim)
@@ -1362,6 +1586,12 @@ def podium(x, y, h, r, wall, trim, suites):
                 m,
             )
 
+        if central and 1 <= i <= 32:
+            # The northeast quadrant has its own entrance and canopy.
+            panel(0, 0.24, 0.072, 0.27, 11.54, h - 11.7, silver)
+            for z in range(12, h, 3):
+                panel(length / 2, 0.055, length, 0.076, z, 0.043, silver)
+            continue
         if length > 5:
             count = round(length / 7.4)
             for k in range(count):
@@ -1511,15 +1741,16 @@ def podium(x, y, h, r, wall, trim, suites):
         ribbon(23, 4.55, 5.85, 0.74, dark)
         ribbon(23, 4.57, 6.42, 0.08, strip)
     elif central:
-        ribbon(37, 0.58, 6.13, 5.37, smoke)
+        central_arcade(b, polar, r)
+        ribbon(37, 0.58, 8.1, 3.4, smoke)
         # A deep, square portal motif between the two inscriptions.
-        for z in (7.34, 9.73):
+        for z in (8.54, 10.93):
             ribbon(2.58, 0.79, z, 0.26, opal)
         for t in (-0.046, 0.046):
-            b.rod(polar(t, 0.77, 7.4), polar(t, 0.77, 9.82), 0.145, opal, n=8)
-        ribbon(1, 0.82, 7.76, 0.9, gold)
-        lettering(b, "中央商场", cx, cy, 8.57, a - 0.39, r + 0.81, 2.46, 2.62, opal)
-        lettering(b, "THE CENTRAL", cx, cy, 8.57, a + 0.375, r + 0.81, 1.85, 1.31, opal)
+            b.rod(polar(t, 0.77, 8.6), polar(t, 0.77, 11.02), 0.145, opal, n=8)
+        ribbon(1, 0.82, 8.96, 0.9, gold)
+        lettering(b, "中央商场", cx, cy, 9.77, a - 0.39, r + 0.81, 2.46, 2.62, opal)
+        lettering(b, "THE CENTRAL", cx, cy, 9.77, a + 0.375, r + 0.81, 1.85, 1.31, opal)
         ribbon(36, 0.54, 11.46, 16.92, charcoal)
         ribbon(35.3, 0.59, 11.83, 16.18, media_wall("River", False))
         for z in [11.34, 28.36]:
@@ -1898,7 +2129,7 @@ def hotel_tower(x, y, w, d, height, floors, asia=False):
 suites = deji()
 podium(-85, 85, 19, 16, cream, white, suites)
 podium(85, -85, 38, 21, steel, silver, suites)
-podium(-85, -85, 33, 25, alabaster, silver, suites)
+podium(*central_site[:2], 33, central_site[2], alabaster, silver, suites)
 tower("Deji II", 108, 105, 39, 43, 32, 326, sky, 7, 4)
 tower("Deji I", 63, 86, 36, 48, 32, 180, aqua, 5)
 hotel_tower(-107, 107, 39, 39, 242, 53, True)
