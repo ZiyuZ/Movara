@@ -9,7 +9,7 @@ import { demo } from '@/wasm/transport'
 import { notify } from '@/store/notices'
 import { useEffect, useState } from 'react'
 import { staticInstances } from './sceneInstances'
-import { Box3, Mesh, Matrix4, Vector3, type Group } from 'three'
+import { Box3, InstancedMesh, Mesh, Matrix4, Vector3, type Group } from 'three'
 import i18n from 'i18next'
 import { usePreferences } from '@/store/preferences'
 import { reportPreparation } from '@/store/loading'
@@ -44,24 +44,36 @@ function attachments(model: Group) {
     model.updateMatrixWorld(true)
     const buildings = sceneRoofs(model.userData.movaraRoofs, model.matrixWorld)
     const estimateBuildings = !buildings.length
+    const instance = new Matrix4()
+    function addBuilding(bounds: Box3, matrix: Matrix4) {
+        box.copy(bounds).applyMatrix4(matrix)
+        const w = box.max.x - box.min.x,
+            d = box.max.z - box.min.z
+        if (w >= 5 && d >= 5 && w < 125 && d < 125 && box.max.y - box.min.y > 7) {
+            buildings.push({
+                x: box.min.x + w / 2,
+                z: box.min.z + d / 2,
+                w,
+                d,
+                a: 0,
+                base: box.min.y - model.position.y,
+                height: box.max.y - model.position.y,
+            })
+        }
+    }
     model.traverse((node) => {
         // Ignore merged street furniture and map-wide batches. Only the
         // envelopes of individual buildings contribute to the skyline.
         if (estimateBuildings && node instanceof Mesh) {
             if (!node.geometry.boundingBox) node.geometry.computeBoundingBox()
-            box.copy(node.geometry.boundingBox).applyMatrix4(node.matrixWorld)
-            const w = box.max.x - box.min.x,
-                d = box.max.z - box.min.z
-            if (w >= 5 && d >= 5 && w < 125 && d < 125 && box.max.y - box.min.y > 7) {
-                buildings.push({
-                    x: box.min.x + w / 2,
-                    z: box.min.z + d / 2,
-                    w,
-                    d,
-                    a: 0,
-                    height: box.max.y - model.position.y,
-                })
-            }
+            const bounds = node.geometry.boundingBox
+            if (!bounds) return
+            if (node instanceof InstancedMesh) {
+                for (let i = 0; i < node.count; i++) {
+                    node.getMatrixAt(i, instance)
+                    addBuilding(bounds, instance.premultiply(node.matrixWorld))
+                }
+            } else addBuilding(bounds, node.matrixWorld)
         }
         if(node.userData.movara==='tree'||node.userData.movara==='lamp'){
             attach(node.userData,origin.setFromMatrixPosition(node.matrixWorld))

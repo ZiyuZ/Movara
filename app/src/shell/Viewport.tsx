@@ -21,13 +21,13 @@ import {
     DropdownMenuItem,
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { FilePlus2, Grid2x2, LocateFixed, Camera, Satellite, Keyboard, Clapperboard } from 'lucide-react'
+import { ScanEye, FilePlus2, Grid2x2, LocateFixed, Camera, Satellite, Keyboard, Clapperboard } from 'lucide-react'
 import { CameraSequence } from '@/lib/cameraSequence'
 import { CameraPlayer } from './CameraPlayer'
 import { AerialOverview, MapAttribution, useProjectMap } from './AerialOverview'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { usePreferences } from '@/store/preferences'
-import { currentSequence, lookAt, readouts, navigate, changeView, useCamera, setProjection } from '@/store/camera'
+import { currentSequence, lookAt, readouts, navigate, changeView, trackEntity, useCamera, setProjection } from '@/store/camera'
 import { lazy, Suspense, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ArrowUpRight, FolderOpen, Maximize, LoaderCircle } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -383,12 +383,14 @@ function ViewTools({
 }) {
     const { t } = useTranslation()
     const showScale = usePreferences((s) => s.scale)
-    const { view, street, projection } = useCamera()
+    const { view, street, projection, tracking } = useCamera()
     const satellite = usePreferences((s) => street ? s.satellite3d : s.satellite)
     const satelliteLabel = t(street ? 'Distant satellite imagery' : 'Satellite basemap')
     const follow = view === 'chase' || view === 'hood'
     const { entityId, junctionId, mode, egoEntityId } = useUI()
     const { projectId, sessionId } = useUI()
+    const subject = entityId ?? (mode === 'drive' ? egoEntityId ?? undefined : undefined)
+    const trackLabel = t(tracking === undefined ? 'Follow selection' : 'Stop following')
     // Only select the opening view on a fresh simulation. Keep an operator's
     // manual camera intact across data refreshes, selection and plan edits.
     const views = viewpoints?.filter((v) => !v.shots?.length)
@@ -517,6 +519,20 @@ function ViewTools({
                         <Maximize />
                     </Button>
                 </Hint>
+                {!follow && view !== 'fly' && (mode === 'simulate' || mode === 'drive') &&
+                    (subject !== undefined || tracking !== undefined) && (
+                    <Hint label={trackLabel}>
+                        <Button
+                            variant="ghost"
+                            size="icon-xs"
+                            aria-label={trackLabel}
+                            aria-pressed={tracking !== undefined}
+                            onClick={() => trackEntity(tracking === undefined ? subject : undefined)}
+                        >
+                            <ScanEye />
+                        </Button>
+                    </Hint>
+                )}
                 <Hint label={t('Focus selection')}>
                     <Button
                         variant="ghost"

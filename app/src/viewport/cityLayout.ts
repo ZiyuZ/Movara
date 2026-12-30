@@ -192,15 +192,6 @@ export function cityLayout({ view, center, layers }: LayoutInput, detailed: bool
         const floors = 3 + Math.floor(random() ** 2 * (back ? 15 : 6))
         const h = 3.4 * floors,
             facade = random() < 0.36 ? glass : stone
-        site.plots.push({
-            x,
-            z,
-            a,
-            w: w + 1,
-            d: d + 1,
-            height: h + 4,
-            frontage: back ? 0 : distance,
-        })
         const color = ['#f5efe1', '#bac9d0', '#fcfafa', '#d3c6b3', '#93a4b0'][
             Math.floor(random() * 5)
         ]
@@ -304,6 +295,15 @@ export function cityLayout({ view, center, layers }: LayoutInput, detailed: bool
             }
         }
         const roof = h + 4 + (setback ? 3.4 : 0)
+        site.plots.push({
+            x,
+            z,
+            a,
+            w: w + 1,
+            d: d + 1,
+            height: roof + 2,
+            frontage: back ? 0 : distance,
+        })
         add(solid, '#c3c4bf', x, z, roof, w - setback + 0.45, d - setback + 0.45, 0.49, a)
         add(solid, '#727b81', x, z, roof + 0.25, w - setback - 0.34, d - setback - 0.34, 0.05, a)
         add(solid, '#a5adb1', x, z, roof + 1, w * 0.3, d * 0.36, 2, a)

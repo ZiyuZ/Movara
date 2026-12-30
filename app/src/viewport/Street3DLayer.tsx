@@ -61,12 +61,13 @@ export default function Street3DLayer({
     const reflections = useMemo(() => (full ? wetLights() : undefined), [full])
     const scenery = useScenery({ view, center, layers }, projectModel, full)
     const buildings = scenery?.anchors?.buildings ?? scenery?.layout?.site.plots
+    const skyline = scenery?.layout?.batches.skyline.matrices
     const ground = scenery?.model?.position.y ?? view.bounds_min.z - center.y
     useLayoutEffect(() => {
-        if (!buildings?.length) return
-        bookmark.buildings = cameraBuildings(buildings, ground)
+        if (!buildings?.length && !skyline?.length) return
+        bookmark.buildings = cameraBuildings(buildings ?? [], ground, skyline)
         return () => { bookmark.buildings = undefined }
-    }, [bookmark, buildings, ground])
+    }, [bookmark, buildings, ground, skyline])
     // Only materials explicitly labelled by a scene author follow the window switch.
     const windows = useMemo(() => {
         const lights = new Map<MeshStandardMaterial, number>()

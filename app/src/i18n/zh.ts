@@ -1229,6 +1229,8 @@ export const zh = {
     'Lock orthographic projection': '锁定正交投影',
     Ortho: '正交锁定',
     'Fit network': '显示全图',
+    'Follow selection': '跟随选中对象',
+    'Stop following': '停止跟随',
     'Focus selection': '定位选中对象',
     'Search commands and projects…': '搜索命令和工程…',
     'No matching commands': '没有匹配的命令',

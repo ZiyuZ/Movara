@@ -7,7 +7,7 @@ import { MathUtils, OrthographicCamera, PerspectiveCamera, Spherical, Vector3 } 
 import { toThree } from '@/lib/coords'
 import { frameBuffer } from '@/store/frameBuffer'
 import { useUI } from '@/store/uiStore'
-import { currentSequence, readouts, useCamera } from '@/store/camera'
+import { currentSequence, readouts, trackEntity, useCamera } from '@/store/camera'
 import { settled } from '@/store/viewport'
 import { preparingView, usePreparation } from '@/store/loading'
 import { actorPose, angle, followEye, sampleForRender } from './pose'
@@ -66,6 +66,8 @@ export function CameraRig({
             look: new Vector3(),
             eye: new Vector3(),
             forward: new Vector3(),
+            offset: new Vector3(),
+            tracked: undefined as number | undefined,
             startOrbit: new Spherical(),
             orbit: new Spherical(),
             relative: false,
@@ -184,8 +186,9 @@ export function CameraRig({
         const c = controls.current
         if (!c) return
         const { point, eye, look, forward } = state
-        const sample = follow && sampleForRender()
-        const pose = sample && actorPose(sample, center, point, useUI.getState().entityId)
+        const tracking = useCamera.getState().tracking
+        const sample = (follow || tracking !== undefined) && sampleForRender()
+        const pose = follow && sample && actorPose(sample, center, point, useUI.getState().entityId)
         c.enabled = !pose && !flying
         let inMotion = false
         const sequence = currentSequence(useCamera.getState())
@@ -284,11 +287,33 @@ export function CameraRig({
             c.update(0)
             state.following = true
         } else if (!pose && !explicit) {
+            const tracked = tracking !== undefined && sample && actorPose(sample, center, point, tracking)
+            const locked = tracked && tracked.id === tracking
+            if (tracking !== undefined && sample && !locked) trackEntity()
             if (state.following) {
                 state.following = false
-                state.bias = 0
-                c.dollyTo(22, true)
+                if (!locked) {
+                    state.bias = 0
+                    c.dollyTo(22, true)
+                }
             }
+            if (locked) {
+                // Ease only the initial framing offset. Once centered, use the
+                // very same interpolated position as the actor, with no yaw lag.
+                point.y += (tracked.actor?.height ?? 0) * 0.45
+                if (state.tracked !== tracking) {
+                    c.getTarget(state.offset, false).sub(point)
+                    if (reduceMotion.matches) state.offset.setScalar(0)
+                }
+                state.offset.multiplyScalar(Math.exp(-10 * Math.min(dt, 0.1)))
+                if (state.offset.lengthSq() < 1e-6) state.offset.setScalar(0)
+                point.add(state.offset)
+                c.moveTo(point.x, point.y, point.z, false)
+                c.update(0)
+                state.bias = c.polarAngle - (flatMap ? 0 : pitch(c.distance))
+                state.manualDistance = c.distance
+            }
+            state.tracked = locked ? tracking : undefined
             // Limit the orbit, leaving the controls' pending pan/dolly target intact.
             c.maxPolarAngle = Math.min(
                 flatMap ? 0.65 : 1.42,
@@ -307,7 +332,7 @@ export function CameraRig({
                 flat.bottom = -size.height / 2
                 flat.zoom = size.height / (2 * tangent * c.distance)
                 flat.updateProjectionMatrix()
-            } else if (!state.adjusting) {
+            } else if (!state.adjusting && !locked) {
                 const tilt = flatMap ? 0 : pitch(c.distance)
                 if (state.manualDistance) {
                     const ratio = c.distance / state.manualDistance
@@ -318,6 +343,7 @@ export function CameraRig({
                 c.polarAngle = MathUtils.damp(c.polarAngle, target, 4.2, Math.min(dt, 0.1))
             }
         }
+        if (tracking === undefined) state.tracked = undefined
         if (!pose && c.polarAngle > c.maxPolarAngle) {
             c.polarAngle = c.maxPolarAngle
             c.update(0)
@@ -327,7 +353,8 @@ export function CameraRig({
         // Orthographic zoom changes the orbit radius even when the eye is stationary.
         bookmark.moving = flying ? inMotion : pose
             ? !warm || state.transition < 1
-            : c.getPosition(state.eye, true).distanceToSquared(bookmark.eye) > 1e-5 ||
+            : (state.tracked !== undefined && state.offset.lengthSq() > 0) ||
+              c.getPosition(state.eye, true).distanceToSquared(bookmark.eye) > 1e-5 ||
               c.getTarget(state.look, true).distanceToSquared(bookmark.target) > 1e-5
         bookmark.bias = state.bias
         bookmark.manualDistance = state.manualDistance
@@ -342,10 +369,21 @@ export function CameraRig({
         if (street !== next) useCamera.setState({ street: next })
         // Keep the requested orbit intact. Once the wall is out of the way
         // the controls can return to their original radius without drift.
+        let visibleDistance = c.distance
         if (next && !ortho && bookmark.buildings) {
-            bookmark.buildings.orbit(perspective.position, bookmark.target, mode === 'chase')
+            const orbiting = mode === 'perspective' && !explicit && !sequence
+            bookmark.buildings.orbit(
+                perspective.position,
+                bookmark.target,
+                orbiting || mode === 'chase',
+                reduceMotion.matches ? 0 : dt,
+            )
+            if (!perspective.position.equals(bookmark.eye)) {
+                perspective.lookAt(bookmark.target)
+                visibleDistance = perspective.position.distanceTo(bookmark.target)
+            }
             bookmark.eye.copy(perspective.position)
-        }
+        } else bookmark.buildings?.reset()
 
         const needle = readouts.needle,
             scale = readouts.scale
@@ -358,7 +396,7 @@ export function CameraRig({
             const visible = !pose && (!next || height > 150)
             scale.style.opacity = visible ? '1' : '0'
             if (visible) {
-                const metres = ortho ? 1 / flat.zoom : (2 * tangent * c.distance) / size.height
+                const metres = ortho ? 1 / flat.zoom : (2 * tangent * visibleDistance) / size.height
                 const span = metres * 100
                 const magnitude = 10 ** Math.floor(Math.log10(span))
                 const value =
@@ -372,7 +410,7 @@ export function CameraRig({
         // Only an explicit close-up can put the target inside that plane.
         const altitude = perspective.position.y + center.y - view.bounds_max.z
         const clip = MathUtils.clamp(altitude * 0.06, streetNear, 200)
-        const near = flying ? 0.12 : explicit ? Math.min(clip, c.distance * 0.25) : clip
+        const near = flying ? 0.12 : Math.min(clip, Math.max(0.001, visibleDistance * 0.25))
         if (Math.abs(near - perspective.near) > 0.0001) {
             perspective.near = near
             perspective.updateProjectionMatrix()
@@ -413,6 +451,8 @@ export function CameraRig({
             }}
             onControl={() => {
                 if (controls.current?.currentAction === ROTATE) state.adjusting = true
+                if (controls.current?.currentAction === SCREEN_PAN && useCamera.getState().tracking !== undefined)
+                    trackEntity()
             }}
             onControlEnd={() => {
                 const c = controls.current

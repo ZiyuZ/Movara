@@ -1231,6 +1231,8 @@ export const en = {
     'Lock orthographic projection': 'Lock orthographic projection',
     Ortho: 'Ortho',
     'Fit network': 'Fit network',
+    'Follow selection': 'Follow selection',
+    'Stop following': 'Stop following',
     'Focus selection': 'Focus selection',
     'Search commands and projects…': 'Search commands and projects…',
     'No matching commands': 'No matching commands',

@@ -248,7 +248,7 @@ export function DriveHud({ data, guided }: { data: WorkspaceData; guided?: boole
                                 onMouseDown={(e) => e.preventDefault()}
                                 onClick={() => {
                                     selectEntity(next.id)
-                                    if (view !== 'hood') changeView('chase')
+                                    if (view !== 'hood' && view !== 'perspective') changeView('chase')
                                 }}
                             >
                                 <Icon />
@@ -311,7 +311,8 @@ export function DriveHud({ data, guided }: { data: WorkspaceData; guided?: boole
                 value={view === 'ortho' ? 'perspective' : view}
                 onMouseDown={(e) => e.preventDefault()}
                 onValueChange={(v) => {
-                    if (v === 'chase' || v === 'hood' || v === 'perspective') changeView(v)
+                    if (v === 'perspective') changeView(v, vehicle.id)
+                    else if (v === 'chase' || v === 'hood') changeView(v)
                 }}
             >
                 <ToggleGroupItem value="chase">{t(motor ? 'Chase' : 'Follow actor')}</ToggleGroupItem>

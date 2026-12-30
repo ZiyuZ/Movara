@@ -14,6 +14,7 @@ export function cycleWipers() {
     }))
 }
 interface CameraState {
+    tracking?: number
     wiper: (typeof wipers)[number]
     view: ViewMode
     projection: Projection
@@ -50,19 +51,26 @@ export function currentSequence(camera: CameraState) {
 }
 export function lookAt(eye: Vec3, target: Vec3, sequence?: CameraSequence) {
     useCamera.setState((s) => ({
+        tracking: undefined,
         view: 'perspective',
         target: 'look',
         request: s.request + 1,
         lookAt: { eye, target, sequence },
     }))
 }
-export function changeView(view: ViewMode) {
+export function changeView(view: ViewMode, actor?: number) {
     if (view === 'fly') {
         if (useUI.getState().mode !== 'drive')
-            useCamera.setState({ view, target: null, projection: '3d', street: true })
+            useCamera.setState({ view, target: null, tracking: undefined, projection: '3d', street: true })
         return
     }
-    useCamera.setState({ view, target: null })
+    useCamera.setState((s) => ({
+        view, target: null,
+        tracking: view === 'perspective' || view === 'ortho' ? actor ?? s.tracking : undefined,
+    }))
+}
+export function trackEntity(tracking?: number) {
+    useCamera.setState({ tracking, target: null })
 }
 export function setProjection(projection: Projection) {
     useCamera.setState((s) => ({
@@ -76,7 +84,10 @@ export function setProjection(projection: Projection) {
     }))
 }
 export function navigate(target: Destination, point?: Vec3, distance?: number) {
+    const ui = useUI.getState()
     useCamera.setState((s) => ({
+        tracking: target === 'north' ? s.tracking :
+            target === 'focus' && !point && ui.selected === 'entity' ? ui.entityId : undefined,
         view: s.view === 'ortho' ? 'ortho' : 'perspective',
         target,
         point,
@@ -86,7 +97,10 @@ export function navigate(target: Destination, point?: Vec3, distance?: number) {
 }
 const unsubscribe = useUI.subscribe((ui, prev) => {
     if (ui.mode !== prev.mode || ui.sessionId !== prev.sessionId || ui.projectId !== prev.projectId)
-        useCamera.setState({ ...defaults(), target: null })
+        useCamera.setState({ ...defaults(), target: null, tracking: undefined })
+    else if (ui.runId !== prev.runId || ui.entityId !== prev.entityId || ui.selected !== prev.selected) {
+        if (useCamera.getState().tracking !== undefined) trackEntity()
+    }
 })
 if (import.meta.hot) import.meta.hot.dispose(unsubscribe)
 export function selectJunction(junctionId: number, clicks = 1) {
@@ -105,6 +119,10 @@ export function selectJunction(junctionId: number, clicks = 1) {
 export function selectEntity(entityId: number, clicks = 1) {
     useUI.setState({ selected: 'entity', entityId, junctionId: undefined, inspector: true })
     if (clicks === 2) navigate('focus')
+    else {
+        const { view } = useCamera.getState()
+        if (view === 'perspective' || view === 'ortho') trackEntity(entityId)
+    }
 }
 
 // Camera readouts are mutated in the render loop without notifying React.
