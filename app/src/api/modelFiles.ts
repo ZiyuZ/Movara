@@ -1,7 +1,7 @@
 import { apiBase, manifestUrl } from './http'
 import type { AssetManifest } from '@/generated'
 import { projectKey } from '@/lib/orthophoto'
-import { bundled } from '@/lib/streetFiles'
+import { bundled, squareFiles } from '@/lib/streetFiles'
 import { downloads } from '@/store/downloads'
 import { demo, packages, packageFile } from '@/wasm/transport'
 
@@ -39,6 +39,7 @@ export class ProjectModel {
     constructor(
         private name: string,
         private projectId?: string,
+        private edition: keyof typeof squareFiles = 'compact',
     ) {
         this.square = projectKey(name) === 'xinjiekousquare'
     }
@@ -48,7 +49,7 @@ export class ProjectModel {
         if (demo) {
             const mount = this.projectId && packages.get(this.projectId)
             if (mount && !mount.builtin) path = mount.scene
-            else if (this.square) path = 'assets/scenes/XinjiekouSquare.glb'
+            else if (this.square) path = squareFiles[this.edition]
         } else {
             const reply = await fetch(manifestUrl(this.projectId), { signal })
             if (!reply.ok) throw new Error(reply.statusText)

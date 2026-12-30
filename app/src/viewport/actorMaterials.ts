@@ -36,6 +36,13 @@ const liveries = new Map(
 export const carColor = (e: EntitySnapshot, paint?: number) =>
     (e.vehicle_model && liveries.get(e.vehicle_model)) ?? carPaints[paint ?? hash(e.id) % paints.length]
 
+// Textured CARLA paint keeps the original finish in slot zero.
+export function fleetColor(e: EntitySnapshot, paint?: number, factory?: Color) {
+    if (!factory) return carColor(e, e.kind === 'EgoVehicle' ? paint : undefined)
+    const i = e.kind === 'EgoVehicle' ? 0 : hash(e.id) % (paints.length + 1)
+    return i ? carPaints[i - 1] : factory
+}
+
 const fabrics = ['#ffffff', '#7faad8', '#fcb38a', '#7ec3b3', '#e991a9', '#aaa5d6', '#bac4d0']
 const brightness = (c: Color) => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b
 const dyes = fabrics.map((hex, i) => {
@@ -197,8 +204,13 @@ export class ActorMaterials {
                 })
                 if (color) {
                     if (mat.name !== 'paint') coat.map = null
-                    coat.metalness = 0.44
-                    coat.roughness = 0.29
+                    // Pearl finishes scatter light through the colour coat.
+                    // Retain the sharper dielectric reflection above it.
+                    const pearl = color === '#e6e5df' || color === '#b3a698'
+                    coat.metalness = pearl ? 0.25 : 0.48
+                    coat.roughness = pearl ? 0.34 : 0.27
+                    coat.clearcoat = 1
+                    coat.clearcoatRoughness = pearl ? 0.145 : 0.105
                     coat.color.set(color)
                 }
                 return coat

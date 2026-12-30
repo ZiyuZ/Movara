@@ -64,7 +64,7 @@ SUMO 的默认换道模型 [LC2013](https://sumo.dlr.de/docs/Definition_of_Vehic
 
 场景导入时将道路转换为有向车道和连接关系，保留路口归属、信号控制与三维几何。运行时依据已编译的路网建立冲突关系。相同路口编号下可能同时有交叉口、旁通车道与不同标高的道路。只有通往同层机动车交叉冲突的无灯连接车道参加队列。车辆途经分段连接车道时，在入口处执行停车规则。缺少路口归属时，车辆继续遵守几何冲突让行规则。
 
-无灯与信号路口的停车、让行和环岛优先权可通过随库地图（`HarborAvenue`、`XinjiekouSquare`、`ConflictLab`）结合 `movara-server` 与在线命令行复核。
+无灯与信号路口的停车、让行和保护左转可通过随库地图（`HarborAvenue`、`XinjiekouSquare`、`ConflictLab`）结合 `movara-server` 与在线命令行复核。
 
 ## 按风险安排验证
 

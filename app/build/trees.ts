@@ -35,14 +35,14 @@ async function growTree(
     const tree = new Tree()
     Object.assign(tree.options, structuredClone(TreePreset[name]))
     const { branch, leaves } = tree.options
-    branch.start[1] = Math.max(0.45, branch.start[1])
+    branch.start[1] = Math.max(0.365, branch.start[1])
     if (name === 'Aspen Medium') branch.radius[0] *= 1.52
-    Object.assign(branch.children, branch.levels === 2 ? { 0: 13, 1: 6 } : { 0: 7, 1: 4, 2: 2 })
-    Object.assign(branch.sections, { 0: 8, 1: 5, 2: 3, 3: 2 })
-    Object.assign(branch.segments, { 0: 7, 1: 5, 2: 3, 3: 3 })
+    Object.assign(branch.children, branch.levels === 2 ? { 0: 15, 1: 9 } : { 0: 9, 1: 5, 2: 3 })
+    Object.assign(branch.sections, { 0: 12, 1: 7, 2: 5, 3: 3 })
+    Object.assign(branch.segments, { 0: 10, 1: 7, 2: 5, 3: 3 })
     // More, smaller sprays. Avoid huge flat leaf cards at pedestrian height.
-    leaves.count = 12
-    leaves.size *= 2.56
+    leaves.count = 18
+    leaves.size *= 1.72
     leaves.sizeVariance = 0.38
     tree.generate()
     const box = new Box3().setFromObject(tree, true)
@@ -64,7 +64,7 @@ async function growTree(
         geometry.translate(0, -box.min.y, 0)
         geometry.scale(radius, 1 / h, radius)
         // Keep the first leaf above the clear trunk while preserving branch joins.
-        const clear = 0.345
+        const clear = 0.32
         if (pivot > 0 && pivot < clear) {
             const points = geometry.getAttribute('position')
             for (let i = 0; i < points.count; i++) {
@@ -104,7 +104,7 @@ async function growTree(
     // Retain a distributed subset of the same sprays at distance. Expand
     // each card around its centre to preserve projected canopy density.
     const far = leaf.geometry.clone()
-    const stride = 7
+    const stride = 9
     const pos = far.getAttribute('position')
     const indices: number[] = []
     const mid = new Vector3(),
@@ -112,7 +112,7 @@ async function growTree(
     for (let i = 0; i + 3 < pos.count; i += 4 * stride) {
         mid.fromBufferAttribute(pos, i).lerp(point.fromBufferAttribute(pos, i + 2), 0.5)
         for (let j = i; j < i + 4; j++) {
-            point.fromBufferAttribute(pos, j).lerp(mid, -1.08)
+            point.fromBufferAttribute(pos, j).lerp(mid, -1.45)
             pos.setXYZ(j, point.x, point.y, point.z)
         }
         const first = i / stride

@@ -80,8 +80,7 @@ export function DemoHandoff({
 
     function openScene(file: string, nextMode: 'drive' | 'traffic' | 'road') {
         dismiss()
-        useUI.getState().switchMode(nextMode)
-        data.sample(file)
+        data.sample(file, nextMode)
     }
 
     return (

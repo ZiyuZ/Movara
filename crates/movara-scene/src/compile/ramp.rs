@@ -371,6 +371,7 @@ pub(crate) fn connect(
         }
     };
     let junction = JunctionSpec {
+        central_island: None,
         context: Default::default(),
         direct: true,
         blocked_entries: Default::default(),

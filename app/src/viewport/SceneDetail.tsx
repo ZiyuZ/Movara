@@ -13,6 +13,10 @@ import { load, release } from './models'
 import { tilePool, tileReader, type SceneTile } from './sceneTiles'
 import { weatherSurfaces } from './weather'
 import { spatialIndex } from './streetTriangles'
+import { observedActor, sampleForRender } from './pose'
+import { useCamera } from '@/store/camera'
+import { useUI } from '@/store/uiStore'
+import { sceneLod } from './sceneLod'
 
 function tileDetail(model: Group) {
     // Detail files can span an entire block. The loaded GLB is stationary
@@ -60,9 +64,12 @@ function tileDetail(model: Group) {
         batch.bind(mesh)
         batches.push(batch)
     }
+    const lod = sceneLod(model)
     function update(views: StreetVisibility) {
         model.visible = views.intersects(bounds)
-        if (model.visible) for (const batch of batches) batch.update(views)
+        if (!model.visible) return
+        lod?.(views)
+        for (const batch of batches) batch.update(views)
     }
     return { bytes, update }
 }
@@ -139,8 +146,14 @@ export function SceneDetail({
         if (due.current > clock.elapsedTime) return
         due.current = clock.elapsedTime + 0.2
         const p = camera.position
-        pool.current.update(p.x + center.x, -p.z - center.z, p.y + center.y, radius,
-            (tile) => views.tile(tile.bounds, center))
+        const view = useCamera.getState().view
+        const frame = (view === 'hood' || view === 'chase') && sampleForRender()?.to
+        const actor = frame ? observedActor(frame, useUI.getState().entityId) : undefined
+        pool.current.update(
+            p.x + center.x, -p.z - center.z, p.y + center.y, radius,
+            (tile) => views.tile(tile.bounds, center),
+            actor?.linear_velocity,
+        )
     })
     return <group ref={root} name="Scene detail" />
 }

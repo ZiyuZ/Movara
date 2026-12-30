@@ -6,10 +6,10 @@ impl RoadNetwork {
     pub(crate) fn bind_signals(
         &mut self,
         roads: &BTreeMap<&str, &RoadSpec>,
-        headings: &BTreeMap<&str, f64>,
+        junctions: &BTreeMap<&str, &crate::road_layout::JunctionSpec>,
         crossing_links: &BTreeMap<usize, &str>,
     ) -> Result<(), CoreError> {
-        let source_ids: Vec<_> = headings.keys().copied().collect();
+        let source_ids: Vec<_> = junctions.keys().copied().collect();
         let mut used = BTreeSet::new();
         let mut ids = BTreeMap::new();
         let mut next_id = 0;
@@ -56,6 +56,13 @@ impl RoadNetwork {
                 (id, Vec3::new(sum.x / n, sum.y / n, sum.z / n))
             })
             .collect();
+        for (&key, junction) in junctions {
+            if let Some((center, radius)) = junction.central_island {
+                let id = ids[key];
+                self.view.junction_centers.insert(id, center);
+                self.view.junction_islands.insert(id, radius);
+            }
+        }
         let mut signalized: BTreeSet<_> = roads
             .values()
             .filter(|road| road.signals.iter().any(is_vehicle_traffic_light))
@@ -141,7 +148,7 @@ impl RoadNetwork {
             } else {
                 continue;
             };
-            let signal_heading = junction.map_or(0., |j| headings[j]);
+            let signal_heading = junction.map_or(0., |j| junctions[j].signal_heading);
             let (s, c) = signal_heading.sin_cos();
             let (x, y) = (end.x - previous.x, end.y - previous.y);
             let (dx, dy) = (x * c + y * s, y * c - x * s);

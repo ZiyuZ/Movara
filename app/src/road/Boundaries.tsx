@@ -250,7 +250,15 @@ export function JunctionLayout({ j, editor }: { j: JunctionSummary; editor: Road
     const geometry = prev?.geometry ?? j.geometry
     const crossing = prev ? prev.crossing : (road?.crossing_width ?? null)
     function apply(value: typeof geometry | null, width = crossing) {
-        if (!arm) return editor.submit([{ kind: 'junction_geometry', id: j.id, geometry: value }])
+        if (!arm) {
+            const edit = { kind: 'junction_geometry', id: j.id, geometry: value } as const
+            // Persist implicit signal control with the island in one undoable edit.
+            return editor.submit(
+                value?.island_radius && !j.control
+                    ? [{ kind: 'junction_control', id: j.id, control: 'signals' }, edit]
+                    : [edit],
+            )
+        }
         const approaches = j.layouts.filter((a) => a !== prev)
         if (value)
             approaches.push({
@@ -299,6 +307,59 @@ export function JunctionLayout({ j, editor }: { j: JunctionSummary; editor: Road
                         )
                     }}
                 />
+                {!arm && (
+                    <>
+                        {j.signalized && j.approaches.length === 2 && (
+                            <label>
+                                <span>{t('Central island')}</span>
+                                <Switch
+                                    size="sm"
+                                    checked={geometry.island_radius != null}
+                                    onCheckedChange={(on) =>
+                                        apply({
+                                            ...geometry,
+                                            island_radius: on ? Math.min(4, geometry.clearance / 2) : undefined,
+                                        })
+                                    }
+                                />
+                            </label>
+                        )}
+                        {geometry.island_radius != null && (
+                            <Numeric
+                                label={t('Central island radius')}
+                                value={geometry.island_radius}
+                                min={1}
+                                max={30}
+                                step={0.1}
+                                unit="m"
+                                set={(v) => apply({ ...geometry, island_radius: v })}
+                            />
+                        )}
+                        <label>
+                            <span>{t('Corner planting')}</span>
+                            <Switch
+                                size="sm"
+                                checked={geometry.corner_plantings ?? false}
+                                onCheckedChange={(on) =>
+                                    apply({ ...geometry, corner_plantings: on || undefined })
+                                }
+                            />
+                        </label>
+                        {j.space && (
+                            <div className="field-note tabular-nums">
+                                {t('Sidewalk overlap')} · {j.space.sidewalk_overlap_m2.toFixed(2)} m²
+                                {j.space.island_clearance_m != null && (
+                                    <div>
+                                        {t('Island clearance')} · {j.space.island_clearance_m.toFixed(2)} m
+                                    </div>
+                                )}
+                                {geometry.corner_plantings && (
+                                    <div>{t('Corner planting')} · {j.space.planting_count}</div>
+                                )}
+                            </div>
+                        )}
+                    </>
+                )}
                 {arm && road && !road.roundabout && (
                     <>
                         <label>

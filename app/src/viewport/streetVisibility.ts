@@ -1,3 +1,4 @@
+import { mainOnly, reflectionOnly } from './sceneLod'
 import { Box3, type Camera, Frustum, Matrix4, PerspectiveCamera, Sphere, Vector3 } from 'three'
 
 // The reflection pass draws one mirror per frame. Keep the union of all
@@ -6,6 +7,7 @@ export const mirrorSides = [0, -1, 1]
 const reflections = new WeakSet<Camera>()
 export function mirrorCamera(side: number) {
     const camera = new PerspectiveCamera(side ? 34 : 22, side ? 2 : 4, 0.16, 1400)
+    camera.layers.enable(reflectionOnly)
     reflections.add(camera)
     return camera
 }
@@ -72,7 +74,24 @@ export class StreetVisibility {
     revision = 0
     eye = new Vector3()
 
-    update(camera: Camera, pose?: MirrorPose) {
+    private pixelScale = 0
+
+    // Project a world-space detail (metres) into the forward image. The
+    // nearest point on the bound keeps wide objects sharp during fly-bys.
+    detail(bounds: Sphere, feature: number, held: boolean) {
+        const reach = this.pixelScale * feature * (held ? 1.25 : 1)
+        return bounds.center.distanceToSquared(this.eye) <= (bounds.radius + reach) ** 2
+    }
+
+    carReach(driving: boolean) {
+        return Math.max(driving ? 155 : 100, Math.min(driving ? 220 : 175, this.pixelScale * .15))
+    }
+
+    update(camera: Camera, pose?: MirrorPose, height = 1080, driving = false) {
+        camera.layers.enable(mainOnly)
+        const scale = height * Math.abs(camera.projectionMatrix.elements[5]) / (driving ? 1.6 : 2.4)
+        if (scale !== this.pixelScale) this.revision++
+        this.pixelScale = scale
         let changed = this.primary.update(camera) || !!pose !== this.reflected
         this.eye.copy(camera.position)
         this.reflected = !!pose

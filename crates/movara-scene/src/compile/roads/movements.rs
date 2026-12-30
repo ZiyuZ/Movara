@@ -246,6 +246,75 @@ pub(super) fn tangent_curve(
     Ok(geometry)
 }
 
+// A signalized square has one controller. Through traffic skirts the centre
+// on its right. Left turns continue counterclockwise to the exit tangent.
+fn around_island(
+    center: movara_core::Vec3,
+    radius: f64,
+    from: &AuthoredRoad,
+    src: i32,
+    to: &AuthoredRoad,
+    dst: i32,
+) -> Result<Vec<PlanGeometry>, CoreError> {
+    let a = from.eval_lane_center(0, src, if src < 0 { from.length } else { 0. })?;
+    let b = to.eval_lane_center(0, dst, if dst < 0 { 0. } else { to.length })?;
+    let tangent = |mut p: movara_core::CurveSample3D| {
+        let (s, c) = p.heading.sin_cos();
+        let lateral = (p.position.x - center.x) * s - (p.position.y - center.y) * c;
+        let r = radius + lateral + 0.5;
+        p.position.x = center.x + r * s;
+        p.position.y = center.y - r * c;
+        p
+    };
+    let entry = tangent(a);
+    let turn = (a.heading - b.heading).sin();
+    if turn > 1e-6 {
+        return Err(invalid(
+            "Island connections require through or left movements",
+        ));
+    }
+    // Keep parallel lanes side by side up to the island. A through
+    // movement absorbs an offset between lane ranks on its receiving half.
+    let exit = if turn.abs() <= 1e-6 {
+        entry
+    } else {
+        tangent(b)
+    };
+    let mut path = Vec::new();
+    let mut start = a;
+    if from.lane_sections[0]
+        .left
+        .iter()
+        .chain(&from.lane_sections[0].right)
+        .any(|l| l.id == src && l.lane_type == "biking")
+    {
+        // The bike lane shares the kerb at the cut. Keep the first half
+        // lane width straight so the crossing only bends after the kerb opens.
+        let length = a.width * 0.5;
+        path.push(PlanGeometry {
+            s: 0.,
+            x: a.position.x,
+            y: a.position.y,
+            hdg: a.heading,
+            length,
+            kind: PlanGeometryKind::Line,
+        });
+        start.position.x += length * a.heading.cos();
+        start.position.y += length * a.heading.sin();
+    }
+    path.extend(tangent_curve(start, entry)?);
+    if turn.abs() > 1e-6 {
+        path.extend(tangent_path("island", entry, exit)?);
+    }
+    path.extend(tangent_curve(exit, b)?);
+    let mut station = 0.;
+    for g in &mut path {
+        g.s = station;
+        station += g.length;
+    }
+    Ok(path)
+}
+
 pub(super) fn connect(
     junction: &mut JunctionSpec,
     roads: &mut [AuthoredRoad],
@@ -256,6 +325,39 @@ pub(super) fn connect(
     // Bearings point away from the node. In right-hand traffic the next arm
     // counterclockwise shares the curb with the inbound lane of this arm.
     arms.sort_by(|a, b| a.bearing.total_cmp(&b.bearing));
+    let island = settings.and_then(|s| s.geometry?.island_radius);
+    if let Some(radius) = island
+        && (!(1.0..=30.).contains(&radius)
+            || arms.len() != 4
+            || arms.iter().any(|a| {
+                arms.iter()
+                    .filter(|b| b.source.id == a.source.id && b.visit == a.visit)
+                    .count()
+                    != 2
+            })
+            || arms.iter().any(|a| {
+                let p = roads[a.road].eval_reference_line(if a.inbound < 0 {
+                    roads[a.road].length
+                } else {
+                    0.
+                });
+                !p.is_ok_and(|p| {
+                    (p.position.x - a.center.x).hypot(p.position.y - a.center.y) > radius * 2.
+                })
+            })
+            || !matches!(
+                settings.and_then(|s| s.control.as_ref()),
+                Some(crate::model::JunctionControl::Signals)
+            )
+            || arms
+                .iter()
+                .any(|a| (2. * (a.bearing - arms[0].bearing)).sin().abs() > 1e-5))
+    {
+        return Err(invalid(
+            "Use a 1–30 m island at a perpendicular signalized crossroads",
+        ));
+    }
+    junction.central_island = island.map(|r| (arms[0].center, r));
     let mut prohibited = settings.map(|s| s.prohibited.clone()).unwrap_or_default();
     let mut links = settings.map(|s| s.links.clone()).unwrap_or_default();
     let mut curves = std::collections::BTreeMap::new();
@@ -264,6 +366,13 @@ pub(super) fn connect(
             return Err(invalid("Use one curve per lane connection"));
         }
     }
+    let movement = |a: &Arm, lane, b: &Arm, target| crate::model::MovementRule {
+        visits: [a.visit, b.visit],
+        from: a.source.id.clone(),
+        lane,
+        to: b.source.id.clone(),
+        target,
+    };
     let same_axis = |a: &Arm, b: &Arm| a.source.id == b.source.id && a.visit == b.visit;
     let branch = |a: &Arm| arms.iter().filter(|b| same_axis(a, b)).count() == 1;
     // Each pair of adjacent arms shares a pedestrian corner, even if the
@@ -308,6 +417,17 @@ pub(super) fn connect(
                 dst.id,
                 straight_path(a, b, from, src.id, to, dst.id)?,
             )
+        } else if let Some(handles) = curves.remove(&movement(a, src.id, b, dst.id)) {
+            // The corner walk and the adjacent turn need independent radii
+            // when a planted verge occupies the space between them.
+            connection_road(
+                &junction.id,
+                from,
+                src.id,
+                to,
+                dst.id,
+                connectors::guided_path(from, src.id, to, dst.id, handles)?,
+            )
         } else {
             connector(&junction.id, from, src.id, to, dst.id)?
         };
@@ -340,7 +460,11 @@ pub(super) fn connect(
                 src,
                 to,
                 dst,
-                straight_path(a, b, from, src, to, dst)?,
+                if let Some((center, r)) = junction.central_island {
+                    around_island(center, r, from, src, to, dst)?
+                } else {
+                    straight_path(a, b, from, src, to, dst)?
+                },
             );
             let z = profile::sample(a.source, a.station)[1];
             link.elevations = profile::blend(link.length, z, z, 0., 0.);
@@ -427,15 +551,8 @@ pub(super) fn connect(
                 };
                 for target in 1..=outgoing as i32 {
                     let dst = -b.inbound * target;
-                    let key = (!links.is_empty() || !curves.is_empty()).then(|| {
-                        crate::model::MovementRule {
-                            visits: [a.visit, b.visit],
-                            from: a.source.id.clone(),
-                            lane: src,
-                            to: b.source.id.clone(),
-                            target: dst,
-                        }
-                    });
+                    let key =
+                        (!links.is_empty() || !curves.is_empty()).then(|| movement(a, src, b, dst));
                     let custom = key.as_ref().is_some_and(|k| links.remove(k));
                     if !custom && !automatic.contains(&target) {
                         continue;
@@ -445,7 +562,12 @@ pub(super) fn connect(
                             "This lane connection is already generated automatically",
                         ));
                     }
-                    if let Some(handles) = key.as_ref().and_then(|k| curves.remove(k)) {
+                    if let Some((center, r)) = junction.central_island.filter(|_| straight || left)
+                    {
+                        let path = around_island(center, r, from, src, to, dst)?;
+                        let link = connection_road(&junction.id, from, src, to, dst, path);
+                        record_connection(junction, out, from, src, link);
+                    } else if let Some(handles) = key.as_ref().and_then(|k| curves.remove(k)) {
                         let geometry = connectors::guided_path(from, src, to, dst, handles)?;
                         let link = connection_road(&junction.id, from, src, to, dst, geometry);
                         record_connection(junction, out, from, src, link);
@@ -497,6 +619,9 @@ pub(super) fn connect(
                         if !straight && left && !a.source.roundabout && !b.source.roundabout {
                             turns.add(from, to, b.road, src, dst, link);
                         }
+                    }
+                    if island.is_some() && straight && allowed[slot] {
+                        guides::edge(link, true, if rank == 1 { "yellow" } else { "white" });
                     }
                     if straight {
                         let section = &from.lane_sections[0];

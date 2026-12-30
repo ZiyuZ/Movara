@@ -89,7 +89,7 @@ export default function Street3DLayer({
     // CameraRig updates at -0.5. All street layers then see the same lenses
     // before any instance selection or tile requests.
     useFrame(({ camera }) => {
-        if (!active) return
+        if (!active && stage !== 6) return
         let rear: MirrorPose | undefined
         const ui = useUI.getState()
         if (ui.mode === 'drive' && useCamera.getState().view === 'hood' && usePreferences.getState().rearMirror) {
@@ -100,7 +100,9 @@ export default function Street3DLayer({
                 rear = { point, yaw: pose.yaw, pitch: pose.pitch, length, width, height: pose.actor.height }
             }
         }
-        views.update(camera, rear)
+        const viewMode = useCamera.getState().view
+        views.update(camera, rear, gl.domElement.height, viewMode === 'hood' || viewMode === 'chase')
+        scenery?.lod?.(views)
         const prefs = usePreferences.getState()
         const parked = prefs.detailedVehicle && (prefs.detailScope === 'nearby' ||
             (prefs.detailScope === 'drive' && ui.mode === 'drive'))

@@ -49,6 +49,7 @@ struct Cut {
 }
 
 struct Arm<'a> {
+    center: movara_core::Vec3,
     source: &'a AuthoredRoad,
     visit: usize,
     station: f64,
@@ -371,6 +372,7 @@ fn resolve_roads(
         }
         nodes.push((
             JunctionSpec {
+                central_island: None,
                 context: Default::default(),
                 direct: false,
                 blocked_entries: Default::default(),
@@ -688,6 +690,7 @@ fn resolve_roads(
                     signal.t = side * (line.length + section::post_inset(lanes, line.s, 0.75));
                 }
                 arms.push(Arm {
+                    center: source.eval_reference_line(cut.at)?.position,
                     source,
                     visit: cut.visit,
                     station: if at_start { start } else { end },

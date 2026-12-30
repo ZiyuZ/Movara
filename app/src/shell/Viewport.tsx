@@ -170,8 +170,8 @@ export function Viewport({ data }: { data: WorkspaceData }) {
     const view = data.empty ? undefined : data.network.data
     const name = data.active?.name
     const projectModel = useMemo(
-        () => (name ? new ProjectModel(name, projectId) : undefined),
-        [name, projectId],
+        () => (name ? new ProjectModel(name, projectId, data.edition) : undefined),
+        [name, projectId, data.edition],
     )
     const city = usePreferences((s) => s.city && s.scenery === 'project')
     const opening = useCamera((s) => s.projection !== '2d')

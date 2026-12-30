@@ -1,3 +1,4 @@
+import { FleetLod } from './fleetLod'
 import { packaged, readModel } from '@/api/modelFiles'
 import { tileReader } from './sceneTiles'
 import { VehicleTemplates, type TemplateLease } from './vehicleTemplates'
@@ -8,6 +9,7 @@ import { actorPaths, passat, useFleet, vehiclePath, type ActorFolder } from '@/s
 import { afterCrash, doorScene } from '@/store/afterCrash'
 import { exitCar } from './afterCrash'
 import {
+    fleetFile,
     stockDetail,
     defaults,
     detailPath,
@@ -680,6 +682,7 @@ export class ModelLibrary {
     }
     group = new Group()
     private templates = new Map<string, Template>()
+    private fleet?: FleetLod
     private completed = 0
     readonly parking = new ParkedVehicles((model, close) => {
         const base = 'assets/vehicles/' + model + '.glb'
@@ -778,6 +781,7 @@ export class ModelLibrary {
         }
         if (this.abort.signal.aborted) return
         this.started = true
+        this.enqueue(fleetFile, 'vehicles')
         this.animationFiles = paths.animations
         for (const kind of Object.keys(this.available) as Category[]) {
             this.available[kind] = paths[kind].length ? paths[kind] : defaults[kind]
@@ -809,6 +813,13 @@ export class ModelLibrary {
     }
     private async request(path: string, kind: Category) {
         const signal = this.abort.signal
+        if (path === fleetFile) {
+            const { scene } = await load(path, signal)
+            if (signal.aborted) return release(scene)
+            this.fleet = new FleetLod(scene)
+            this.group.add(this.fleet.group)
+            return
+        }
         if (kind === 'vehicles') {
             const key = this.vehicleKey(path)
             if (key) {
@@ -921,6 +932,7 @@ export class ModelLibrary {
             for (const [id, item] of this.instances) this.remove(id, item)
             this.run = run
         }
+        this.fleet?.begin()
         this.buildBudget = 3
         this.warm = undefined
         this.pinned.clear()
@@ -937,6 +949,8 @@ export class ModelLibrary {
         blink: boolean,
         nearEgo: boolean,
         focus: boolean,
+        carReach: number,
+        retainDetail: boolean,
     ) {
         const style = poweredStyle(e)
         const human = e.kind === 'Pedestrian',
@@ -962,7 +976,7 @@ export class ModelLibrary {
                 })
         } else if (!key) {
             // Decode small bundled models ahead of the visible range on a free zoom.
-            const distance = (human ? 120 : bike ? 135 : 155) + (item ? 20 : 0)
+            const distance = (human ? 120 : bike ? 135 : carReach) + (item ? 20 : 0)
             if (!files.length || distanceSq > (distance + 100) ** 2) return false
             const base = human
                 ? files[walkerIndex(e.id, files.length)]
@@ -974,7 +988,8 @@ export class ModelLibrary {
             if (!this.requested.has(base)) this.enqueue(base, category)
             // NearbyCars applies the quality budget. Reuse the previous rig on
             // its first frame back while the next visible set is being ranked.
-            const closeup = focus || this.dormant.has(e.id) ? this.closeup(base) : undefined
+            const closeup = focus || (retainDetail && item && (this.dormant.has(e.id) || distanceSq < 45 ** 2))
+                ? this.closeup(base) : undefined
             if (focus && closeup && !this.requested.has(closeup))
                 this.enqueue(closeup, 'vehicles')
             if (!visible) return false
@@ -1067,7 +1082,14 @@ export class ModelLibrary {
         this.instances.delete(id)
         this.dormant.delete(id)
     }
+    silhouette(e: EntitySnapshot, pose: Object3D) {
+        if (!this.fleet || !this.available.vehicles.length) return false
+        const path = vehiclePath(e)
+        if (this.folder?.files.has(path) || this.mounted.has(path)) return false
+        return this.fleet.show(path, e, pose)
+    }
     end(hiddenCar?: number) {
+        this.fleet?.end()
         // At most one speculative detail decode. Pedestrians and ordinary
         // meshes have separate queues and do not block an approaching car.
         if (this.warm && !this.detailRequests && !this.requested.has(this.warm.path))
@@ -1114,6 +1136,7 @@ export class ModelLibrary {
             }
             this.remove(id, item)
         }
+        if (this.fleet) release(this.fleet.group)
         this.parking.dispose()
         this.reductions.dispose()
         this.detail.dispose()

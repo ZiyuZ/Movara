@@ -4,6 +4,7 @@ import {
     carlaCars,
     defaults,
     detailedCars,
+    fleetFile,
     propFiles,
     scanFiles,
     skyFiles,
@@ -21,6 +22,7 @@ function tourFiles() {
     } = usePreferences.getState()
     const files: string[] = []
     if (modelQuality !== 'geometry') {
+        files.push(fleetFile)
         if (realistic) files.push(...carlaCars)
         const hero = detailedCars.get(defaults.vehicles[0])
         if (detailedVehicle && hero) files.push(hero)

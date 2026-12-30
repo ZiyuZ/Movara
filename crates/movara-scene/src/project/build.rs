@@ -30,6 +30,8 @@ pub struct SceneBuild {
     pub spans: BTreeMap<String, RoadSpan>,
     pub turn_adjustments: Vec<TurnAdjustment>,
     pub topology: SceneTopology,
+    pub junction_indices: BTreeMap<String, u64>,
+    pub junction_space: BTreeMap<u64, crate::JunctionSpace>,
     pub network: Option<RoadNetwork>,
 }
 impl SceneBuild {
@@ -49,6 +51,7 @@ impl SceneBuild {
     fn new(
         base: ProjectRevision,
         source: &ProjectLayout,
+        controls: &BTreeMap<String, JunctionSettings>,
         static_objects: &[movara_core::StaticObject],
         resolved: movara_core::RoadLayout,
         spans: BTreeMap<String, RoadSpan>,
@@ -60,7 +63,32 @@ impl SceneBuild {
             crate::compile::guardrails::build(source, &resolved, &spans, net);
         }
         let topology = SceneTopology::new(source, &resolved, &spans, network.as_ref())?;
+        let (junction_indices, junction_space) = if let Some(net) = &mut network {
+            // The editor addresses an authored string ID; the view uses compiled numeric IDs.
+            let by_road: BTreeMap<_, _> = resolved
+                .roads
+                .iter()
+                .filter_map(|r| Some((&r.id, r.junction_id.as_ref()?)))
+                .collect();
+            let indices: BTreeMap<_, _> = net
+                .view
+                .road_surfaces
+                .iter()
+                .filter_map(|s| Some(((*by_road.get(&s.key.road_id)?).to_string(), s.junction_id?)))
+                .collect();
+            let enabled = controls
+                .iter()
+                .filter(|(_, s)| s.geometry.and_then(|g| g.corner_plantings) == Some(true))
+                .filter_map(|(id, _)| indices.get(id).copied())
+                .collect();
+            let space = crate::compile::space::build(&mut net.view, &enabled);
+            (indices, space)
+        } else {
+            Default::default()
+        };
         Ok(Self {
+            junction_indices,
+            junction_space,
             topology,
             base,
             resolved,
@@ -102,6 +130,7 @@ impl RoadProject {
         SceneBuild::new(
             self.base(),
             &self.layout,
+            &self.controls,
             &self.static_objects,
             resolved,
             spans,
@@ -278,6 +307,7 @@ impl RoadProject {
                 revision,
             },
             &layout,
+            &controls,
             &self.static_objects,
             resolved,
             spans,

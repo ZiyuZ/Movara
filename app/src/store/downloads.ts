@@ -2,6 +2,7 @@ import { create } from 'zustand'
 
 declare const __STREET_SIZES__: Record<string, number>
 const sizes = __STREET_SIZES__
+export const assetBytes = (path: string) => sizes[path]
 export const background: { take?: (path: string) => Promise<ArrayBuffer | undefined> | undefined } = {}
 export const useDownloads = create(() => ({ received: 0, total: 0, pending: 0 }))
 

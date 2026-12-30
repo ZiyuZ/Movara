@@ -24,6 +24,7 @@ export const walkers = [
     ['afrof01_g2', '#a34037'],
 ]
 export const bundled = 'assets/cc0/actors/'
+export const fleetFile = 'assets/vehicles/silhouettes.glb'
 export const stockDetail = bundled + 'detail/'
 const stock = (name: string) => bundled + name + '.glb'
 const carla = (name: string) => 'assets/carla/' + name + '.glb'
@@ -93,4 +94,9 @@ export const urbanModels: Record<
     Taxi: 'assets/cc0/actors/city-taxi.glb',
     Mixer: 'assets/cc0/actors/cement-mixer-truck.glb',
     Ambulance: 'assets/cc0/actors/ambulance.glb',
+}
+
+export const squareFiles = {
+    compact: 'assets/scenes/XinjiekouSquare.compact.glb',
+    full: 'assets/scenes/XinjiekouSquare.glb',
 }

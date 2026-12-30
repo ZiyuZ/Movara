@@ -15,7 +15,7 @@ The idle, walk, jog, stand-up, talking and listening motions come from the [Univ
 
 ## Passenger cars
 
-The [CARLA Team](https://carla.org/) also provides the optional passenger cars under [CC BY](https://github.com/carla-simulator/carla#licenses). Movara repacked geometry with meshopt, resized and converted the textures to WebP and retained the wheel rig. Brand names identify the vehicle models.
+The [CARLA Team](https://carla.org/) also provides the optional passenger cars under [CC BY](https://github.com/carla-simulator/carla#licenses). Movara repacked geometry with meshopt, resized and converted the textures to WebP and retained the wheel rig. The distant variants in `assets/vehicles/silhouettes.glb` use simplified geometry and baked vertex colours from the same four models. Brand names identify the vehicle models.
 
 | CARLA vehicle | Movara asset |
 | --- | --- |

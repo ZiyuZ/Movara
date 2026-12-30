@@ -1,3 +1,4 @@
+import { sceneLod } from './sceneLod'
 import { sceneGround, type SceneGround } from './sceneGround'
 import type { ProjectModel } from '@/api/modelFiles'
 import { barrierArms } from './barrierArms'
@@ -27,6 +28,7 @@ type Scenery = {
     tiles?: SceneTile[]
     probes?: import('./skyVisibility').Visibility
     model?: Group
+    lod?: ReturnType<typeof sceneLod>
     instances?: ReturnType<typeof staticInstances>
     layout?: ReturnType<typeof cityLayout>
     anchors?: ReturnType<typeof attachments>
@@ -139,14 +141,17 @@ export function useScenery(
     const layoutLayers = layoutView ? layers : undefined
     const fullLayout = !!layoutView && full && !(demo && source === 'project' && project?.square)
     useEffect(() => markMissing(undefined), [project, city, source])
-    const [result, set] = useState<Scenery>()
+    // Detach the previous primitive on the same commit that changes its source.
+    // Its bitmaps are closed by the subsequent effect cleanup.
+    const [result, publish] = useState<{ asset?: ProjectModel; scene: Scenery }>()
     useEffect(() => {
         const ctrl = new AbortController()
         const { signal } = ctrl
         let worker: Worker | undefined
         let model: Group | undefined
         let timeline: ReturnType<typeof sceneTimeline>
-        set(undefined)
+        const set = (scene: Scenery) => publish({ asset, scene })
+        publish(undefined)
         function startWorker(project: Scenery = {}) {
             const task = new Worker(new URL('./cityLayout.worker.ts', import.meta.url), {
                 type: 'module',
@@ -231,6 +236,7 @@ export function useScenery(
                             pickup,
                             gates,
                             instances,
+                            lod: sceneLod(model),
                         }
                         if (!anchors.buildings.length) set(project)
                         else {
@@ -279,5 +285,5 @@ export function useScenery(
             if (model) release(model)
         }
     }, [layoutView, center, layoutLayers, asset, city, fullLayout])
-    return result
+    return result?.asset === asset ? result?.scene : undefined
 }

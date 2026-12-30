@@ -57,7 +57,7 @@ impl RoadNetwork {
                 )));
             }
             if junction_ids
-                .insert(junction.id.as_str(), junction.signal_heading)
+                .insert(junction.id.as_str(), junction)
                 .is_some()
             {
                 return Err(map_error(format!("duplicate junction ID {}", junction.id)));
@@ -81,6 +81,8 @@ impl RoadNetwork {
                 pavement_marks: Vec::new(),
                 signals: Vec::new(),
                 junction_centers: BTreeMap::new(),
+                corner_plantings: Vec::new(),
+                junction_islands: BTreeMap::new(),
             },
             driving_lanes: Vec::new(),
             restricted_turns: Default::default(),

@@ -9,6 +9,7 @@ pub(crate) mod ramp;
 mod roads;
 pub(crate) mod roundabout;
 pub(crate) mod section;
+pub(crate) mod space;
 
 use crate::model::{AuthoredLane, AuthoredRoad, ProjectLayout, RoadTangent};
 

@@ -5,6 +5,14 @@
  */
 export type JunctionGeometry = {
 /**
+ * Fit raised planters in available corner space at this junction.
+ */
+corner_plantings?: boolean,
+/**
+ * Keep-clear radius at the junction centre. Applies to the whole junction.
+ */
+island_radius?: number,
+/**
  * Extra clearance beyond the widest carriageway before angle correction.
  */
 clearance: number,

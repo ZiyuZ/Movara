@@ -11,7 +11,7 @@ use movara_scene::{
     RoadProject, SceneBuild, TaperProfile, TaperReview, TurnAdjustment, model::RoadTangent,
 };
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, sync::Arc};
+use std::sync::Arc;
 use uuid::Uuid;
 
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
@@ -126,6 +126,7 @@ pub struct JunctionSummary {
     center: Vec3,
     control: Option<JunctionControl>,
     geometry: Option<JunctionGeometry>,
+    space: Option<movara_scene::JunctionSpace>,
     layouts: Vec<movara_scene::ApproachLayout>,
     curves: Vec<movara_scene::MovementCurve>,
     signalized: bool,
@@ -363,18 +364,7 @@ impl RoadState {
         let mut junctions = vec![];
         if let Some(net) = &b.network {
             let resolved = b.resolved(p).map_err(Error::internal)?;
-            // The editor addresses an authored string ID; the view uses compiled numeric IDs.
-            let by_road: BTreeMap<_, _> = resolved
-                .roads
-                .iter()
-                .filter_map(|r| Some((&r.id, r.junction_id.as_ref()?)))
-                .collect();
-            let indices: BTreeMap<_, _> = net
-                .view
-                .road_surfaces
-                .iter()
-                .filter_map(|s| Some((*by_road.get(&s.key.road_id)?, s.junction_id?)))
-                .collect();
+            let indices = &b.junction_indices;
             for j in &resolved.junctions {
                 let id = &j.id;
                 let Some(&index) = indices.get(id) else {
@@ -425,7 +415,36 @@ impl RoadState {
                     .collect();
                 approaches.sort();
                 approaches.dedup();
+                let space = b.junction_space.get(&index);
+                let requested = p
+                    .junction_geometry(id)
+                    .and_then(|g| g.corner_plantings)
+                    .unwrap_or_default();
+                for (issue, message) in [
+                    (
+                        // Ignore small slivers from independently sampled curves.
+                        space.is_some_and(|s| s.sidewalk_overlap_m2 > 0.1),
+                        "Sidewalk overlaps a vehicle or cycling lane",
+                    ),
+                    (
+                        space.is_some_and(|s| s.island_clearance_m.is_some_and(|c| c < -0.001)),
+                        "Traffic path overlaps the central island",
+                    ),
+                    (
+                        requested && space.is_none_or(|s| s.planting_count == 0),
+                        "No suitable level space for corner planting",
+                    ),
+                ] {
+                    if issue {
+                        warnings.push(RoadIssue {
+                            road: None,
+                            junction: Some(id.clone()),
+                            message: message.into(),
+                        });
+                    }
+                }
                 junctions.push(JunctionSummary {
+                    space: space.cloned(),
                     id: id.clone(),
                     index,
                     center,

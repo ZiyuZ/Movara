@@ -200,6 +200,8 @@ struct Metrics {
     hard_braking_onsets: Vec<BrakeOnset>,
     brake_limit_exceedances: Vec<MotionEvent>,
     green_passages: u64,
+    #[serde(skip)]
+    lane_passages: Vec<u64>,
     signal_crossings: Vec<MotionEvent>,
     impacts: usize,
     arrivals: usize,
@@ -259,6 +261,7 @@ impl Metrics {
         // A crossing can end on a connector or beyond the open boundary.
         // Read the settled path before advancing per-driver history.
         for passage in world.signal_passages() {
+            self.lane_passages[passage.lane_index] += 1;
             if passage.color == SignalColor::Green {
                 self.green_passages += 1;
                 continue;
@@ -455,7 +458,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut session = InitialState::Plan(Box::new(plan.clone())).start(project.map()?.clone())?;
     let ego = session.ego_entity_id().map(|v| v.0);
     let mut previous = HashMap::new();
-    let mut metrics = Metrics::default();
+    let mut metrics = Metrics {
+        lane_passages: vec![0; session.traffic().network().driving_lanes.len()],
+        ..Metrics::default()
+    };
     let mut samples = Vec::new();
     let tracing = ego.filter(|_| trace);
     if let Some(id) = tracing {
@@ -487,7 +493,25 @@ fn main() -> Result<(), Box<dyn Error>> {
                 "stop":v.longitudinal_step.and_then(|l|l.stop_reason),
             })
         });
+    // Include unused lanes: disconnected demand can look healthy in totals.
+    let passages: Vec<_> = world
+        .network()
+        .driving_lanes
+        .iter()
+        .filter(|lane| {
+            !lane.bicycle_only
+                && world.traffic_model() == movara_core::TrafficModelPreset::MovaraNative
+        })
+        .filter_map(|lane| {
+            let junction = lane.signal_junction_id?;
+            Some(serde_json::json!({
+                "junction_id": junction, "approach": lane.approach_direction, "lane": lane.key,
+                "passages": metrics.lane_passages[lane.index]
+            }))
+        })
+        .collect();
     let mut report = serde_json::json!({
+        "signal_lanes": passages,
         "initial_ego":ego,"initial_ego_at_end":last_ego,
         "plan":plan.name,"plan_index":index,"model":plan.model,"seed":plan.seed,
         "seconds":seconds,"step_s":step_ms as f64 / 1000.,"metrics":metrics,

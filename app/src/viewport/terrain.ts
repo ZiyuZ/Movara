@@ -160,8 +160,16 @@ export function groundNodes(
     const column = tile.x.div(0.5).add(row.floor().mul(0.5).fract())
     const variation = mx_noise_float(vec2(column.floor(), row.floor()).mul(0.371))
     const seams = joint(column, fwidth(tile.x).mul(2)).max(joint(row))
-    const brick = color('#b5b1aa')
-        .mul(variation.mul(near).mul(0.15).add(1))
+    // Physical bevels follow the two brick axes, including curved walks.
+    const brickEdge = column.add(0.5).fract().sub(0.5).abs().mul(0.5)
+        .min(row.add(0.5).fract().sub(0.5).abs().mul(0.25))
+    const bevel = smoothstep(0.001, 0.007, brickEdge).oneMinus()
+        .mul(smoothstep(0.002, 0.014, fwidth(tile.x).max(fwidth(tile.y))).oneMinus())
+    const grime = smoothstep(0.15, 0.44, tile.y).oneMinus()
+        .mul(mx_noise_float(p.mul(1.7)).mul(0.12).add(0.16))
+    const brick = color('#b3ada1')
+        .mul(variation.mul(near).mul(0.24).add(1))
+        .mul(grime.oneMinus())
         .mul(seams.mul(-0.37).add(1))
     const granite = color('#9fa7ad').mul(
         joint(tile.x)
@@ -271,9 +279,15 @@ export function groundNodes(
     const s = dy.cross(normalView),
         t = normalView.cross(dx)
     const det = dx.dot(s)
+    const pavingRelief = walk.and(curb.not()).select(
+        mix(bevel.mul(-0.54), smoothstep(0.08, 0.22, rib.abs()).oneMinus().mul(0.85)
+            .mul(smoothstep(0.004, 0.023, edgeWidth).oneMinus()), band.mul(smoothstep(1.46, 1.49, tile.z))),
+        0,
+    )
+    const height = grit.add(pavingRelief)
     const bump = s
-        .mul(dFdx(grit))
-        .add(t.mul(dFdy(grit)))
+        .mul(dFdx(height))
+        .add(t.mul(dFdy(height)))
         .mul(det.sign())
         .div(det.abs().max(0.000001))
     const scannedNormal = scanned ? groundNormal(scanned, near.mul(0.44)) : normalView

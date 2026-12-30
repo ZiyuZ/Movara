@@ -547,6 +547,9 @@ pub struct JunctionConnection {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct JunctionSpec {
+    /// Design centre and radius in metres. Independent of turn counts and sampling.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub central_island: Option<(crate::Vec3, f64)>,
     #[serde(default, skip_serializing_if = "JunctionContext::is_empty")]
     pub context: JunctionContext,
     /// Direct connections lead to an exterior road without a connector.

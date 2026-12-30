@@ -2,9 +2,10 @@
 import type { ApproachLayout } from "./ApproachLayout";
 import type { JunctionControl } from "./JunctionControl";
 import type { JunctionGeometry } from "./JunctionGeometry";
+import type { JunctionSpace } from "./JunctionSpace";
 import type { LaneContact } from "./LaneContact";
 import type { MovementCurve } from "./MovementCurve";
 import type { TurnOption } from "./TurnOption";
 import type { Vec3 } from "./Vec3";
 
-export type JunctionSummary = { id: string, index: number, center: Vec3, control: JunctionControl | null, geometry: JunctionGeometry | null, layouts: Array<ApproachLayout>, curves: Array<MovementCurve>, signalized: boolean, read_only: boolean, approaches: Array<string>, turns: number, prohibited: number, contacts: Array<LaneContact>, movements: Array<TurnOption>, };
+export type JunctionSummary = { id: string, index: number, center: Vec3, control: JunctionControl | null, geometry: JunctionGeometry | null, space: JunctionSpace | null, layouts: Array<ApproachLayout>, curves: Array<MovementCurve>, signalized: boolean, read_only: boolean, approaches: Array<string>, turns: number, prohibited: number, contacts: Array<LaneContact>, movements: Array<TurnOption>, };

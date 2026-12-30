@@ -1,3 +1,4 @@
+import type { squareFiles } from '@/lib/streetFiles'
 import { demo } from '@/wasm/transport'
 import { notify, report } from '@/store/notices'
 import { useProjectFiles } from './useProjectFiles'
@@ -24,7 +25,7 @@ export const samples = [
     { file: 'HarborAvenue', name: 'Harbor Avenue', subtitle: 'Urban grid' },
     { file: 'RoadLab', name: 'Road Lab', subtitle: 'Lane transitions' },
     { file: 'ConflictLab', name: 'Conflict Lab', subtitle: 'Safety experiments' },
-    { file: 'XinjiekouSquare', name: 'Xinjiekou Square', subtitle: 'Nanjing roundabout' },
+    { file: 'XinjiekouSquare', name: 'Xinjiekou Square', subtitle: 'Nanjing signalized square' },
 ]
 export const roleName = {
     controller: 'Controller',
@@ -390,6 +391,23 @@ export function useWorkspace() {
         else if (nextRole === role) retry((n) => n + 1)
         useUI.setState({ role: nextRole })
     }
+    type Edition = keyof typeof squareFiles
+    const [edition, setEdition] = useState<Edition>('compact')
+    const [chooseScene, choose] = useState<(choice: Edition) => void>()
+    function sample(name: string, nextMode?: 'drive' | 'traffic' | 'road') {
+        function open() {
+            if (nextMode) useUI.getState().switchMode(nextMode)
+            openPath(`assets/maps/${name}.movara.json`)
+        }
+        navigate(() => {
+            if (!demo || name !== 'XinjiekouSquare') return open()
+            choose(() => (choice: Edition) => {
+                choose(undefined)
+                setEdition(choice)
+                open()
+            })
+        })
+    }
     function openPath(path: string) {
         const id = loadedSamples.get(path)
         if (id && projects.data?.some((p) => p.project_id === id)) project(id)
@@ -426,7 +444,10 @@ export function useWorkspace() {
         closePackage: () => {
             if (!load.isPending) setPack(undefined)
         },
-        sample: (name: string) => navigate(() => openPath(`assets/maps/${name}.movara.json`)),
+        sample,
+        edition,
+        chooseScene,
+        cancelScene: () => choose(undefined),
         folders: folders.data ?? [],
         openFolder: (item: api.LocalProject) => navigate(() => openPath(item.path)),
         load,

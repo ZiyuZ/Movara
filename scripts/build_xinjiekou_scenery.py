@@ -11,6 +11,7 @@ import math
 import random
 import struct
 import sys
+from itertools import pairwise
 from pathlib import Path
 from urllib.request import Request, urlopen
 
@@ -36,34 +37,22 @@ pi = math.pi
 cos, sin = math.cos, math.sin
 
 
-def network():
-    if ARGS.view:
-        return json.loads(ARGS.view.read_bytes())
-    url = ARGS.server + "/api/projects"
-    source = (ROOT / "assets/maps/XinjiekouSquare.movara.json").read_bytes()
-    req = Request(
-        url, b'{"project":' + source + b"}", {"Content-Type": "application/json"}
-    )
-    with urlopen(req) as response:
-        url += "/" + json.load(response)["project_id"]
-    try:
-        with urlopen(url + "/network-view") as response:
-            return json.load(response)
-    finally:
-        urlopen(Request(url, method="DELETE")).close()
-
-
 def xy(p):
     return p["x"], p["y"]
+
+
+def footprint(surface):
+    inside = list(map(xy, surface["inner_boundary"]))
+    outside = list(map(xy, surface["outer_boundary"]))
+    return sh.Polygon(inside + outside[::-1]).buffer(0)
 
 
 def exclusions(view):
     occupied, corridors = [], []
     for surface in view["road_surfaces"]:
-        inside, outside = [
-            [xy(p) for p in surface[k]] for k in ("inner_boundary", "outer_boundary")
-        ]
-        occupied.append(sh.Polygon(inside + outside[::-1]).buffer(0))
+        occupied.append(footprint(surface))
+        inside = list(map(xy, surface["inner_boundary"]))
+        outside = list(map(xy, surface["outer_boundary"]))
         for i, j in ((0, 1), (-1, -2)):
             x, y = outside[i]
             if max(abs(x), abs(y)) < 244:
@@ -93,6 +82,8 @@ def exclusions(view):
         )
     for s in view["signals"]:
         occupied.append(sh.Point(xy(s["position"])).buffer(3))
+    for island in view.get("corner_plantings", []):
+        occupied.append(sh.Polygon(list(map(xy, island["perimeter"]))))
     for rail in view["guardrails"]:
         occupied.append(sh.LineString(list(map(xy, rail["points"]))).buffer(0.35))
     return sh.union_all(occupied, grid_size=0.001), sh.union_all(
@@ -100,7 +91,62 @@ def exclusions(view):
     )
 
 
-roads, clear = exclusions(network())
+def sidewalk_index(view):
+    return sh.STRtree(
+        [
+            sh.LineString(list(map(xy, s["outer_boundary"])))
+            for s in view["road_surfaces"]
+            if s["kind"] == "sidewalk" and not s["is_junction_lane"]
+        ]
+    )
+
+
+def sidewalk_offset(index, origin, direction, reach):
+    """Return the first outside edge along a perpendicular transect."""
+    x, y = origin
+    dx, dy = direction
+    ray = sh.LineString([origin, (x + reach * dx, y + reach * dy)])
+    return min(
+        (
+            ray.project(index.geometries[i].intersection(ray).centroid)
+            for i in index.query(ray, predicate="intersects")
+        ),
+        default=None,
+    )
+
+
+def network():
+    if ARGS.view:
+        return json.loads(ARGS.view.read_bytes())
+    url = ARGS.server + "/api/projects"
+    source = (ROOT / "assets/maps/XinjiekouSquare.movara.json").read_bytes()
+    req = Request(
+        url, b'{"project":' + source + b"}", {"Content-Type": "application/json"}
+    )
+    with urlopen(req) as response:
+        url += "/" + json.load(response)["project_id"]
+    try:
+        with urlopen(url + "/network-view") as response:
+            return json.load(response)
+    finally:
+        urlopen(Request(url, method="DELETE")).close()
+
+
+view = network()
+roads, clear = exclusions(view)
+# Lane ribbons leave triangular gaps between adjacent turning paths.
+# Pave the entire intersection up to the four kerbs, including those gaps.
+square = min(
+    view["junction_centers"], key=lambda k: math.hypot(*xy(view["junction_centers"][k]))
+)
+kerbs = [
+    xy(p)
+    for strip in view["road_surfaces"]
+    if strip["kind"] == "sidewalk" and str(strip["junction_id"]) == square
+    for p in strip["inner_boundary"]
+]
+square_pavement = sh.Polygon(sorted(kerbs, key=lambda p: math.atan2(p[1], p[0])))
+
 blocked = roads.union(clear)
 sh.prepare(blocked)
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -263,14 +309,15 @@ def stone_noise(size):
 
 
 oxidation = stone_noise(1024)
-copper = np.clip(oxidation[..., None] * [49, 26, 16] + [142, 97, 60], 0, 255)
-copper[oxidation < -0.78] = [63, 88, 74]
-bronze.node_tree.nodes["Principled BSDF"].inputs["Metallic"].default_value = 0.82
+copper = np.clip(oxidation[..., None] * [29, 26, 18] + [103, 84, 66], 0, 255)
+bloom = np.clip((-oxidation - 0.26) * 1.25, 0, 1)[..., None]
+copper = copper * (1 - bloom) + bloom * [54, 92, 79]
+bronze.node_tree.nodes["Principled BSDF"].inputs["Metallic"].default_value = 0.73
 pbr(
     bronze,
     diff=Image.fromarray(copper.astype(np.uint8)),
     strength=0.19,
-    roughness=Image.fromarray(np.clip(99 - oxidation * 39, 52, 155).astype(np.uint8)),
+    roughness=Image.fromarray(np.clip(134 - oxidation * 55, 72, 185).astype(np.uint8)),
 )
 tiles = Image.new("RGB", (2048, 2048))
 td = ImageDraw.Draw(tiles)
@@ -453,7 +500,7 @@ def paving():
             )
             polygon = (
                 parcel.difference(metro_holes)
-                .difference(sh.Point(0, 0).buffer(18))
+                .difference(square_pavement)
                 .difference(blocked.buffer(0.04, quad_segs=2))
                 .simplify(0.015)
             )
@@ -514,6 +561,8 @@ def finish(batch, subdivide=False, bevel=0.0):
 
 
 def monument():
+    # Keep the height of the plinth and bronze independent of the planting radius.
+    scale = (9 / 17.35, 9 / 17.35, 1)
     b = Batch("Sun Yat-sen • 1912")
     for r, z, t, m in [
         (17.35, 0, 0.18, cream),
@@ -527,88 +576,208 @@ def monument():
         (5.1, 0.84, 0.94, cream),
     ]:
         b.rod((0, 0, z), (0, 0, t), r, m, n=96)
-    petals = [material("Scarlet", "b32134"), material("Saffron", "ffa826")]
-    # Repeated wedges of individual flowers and clipped hedges.
+    # The same curved planting beds stay beneath the close-range foliage.
+    # Build a sector once and rotate instances around the monument.
     blossom = Batch("Parterre")
-    foliage = material("Boxwood", "304a28")
-    accents = [material("Rose", "ec5f53"), material("Marigold", "ffd773")]
+    hedge = Batch("Boxwood hedge")
+    leaves = Batch("Hedge shoots")
+    foliage = material("Boxwood", "38502b", 0.92, 0)
+    blooms = [
+        [material("Carmine", "b61e39"), material("Coral", "ee4853")],
+        [material("Ochre", "ee881b"), material("Buttercup", "ffd65a")],
+    ]
+    greens = [material("Laurel", "4f712f"), material("Spring tips", "849949"), foliage]
+    garden = random.Random(8432)
+
+    def spray(batch, base, angle, span, width, lift, mat):
+        # Folded blade with a central vein and raised tips.
+        x, y, z = base
+        u, v = cos(angle), sin(angle)
+        # A cupped bloom has a short rounded rim. Pointed blades curl down.
+        petal = batch is blossom and mat not in greens
+        last = [base] * 3
+        for f, w in (
+            [(0.55, 0.8), (0.87, 1.0), (1, 0.45)]
+            if petal
+            else [(0.44, 1.0), (0.84, 0.56), (1.0, 0)]
+        ):
+            section = []
+            for k in (-1, 0, 1):
+                lateral = k * width * w
+                z1 = lift * f + width * (
+                    (-0.23 if petal else 0.32) * sin(f * pi)
+                    + (0.22 if petal else -0.25) * w * abs(k)
+                )
+                section.append(
+                    (
+                        x + f * span * u - v * lateral,
+                        y + f * span * v + u * lateral,
+                        z + z1,
+                    )
+                )
+            for j in range(2):
+                q = [last[j], section[j], section[j + 1], last[j + 1]]
+                batch.face(list(dict.fromkeys(q)), mat)
+            last = section
+
+    # Ground colour survives the petal LOD transition. Stamp the same
+    # planting positions in radial coordinates onto the substrate.
+    bedmaps = [Image.new("RGB", (1024, 512), "#394723") for _ in range(3)]
+    beds = [material("Planted bed " + str(i), "ffffff", 0.91, 0) for i in range(3)]
     for row, (r, width, h, n) in enumerate(
-        [(14.7, 1.12, 0.64, 21), (13.3, 1.22, 0.62, 20), (7.4, 0.8, 0.84, 12)]
+        [(14.7, 1.12, 0.64, 25), (13.3, 1.22, 0.62, 23), (7.4, 0.8, 0.84, 13)]
     ):
         for i in range(n):
-            for j in range(6):
-                theta = 0.014 + (i + rng.uniform(0.15, 0.85)) * (pi / 12 - 0.028) / n
-                radius = r + width * ((j + rng.random()) / 6 - 0.5)
-                blossom.orb(
-                    radius * cos(theta),
-                    radius * sin(theta),
-                    h + rng.uniform(0, 0.076),
-                    0.122,
-                    0.125,
-                    0.12,
-                    rng.choice(
-                        [accents[row % 2], petals[row % 2], petals[row % 2], lawn]
-                    ),
-                    8,
+            for j in range(7):
+                a = 0.009 + (i + garden.random()) * (pi / 12 - 0.018) / n
+                radius = r + width * ((j + garden.random()) / 7 - 0.5)
+                x, y = radius * cos(a), radius * sin(a)
+                z = h + garden.uniform(0.034, 0.106)
+                for k in range(4):
+                    spray(
+                        blossom,
+                        (x, y, h),
+                        k * pi / 2 + a + garden.random(),
+                        0.104,
+                        0.037,
+                        (z - h) * 0.75,
+                        garden.choice(greens),
+                    )
+                blossom.rod((x, y, h), (x, y, z), 0.005, foliage, n=4)
+                u = (a - 0.014) / (pi / 12 - 0.028) * 1024
+                v = (0.5 - (radius - r) / width) * 512
+                radius = garden.uniform(0.051, 0.085)
+                du = radius * 1024 / (r * (pi / 12 - 0.028))
+                dv = radius * 512 / width
+                d = ImageDraw.Draw(bedmaps[row])
+                d.ellipse(
+                    (u - du * 1.35, v - dv * 1.35, u + du * 1.35, v + dv * 1.35),
+                    fill="#57632c",
+                )
+                d.ellipse(
+                    (u - du, v - dv, u + du, v + dv),
+                    fill="#bd8a27" if row == 1 else "#842734",
+                )
+                hue = garden.choice(blooms[row % 2])
+                for k in range(6):
+                    spray(
+                        blossom,
+                        (x, y, z),
+                        k * pi / 3 + a,
+                        radius,
+                        radius * 0.51,
+                        garden.uniform(0.014, 0.03),
+                        hue,
+                    )
+                blossom.rod(
+                    (x, y, z), (x, y, z + 0.023), radius * 0.25, blooms[1][1], n=5
                 )
     for i in range(5):
-        angle = (i + 0.5) * pi / 60
-        blossom.orb(
-            9.5 * cos(angle),
-            9.5 * sin(angle),
-            0.86,
-            0.97,
-            0.66,
-            0.55,
-            foliage,
-            10,
-            0.09,
-        )
+        a = (i + 0.5) * pi / 60
+        x, y = 9.5 * cos(a), 9.5 * sin(a)
+        hedge.orb(x, y, 0.81, 0.97, 0.66, 0.5, foliage, 18, 0.045)
+        for k in range(185):
+            az = garden.random() * 2 * pi
+            t = garden.uniform(0.12, 1.0)
+            r = math.sqrt(1 - t * t)
+            origin = (x + 0.96 * r * cos(az), y + 0.65 * r * sin(az), 0.81 + 0.5 * t)
+            for side in [-1, 1]:
+                spray(
+                    leaves,
+                    origin,
+                    az + side * 0.7,
+                    0.092,
+                    0.04,
+                    garden.uniform(0.04, 0.12),
+                    garden.choice(greens),
+                )
+    for bed, tex in zip(beds, bedmaps, strict=True):
+        map_texture(bed, tex, "Base Color")
     flowers = blossom.mesh()
-    for poly in flowers.polygons:
+    bushes = hedge.mesh()
+    tips = leaves.mesh()
+    for poly in bushes.polygons:
         poly.use_smooth = True
     for i in range(24):
         a = i * pi / 12
-        place(flowers, angle=a)
+        place(flowers, angle=a, scale=scale)
+        place(bushes, angle=a, scale=scale)
+        place(tips, angle=a, scale=scale)
         for r, w, h, m in [
-            (14.7, 1.16, 0.64, petals[0]),
-            (13.3, 1.32, 0.62, petals[1]),
-            (9.5, 2.05, 0.85, lawn),
-            (7.4, 0.85, 0.84, petals[0]),
+            (14.7, 1.16, 0.64, beds[0]),
+            (13.3, 1.32, 0.62, beds[1]),
+            (9.5, 2.05, 0.72, lawn),
+            (7.4, 0.85, 0.84, beds[2]),
         ]:
             steps = [a + 0.014 + t * (pi / 12 - 0.028) / 6 for t in range(7)]
             path = [((r + w / 2) * cos(t), (r + w / 2) * sin(t)) for t in steps]
             path += [((r - w / 2) * cos(t), (r - w / 2) * sin(t)) for t in steps[::-1]]
-            b.slab(path, 0.5, h, m)
+            # Keep a continuous soil strip at the edge.
+            b.slab(path, 0.5, h - 0.002, foliage)
+            for k in range(6):
+                b.face(
+                    [(*path[j], h) for j in (k, k + 1, -2 - k, -1 - k)],
+                    m,
+                    [(k / 6, 1), ((k + 1) / 6, 1), ((k + 1) / 6, 0), (k / 6, 0)],
+                )
         if i % 2 == 0:
             x, y = 15.94 * cos(a), 15.94 * sin(a)
             b.rod((x, y, 0.45), (x, y, 1.12), 0.12, charcoal)
             b.rod((x, y, 1.12), (x, y, 1.37), 0.12, lamp)
-            anchor("lamp", x, y, 1.24, radius=7.0, yaw=a, intensity=0.68)
+            anchor(
+                "lamp",
+                x * scale[0],
+                y * scale[1],
+                1.24,
+                radius=3.6,
+                yaw=a,
+                intensity=0.68,
+            )
             b.rod((x, y, 1.37), (x, y, 1.42), 0.15, dark)
-    place(b.mesh())
+    place(b.mesh(), scale=scale)
+    # Stepped pale granite pier with a projecting vertical inscription panel.
     b = Batch("Memorial steps")
+    stone = material("Memorial granite", "d1c2ac", 0.68)
     for z, w, h, m in [
-        (0.94, 4.6, 0.25, dark),
-        (1.19, 4.12, 0.24, dark),
-        (1.43, 3.48, 0.17, bronze),
-        (1.6, 3.22, 0.23, dark),
-        (1.83, 2.95, 2.93, dark),
-        (4.76, 3.15, 0.12, gold),
-        (4.88, 3.4, 0.21, dark),
-        (5.09, 3.02, 0.17, dark),
-        (5.26, 2.82, 0.11, patina),
+        (0.94, 4.6, 0.19, stone),
+        (1.13, 4.2, 0.18, stone),
+        (1.31, 3.75, 0.16, stone),
+        (1.47, 3.35, 3.36, stone),
+        (4.83, 2.96, 0.21, stone),
+        (5.04, 2.58, 0.18, stone),
+        (5.22, 2.32, 0.15, patina),
     ]:
-        b.box(0, 0, z, w, w, h, m, 0.06)
-    finish(b, bevel=0.025)
+        b.box(0, 0, z, w, w, h, m, 0.035)
+    b.box(0, -1.7, 1.47, 2.22, 0.17, 3.36, stone, 0.025)
+    finish(b, bevel=0.016)
     b = Batch("Dedication")
-    for x in [-1.3, 1.3]:
-        b.box(x, -1.488, 2.43, 0.036, 0.04, 1.98, gold)
-    for z in [2.43, 4.41]:
-        b.box(0, -1.488, z, 2.62, 0.04, 0.036, gold)
-    sign(b, "孙中山先生", 0, -1.50, 3.42, 2.55, 0.64, bg="#402d29")
-    sign(b, "1866 – 1925", 0, -1.50, 2.82, 1.82, 0.38, bg="#402d29")
-
+    img = Image.new("RGB", (512, 1024), "#d1c2ac")
+    pen = ImageDraw.Draw(img)
+    for i, char in enumerate("孫中山先生"):
+        pen.text(
+            (256, 167 + i * 143),
+            char,
+            font=ImageFont.truetype(ARGS.font, 102),
+            fill="#865219",
+            anchor="mm",
+        )
+    pen.text(
+        (256, 865),
+        "1866 – 1925",
+        font=ImageFont.truetype(ARGS.font, 40),
+        fill="#865219",
+        anchor="mm",
+    )
+    label = material("Inscription", "ffffff", 0.68)
+    map_texture(label, img, "Base Color")
+    b.face(
+        [
+            (x, -1.789, z)
+            for x, z in [(-0.78, 1.59), (0.78, 1.59), (0.78, 4.71), (-0.78, 4.71)]
+        ],
+        label,
+        [(0, 0), (1, 0), (1, 1), (0, 1)],
+    )
     place(b.mesh())
     b = Batch("Sun Yat-sen bronze")
 
@@ -653,16 +822,17 @@ def monument():
                     (6.45, 0.88, 0.245, 0.245),
                     (6.81, 0.72, 0.275, 0.31),
                     (6.94, 0.64, 0.255, 0.28),
-                    (7.25, 0.45, 0.29, 0.31),
-                    (7.9, 0, 0.32, 0.33),
+                    (7.25, 0.45, 0.315, 0.347),
+                    (7.87, 0, 0.371, 0.413),
+                    (8.08, 0, 0.342, 0.389),
                 ]
             ]
         )
     profile(
         [
-            (6.9, 0.09, 0.79, 0.66),
-            (6.93, 0.09, 0.8, 0.66),
-            (7.2, 0.08, 0.77, 0.63),
+            (7.74, 0.04, 0.68, 0.48),
+            (7.81, 0.04, 0.69, 0.48),
+            (7.98, 0.035, 0.694, 0.488),
             (8.19, 0, 0.65, 0.47),
             (8.33, 0, 0.64, 0.48),
             (8.4, 0, 0.67, 0.5),
@@ -678,10 +848,47 @@ def monument():
         ),
         count=48,
     )
-    for z, d in [(9.55, 0.487), (9.22, 0.51), (8.89, 0.51), (8.56, 0.47), (8.23, 0.48)]:
-        b.orb(0, -d - 0.017, z, 0.049, 0.033, 0.049, patina)
+    # Fill the collar behind the lapels, including the gap below the chin.
+    profile(
+        [
+            (9.21, -0.26, 0.23, 0.25),
+            (9.50, -0.24, 0.36, 0.29),
+            (9.84, -0.18, 0.33, 0.27),
+            (9.98, -0.11, 0.26, 0.23),
+        ]
+    )
+    # Open double-breasted overcoat. Both hems flare around the leading knee.
+    previous = None
+    for z, w, d, gap in [
+        (6.73, 1.02, 0.71, 0.66),
+        (6.76, 1.02, 0.71, 0.66),
+        (7.22, 0.95, 0.68, 0.62),
+        (7.98, 0.82, 0.625, 0.52),
+        (8.55, 0.81, 0.60, 0.48),
+        (9.24, 0.90, 0.603, 0.53),
+        (9.58, 0.92, 0.57, 0.54),
+        (9.76, 0.74, 0.48, 0.45),
+        (9.92, 0.40, 0.38, 0.21),
+    ]:
+        row = []
+        for i in range(65):
+            a = gap + (math.tau - 2 * gap) * i / 64
+            ripple = 0.023 * cos(17 * a + z) * min(1, 9.92 - z)
+            row.append(
+                (
+                    (w + ripple) * sin(a),
+                    -(d + ripple) * cos(a) - 0.08 * sin(a) * max(0, 8 - z),
+                    z + 0.052 * sin(a) * max(0, 8 - z),
+                )
+            )
+        if previous:
+            for i in range(64):
+                b.face([previous[i], previous[i + 1], row[i + 1], row[i]], bronze)
+        previous = row
+    for z in (8.22, 8.45, 8.68, 8.91, 9.14):
+        b.orb(0, -0.531, z, 0.036, 0.031, 0.036, patina)
     for side in [-1, 1]:
-        reach = 0.84 if side < 0 else 0.35
+        reach = 0.84 if side < 0 else 0.29
         loft(
             [
                 (z, side * x, y, w, d)
@@ -716,15 +923,6 @@ def monument():
     b.rod((-0.81, -1.01, 5.38), (-0.84, -1.01, 7.81), 0.034, patina, 0.047, 12)
     b.rod((-0.84, -1.05, 7.81), (-0.84, -0.77, 7.81), 0.063, patina)
     profile([(9.7, 0, 0.28, 0.27), (10, 0, 0.25, 0.25), (10.4, -0.03, 0.245, 0.25)])
-    profile(
-        [
-            (9.82, 0, 0.364, 0.362),
-            (9.91, 0, 0.339, 0.337),
-            (10.047, 0, 0.3, 0.3),
-            (10.07, 0, 0.301, 0.301),
-        ],
-        material=patina,
-    )
 
     # Relief on the same continuous facial surface as the brow, cheeks and jaw.
     def face(x, z):
@@ -732,7 +930,7 @@ def monument():
             return math.exp(-(((abs(x) - cx) / w) ** 2) - ((z - cz) / d) ** 2)
 
         return (
-            0.034 * bump(0.35, 10.565, 0.195, 0.042)
+            0.023 * bump(0.35, 10.565, 0.195, 0.042)
             - 0.033 * bump(0.36, 10.63, 0.27, 0.039)
             - 0.035 * bump(0.53, 10.453, 0.23, 0.065)
             - 0.08 * bump(0, 10.53, 0.135, 0.116)
@@ -762,7 +960,7 @@ def monument():
     )
     for s in [-1, 1]:
         b.orb(s * 0.364, -0.035, 10.477, 0.058, 0.087, 0.125, bronze, 14)
-        b.orb(s * 0.131, -0.361, 10.554, 0.071, 0.019, 0.014, patina, 12)
+        b.orb(s * 0.131, -0.387, 10.554, 0.071, 0.019, 0.014, patina, 12)
         b.rod(
             (0, -0.423, 10.369), (s * 0.161, -0.377, 10.329), 0.031, patina, 0.023, 12
         )
@@ -776,10 +974,142 @@ def monument():
         ],
         material=patina,
     )
+
+    def seam(path, r, m=bronze):
+        for a, bp in pairwise(path):
+            b.rod(a, bp, r, m, n=8)
+
+    # Notched lapels over a vest and tie, as in the Xinjiekou unveiling photos.
+    def panel(points, m):
+        b.face(points, m)
+        seam(points + [points[0]], 0.012, m)
+
+    panel(
+        [
+            (-0.078, -0.46, 9.87),
+            (0.078, -0.46, 9.87),
+            (0.045, -0.492, 9.72),
+            (0.092, -0.56, 9.29),
+            (0, -0.56, 9.16),
+            (-0.092, -0.56, 9.29),
+            (-0.045, -0.492, 9.72),
+        ],
+        patina,
+    )
+    for side in [-1, 1]:
+
+        def lapel(points, side=side):
+            panel([(side * x, y, z) for x, y, z in points], bronze)
+
+        lapel(
+            [
+                (0.22, -0.34, 9.97),
+                (0.62, -0.39, 9.67),
+                (0.42, -0.53, 9.58),
+                (0.64, -0.46, 9.55),
+                (0.37, -0.603, 8.87),
+                (0.28, -0.56, 8.67),
+                (0.33, -0.59, 9.39),
+            ]
+        )
+        lapel(
+            [
+                (0.22, -0.34, 9.97),
+                (0.32, -0.56, 9.44),
+                (0.025, -0.556, 9.05),
+                (0.15, -0.52, 9.55),
+            ]
+        )
+        for z in (8.15, 8.54, 8.93):
+            b.orb(side * 0.49, -0.49, z, 0.052, 0.045, 0.052, patina)
+        for j in range(4):
+            reach = 0.84 if side < 0 else 0.29
+            b.orb(
+                side * 0.847,
+                -reach - 0.16 + j * 0.072,
+                7.715 - 0.019 * j,
+                0.099,
+                0.052,
+                0.095,
+                bronze,
+                12,
+            )
+        # Eyelids, cheek folds and parted combed hair.
+        for j in [-1, 1]:
+            seam(
+                [
+                    (side * u, -0.411 + 0.21 * u * u, 10.555 + j * v)
+                    for u, v in [
+                        (0.061, 0.0),
+                        (0.11, 0.018),
+                        (0.15, 0.023),
+                        (0.197, 0.012),
+                        (0.229, 0),
+                    ]
+                ],
+                0.009,
+            )
+        seam(
+            [
+                (side * u, -0.423 + 0.34 * u * u, z)
+                for u, z in [
+                    (0.072, 10.608),
+                    (0.126, 10.63),
+                    (0.19, 10.64),
+                    (0.253, 10.615),
+                ]
+            ],
+            0.021,
+            patina,
+        )
+        seam(
+            [
+                (side * 0.027, -0.416, 10.306),
+                (side * 0.078, -0.403, 10.305),
+                (side * 0.128, -0.39, 10.296),
+            ],
+            0.009,
+            patina,
+        )
+
+    # Fit the head to the collar and preserve the long coat. Keep the base and crown fixed.
+    def tailor(x, y, z):
+        if z > 10.07:
+            return x * 0.88, y * 0.90, 9.96 + 0.88 * (z - 10.07)
+        return x, y, z
+
+    b.points = [tailor(*p) for p in b.points]
     obj = finish(b, subdivide=True)
+    # Patinated cast folds stay flush with the coat and trousers.
+    for vertex in obj.data.vertices:
+        x, y, z = vertex.co
+        if 7.58 < z < 9.69 and abs(x) < 0.69 and y < -0.14:
+            a = abs(x)
+            waist = math.exp(-(((z - 8.33) / 0.31) ** 2))
+            drape = math.exp(-(((z - 7.74) / 0.58) ** 2))
+            fold = 0.014 * waist * sin(32 * z - 14 * a) + 0.009 * drape * sin(
+                24 * x + 2 * z
+            )
+            vertex.co.y += fold * min(1, a * 6) * min(1, (0.69 - a) * 10)
+        elif 5.85 < z < 7.47 and y < 0.03:
+            vertex.co.y += (
+                0.026 * math.exp(-(((z - 6.72) / 0.32) ** 2)) * sin(26 * z + 6 * x)
+            )
+        elif z > 10.69 and y < 0.2:
+            vertex.co.y += 0.009 * sin(93 * x - 16 * z) * min(1, (z - 10.69) * 6)
     low, high = [fn(v.co.z for v in obj.data.vertices) for fn in (min, max)]
     for v in obj.data.vertices:
         v.co.z = 5.37 + (v.co.z - low) * 5.75 / (high - low)
+
+    # Bake both representations from the final sculpt, including its UVs.
+    coarse = place(obj.data.copy())
+    coarse.name = "Monument street silhouette"
+    mod = coarse.modifiers.new("Distant silhouette", "DECIMATE")
+    mod.ratio = min(1.0, 16500 / sum(len(f.vertices) - 2 for f in obj.data.polygons))
+    bpy.context.view_layer.objects.active = coarse
+    bpy.ops.object.modifier_apply(modifier=mod.name)
+    for mesh, level in [(obj, "fine"), (coarse, "base")]:
+        mesh["movaraLod"] = {"group": "monument", "level": level, "feature": 0.09}
 
 
 monument()
@@ -962,7 +1292,292 @@ def mall(name, x, y, h, m, trim, corner):
     place(b.mesh())
 
 
-mall("德 基 广 场", 85, 85, 32, aqua, gold, 16)
+def deji():
+    """Continuous curved podium, with an open arcade and inset shop interiors."""
+    b = Batch("Deji podium")
+    brass = material("Satin champagne", "ceac7d", 0.31, 0.76)
+    edge = material("Honey anodised edge", "f0d29a", 0.23, 0.67)
+    frame = material("Oil rubbed bronze", "423833", 0.32, 0.62)
+    reveal = material("Shadow gap", "211e20", 0.79)
+    walnut = material("Smoked oak", "80513a", 0.48)
+    stone = pbr(
+        material("Honed limestone", "ebd9ba", 0.62),
+        diff=ImageEnhance.Brightness(scan("concrete_wall_004", "Diffuse")).enhance(
+            1.22
+        ),
+        strength=0.16,
+    )
+    pane = material("Insulated blue glass", "344b56", 0.135, 0.62)
+    diode = material("Windows Cove", "ffdfaa", 0.31, 0.08, 3.4)
+    lettering = material("Windows Lettering", "ffedca", 0.27, 0.28, 1.7)
+
+    def boutique(index):
+        bay = Batch("Deji gallery")
+        w = 59 / 8
+        backdrop = [walnut, stone, frame][index]
+        accent = [edge, dark, cream][index]
+        bay.box(0, 5.55, 0.14, w, 0.24, 8.4, backdrop)
+        bay.box(0, 3, 5.22, w, 5.4, 0.15, walnut)
+        bay.box(0, 3, 0.15, w, 5.45, 0.05, dark)
+        bay.box(0, 0.58, 5.3, w, 0.18, 3.14, pane)
+        bay.box(0, 0.41, 3.7, w, 0.17, 0.05, diode)
+        bay.box(0, 5.33, 4.94, w, 0.13, 0.18, diode)
+        detail = Batch("Shop fittings")
+        for j in range(24):
+            x = (j - 11.5) * 0.3
+            detail.box(
+                x, 5.3, 0.2, 0.075, 0.16, 4.75, brass if j % 3 == 0 else backdrop
+            )
+            detail.box(x, 3, 5.1, 0.08, 5, 0.12, frame)
+        for side in (-1, 1):
+            x = side * 2.35
+            bay.box(x, 4.87, 0.2, 1.95, 0.65, 4.12, reveal)
+            for j in range(5):
+                z = 0.52 + j * 0.73
+                detail.box(x, 4.46, z, 1.9, 0.57, 0.065, brass)
+                detail.box(x, 4.31, z - 0.03, 1.8, 0.036, 0.03, diode)
+                for k in (-1, 0, 1):
+                    detail.box(
+                        x + k * 0.53,
+                        4.44,
+                        z + 0.065,
+                        0.29,
+                        0.24,
+                        0.28 + 0.09 * ((k + j) % 3),
+                        [accent, walnut, cream][(k + j) % 3],
+                        0.035,
+                    )
+            for y in (1.25, 3.68):
+                detail.rod((x, y, 5.18), (x, y, 4.94), 0.11, frame)
+                detail.rod((x, y, 4.94), (x, y, 4.92), 0.085, diode)
+            bay.box(side * 3.61, 3, 0.18, 0.15, 5.2, 5.1, stone)
+            bay.box(side * 3.45, 2.09, 0.2, 0.045, 3.1, 4.9, accent)
+        # Hanging light sculpture, with individual suspended opal pendants.
+        for j in range(9):
+            t = 2 * pi * j / 9
+            x, y, z = 1.16 * cos(t), 2.96 + 0.65 * sin(t), 3.55 + 0.65 * cos(t + index)
+            detail.rod((x, y, z), (x, y, 5.16), 0.009, frame, n=5)
+            detail.rod((x, y, z), (x, y, z + 0.18), 0.056, brass)
+            detail.orb(x, y, z - 0.14, 0.155, 0.155, 0.155, lettering, 12)
+        for j in range(3):
+            x = (j - 1) * 1.28
+            z = 0.78 + 0.34 * ((j + index) % 3)
+            bay.box(x, 1.48, 0.2, 0.94, 0.84, z, stone, 0.06)
+            detail.box(x, 1.48, z + 0.2, 0.96, 0.86, 0.055, brass, 0.06)
+            if index == 0:
+                for k in range(4):
+                    detail.rod(
+                        (x, 1.48, z + 0.26 + k * 0.23),
+                        (x, 1.48, z + 0.49 + k * 0.23),
+                        [0.19, 0.33, 0.15, 0.08][k],
+                        accent,
+                        [0.33, 0.15, 0.08, 0.11][k],
+                        20,
+                    )
+            elif index == 1:
+                detail.box(
+                    x,
+                    1.48,
+                    z + 0.26,
+                    0.53,
+                    0.25,
+                    0.37,
+                    walnut if j == 1 else dark,
+                    0.055,
+                    3,
+                )
+                detail.box(x, 1.344, z + 0.4, 0.1, 0.03, 0.081, edge)
+                for k in range(12):
+
+                    def grip(t, x=x, z=z):
+                        return x + 0.136 * cos(t), 1.48, z + 0.62 + 0.176 * sin(t)
+
+                    detail.rod(grip(k * pi / 12), grip((k + 1) * pi / 12), 0.014, frame)
+            else:
+                detail.orb(x, 1.48, z + 0.59, 0.34, 0.32, 0.34, edge, 16)
+        for j in range(4):
+            x = w * (j / 4 - 0.5)
+            bay.face(
+                [
+                    (x, 0.32, 0.19),
+                    (x + w / 4, 0.32, 0.19),
+                    (x + w / 4, 0.32, 5.23),
+                    (x, 0.32, 5.23),
+                ],
+                glass,
+            )
+            bay.box(x, 0.31, 0.16, 0.055, 0.15, 8.29, frame)
+        x = -w / 2
+        bay.box(x, 0.06, 0.15, 0.63, 0.88, 8.28, stone, 0.08, 3)
+        for z in (0.16, 0.46, 3.54, 5.24, 8.24):
+            bay.box(x, 0.06, z, 0.66, 0.91, 0.08, brass, 0.08, 3)
+        bay.box(x, 0.06, 0.16, 0.69, 0.94, 0.29, dark, 0.08, 3)
+        for dx in (-0.19, 0.19):
+            bay.box(x + dx, -0.39, 0.54, 0.024, 0.04, 4.68, brass)
+        return bay.mesh(), detail.mesh()
+
+    # Decorative details must not change street tree or skyline placement.
+    state = rng.getstate()
+    suites = [boutique(i) for i in range(3)]
+    rng.setstate(state)
+
+    # Concentric offsets keep the paving, fascia and soffit joints aligned.
+    def outline(depth):
+        return rect(85, 85, 91 - 2 * depth, 91 - 2 * depth, 16 - depth, 24)
+
+    def ring(front, back, z, height, mat):
+        outer, inner = outline(front), outline(back)
+        for j in range(len(outer)):
+            # Only the continuous skin, no duplicate end caps between panels.
+            points = [outer[j - 1], outer[j], inner[j], inner[j - 1]]
+            low = [(*p, z) for p in points]
+            high = [(*p, z + height) for p in points]
+            b.face(high, mat)
+            b.face(low[::-1], mat)
+            for k in (0, 2):
+                u, v = math.dist(points[k], points[k + 1]) / 4, height / 4
+                b.face(
+                    [low[k], low[k + 1], high[k + 1], high[k]],
+                    mat,
+                    [(0, 0), (u, 0), (u, v), (0, v)],
+                )
+
+    b.slab(outline(6), 0.1, 10, reveal)
+    b.slab(outline(0.42), 10, 31.8, pane)
+    ring(-4.4, 6, 0.112, 0.03, plaza)
+    for offset in [-4.38, -4.14, -1.75, -1.65, 0]:
+        ring(offset, offset + 0.065, 0.143, 0.004, dark)
+    for z in [10, 14.2, 18.4, 22.6, 26.8, 31]:
+        ring(0.22, 0.52, z, 0.77, frame)
+        ring(0.11, 0.35, z + 0.64, 0.08, brass)
+    ring(-0.48, 0.6, 31.6, 0.48, brass)
+    ring(-0.51, 0.56, 31.55, 0.05, diode)
+    # A fluted screen opens across the corner; thin returns catch grazing light.
+    path = outline(0)
+    for i, (x, y) in enumerate(path):
+        px, py = path[i - 1]
+        dx, dy = x - px, y - py
+        length = math.hypot(dx, dy)
+        u, v = dx / length, dy / length
+
+        def pt(t, d, z, px=px, py=py, u=u, v=v):
+            return px + u * t - v * d, py + v * t + u * d, z
+
+        def fin(t, w, d1, d2, z, h, mat):
+            corners = [
+                pt(t + a, d, 0)[:2]
+                for a, d in [(-w / 2, d1), (w / 2, d1), (w / 2, d2), (-w / 2, d2)]
+            ]
+            b.slab(corners, z, z + h, mat)
+
+        count = max(1, round(length / 1.05))
+        for j in range(count):
+            t = j * length / count
+            fx, fy, _ = pt(t, 0, 0)
+            c = min(1, abs(fx - fy) / 25) if max(fx, fy) < 68 else 1
+            bottom = 10.1 + 6.5 * (1 - c * c) ** 3
+            fin(t, 0.095, 0.13, 0.48, 10, 21.6, frame)
+            fin(t, 0.18, -0.36, 0.23, bottom, 31.6 - bottom, brass)
+            fin(t, 0.21, -0.39, -0.35, bottom, 31.6 - bottom, edge)
+        if length < 2:
+            # Double-height glazed rotunda with a recessed second skin.
+            for depth, mat in [(0.68, glass), (5.75, walnut)]:
+                edge_path = outline(depth)
+                b.face(
+                    [
+                        (*edge_path[k], z)
+                        for k, z in [(i - 1, 0.15), (i, 0.15), (i, 10), (i - 1, 10)]
+                    ],
+                    mat,
+                )
+            fin(0, 0.075, 0.57, 0.8, 0.15, 9.85, frame)
+            fin(0, 0.085, 5.55, 5.85, 0.15, 9.85, brass)
+            if max(x, y) < 56 and i % 4 == 0:
+                for t in (-0.16, 0.16):
+                    b.rod(pt(t, 0.48, 1), pt(t, 0.48, 2.4), 0.026, edge)
+                    for z in (1.12, 2.28):
+                        b.rod(pt(t, 0.48, z), pt(t, 0.72, z), 0.022, brass)
+            if i % 6 == 0:
+                b.rod(pt(0, 3, 0.15), pt(0, 3, 10), 0.29, stone, n=20)
+        else:
+            # One structural bay spans two shop windows. Reuse the fitted bays.
+            for j in range(8):
+                for part in suites[j % 3]:
+                    place(part, *pt((j + 0.5) * length / 8, 0, 0)[:2], math.atan2(v, u))
+        # Laminated glass canopy on tapered ribs and suspension stays.
+        for j in range(max(1, round(length / 2))):
+            t = j * length / max(1, round(length / 2))
+            b.rod(pt(t, -3.55, 5.55), pt(t, 0.58, 5.55), 0.042, frame, 0.12)
+            b.rod(pt(t, -3.34, 5.62), pt(t, 0.06, 8.31), 0.02, silver)
+            b.rod(pt(t, -3.34, 5.62), pt(t, -3.19, 5.75), 0.046, brass)
+            b.rod(pt(t, -1.8, 5.5), pt(t, -1.8, 5.44), 0.085, diode)
+    for d1, d2, z, h, mat in [
+        (-3.58, 0.7, 5.61, 0.035, glass),
+        (-3.64, -3.48, 5.45, 0.25, brass),
+        (-3.65, -3.47, 5.48, 0.035, diode),
+        (-0.08, 0.75, 3.55, 0.14, frame),
+        (-0.26, 0.8, 8.45, 1.55, stone),
+        (-0.4, 0.8, 8.4, 0.08, brass),
+        (-0.41, 0.65, 9.89, 0.06, diode),
+        (-0.45, 0.8, 9.96, 0.15, frame),
+        (0.59, 0.83, 5.84, 0.12, frame),
+        (1.15, 5.95, 9.84, 0.15, walnut),
+        (2.25, 2.36, 9.75, 0.09, diode),
+        (4.15, 4.25, 9.75, 0.09, diode),
+        (0.02, 0.73, 0.15, 0.11, frame),
+    ]:
+        ring(d1, d2, z, h, mat)
+    place(b.mesh())
+
+    # Pendant installation suspended behind the entrance glazing.
+    art = Batch("Deji atrium")
+    for i in range(49):
+        angle = -pi / 4 + (i - 24) * 0.019
+        radius = 12.9 + 0.57 * sin(i * 0.54)
+        x, y = 55.5 + radius * sin(angle), 55.5 - radius * cos(angle)
+        z = 5.5 + 1.22 * cos(i * 0.24) + 0.64 * sin(i * 0.76)
+        art.rod((x, y, z), (x, y, 9.86), 0.012, brass, n=5)
+        art.rod((x, y, z - 0.64), (x, y, z), 0.064, diode if i % 3 else edge, n=10)
+    place(art.mesh())
+
+    # Raised lettering follows the curvature instead of a floating billboard.
+    letters = []
+    font = bpy.data.fonts.load(ARGS.font)
+
+    def inscription(text, step, size, z, r):
+        for i, char in enumerate(text):
+            if char == " ":
+                continue
+            angle = -pi / 4 + (i - (len(text) - 1) / 2) * step / r
+            curve = bpy.data.curves.new("Deji letter", "FONT")
+            curve.body = char
+            curve.font = font
+            curve.size = size
+            curve.align_x = "CENTER"
+            curve.align_y = "CENTER"
+            curve.extrude = 0.046
+            curve.bevel_depth = 0.007
+            curve.bevel_resolution = 1
+            curve.resolution_u = 4
+            curve.materials.append(lettering)
+            ob = place(curve, 55.5 + r * sin(angle), 55.5 - r * cos(angle), angle)
+            ob.rotation_euler.x = pi / 2
+            ob.location.z = z
+            bpy.context.view_layer.objects.active = ob
+            ob.select_set(True)
+            bpy.ops.object.convert(target="MESH")
+            letters.append(ob)
+            ob.select_set(False)
+
+    bpy.ops.object.select_all(action="DESELECT")
+    inscription("德基广场", 2.38, 2.62, 12.98, 16.08)
+    inscription("DEJI PLAZA", 0.68, 0.96, 11.28, 16.06)
+    for ob in letters:
+        ob.select_set(True)
+    bpy.ops.object.join()
+
+
+deji()
 mall("金 陵 饭 店", -85, 85, 19, cream, white, 12)
 mall("南 京 新 百", 85, -85, 45, sky, silver, 19)
 mall("中 央 商 场", -85, -85, 38, cream, gold, 14)
@@ -1006,7 +1621,10 @@ def subway():
     for x in [-2.33, 2.33]:
         b.box(x, 0, -3.6, 0.26, 10.5, 3.98, dark)
         b.rod((x, -4.8, 1.37), (x, 4.8, 1.37), 0.058, silver)
-    b.box(0, 4.8, -3.6, 5, 0.24, 4.1, cream)
+    # Open onto a recessed landing. The passage continues under the plaza.
+    b.box(0, 4.8, -0.42, 5, 0.24, 0.92, cream)
+    b.box(0, 6.7, -3.55, 5, 4.04, 0.50, dark)
+    b.box(0, 5.2, -0.49, 4.2, 0.12, 0.07, strip)
     for i in range(6):
         y = i * 2 - 5
         h = 3.8 - 0.12 * y
@@ -1028,7 +1646,10 @@ def subway():
                 b.rod((x, y, 0.4), (x, y + 2, h - 0.24), 0.04, charcoal)
                 b.box(x, y + 1, 0.38, 0.08, 2, h - 0.46, glass)
     for x in (-1.95, -0.42, 0.42, 1.95):
-        b.rod((x, -4, 1.37), (x, 2, 0.24), 0.09, charcoal)
+        b.rod((x, -4.5, 1.05), (x, 4.5, -2.11), 0.049, charcoal)
+        for i in range(0, 21, 4):
+            y, z = -4.5 + i * 0.45, 0.11 - i * 0.158
+            b.rod((x, y, z), (x, y, z + 0.94), 0.026, silver)
     b.box(0, -5, 3.26, 5.25, 0.36, 1.23, charcoal)
     sign(b, "新街口站", 0, -5.21, 3.31, 4.5, 1, bg="#006d7b")
     data = b.mesh()
@@ -1047,10 +1668,11 @@ def tree_pit():
         b.box(0, s * 0.735, 0.11, 1.34, 0.13, 0.14, cream, 0.025, 3)
     surface = 0.186
     b.box(0, 0, 0.11, 1.34, 1.34, surface - 0.11, soil)
+    stones = Batch("Tree pit gravel")
     for i in range(56):
         a = 2 * pi * i / 56
         r = rng.uniform(0.32, 0.64)
-        b.orb(
+        stones.orb(
             r * cos(a),
             r * sin(a),
             surface,
@@ -1061,7 +1683,7 @@ def tree_pit():
             6,
             floor=surface,
         )
-    return b.mesh()
+    return b.mesh(), stones.mesh()
 
 
 def standard():
@@ -1146,7 +1768,8 @@ def furniture():
     return b.mesh(), s.mesh()
 
 
-pit = tree_pit()
+walk_edges = sidewalk_index(view)
+pit, gravel = tree_pit()
 pole = standard()
 bench, bus = furniture()
 # Local +X follows the kerb. Local -Y points toward the carriageway.
@@ -1160,10 +1783,19 @@ for vertical in (False, True):
                 lateral = line + side * offset
                 return (lateral, distance) if vertical else (distance, lateral)
 
-            edge = 18.4 if main else 14.9
+            def setback(t, main=main, side=side, vertical=vertical, at=at):
+                if not main:
+                    return 14.9
+                normal = (side, 0) if vertical else (0, side)
+                edge = sidewalk_offset(walk_edges, at(t, 0), normal, 30)
+                return edge + 1.45 if edge else 18.4
+
             for t in range(-238, 239, 28):
+                edge = setback(t)
                 x, y = at(t, edge)
-                if blocked.intersects(sh.Point(x, y).buffer(0.8)):
+                if (main and abs(t) < 46) or blocked.intersects(
+                    sh.Point(x, y).buffer(0.8)
+                ):
                     continue
                 place(pole, x, y, yaw)
                 anchor(
@@ -1175,12 +1807,15 @@ for vertical in (False, True):
                     intensity=1.32,
                 )
             for t in range(-236, 240, 11):
-                x, y = at(t, edge + 4.3)
+                x, y = at(t, min(setback(t) + 4.3, 23.6) if main else 19.2)
                 if not main and side * line > 0 and abs(t) in range(49, 121):
                     continue
-                if blocked.intersects(sh.Point(x, y).buffer(2.9)):
+                if (main and abs(t) < 46) or blocked.intersects(
+                    sh.Point(x, y).buffer(2.9)
+                ):
                     continue
                 place(pit, x, y, yaw)
+                place(gravel, x, y, yaw)
                 anchor(
                     "tree",
                     x,
@@ -1188,29 +1823,17 @@ for vertical in (False, True):
                     0.186,
                     species=rng.choice([0, 1, 1]),
                     yaw=rng.uniform(0, 2 * pi),
-                    radius=rng.uniform(2.1, 2.75),
-                    height=rng.uniform(9.5, 12),
-                    tint=rng.choice(["#d4d796", "#c5cc92", "#b8cfa1", "#c8d6ad"]),
+                    radius=rng.uniform(2.52, 2.88),
+                    height=rng.uniform(8.3, 10.8),
+                    tint=rng.choice(["#e8eca8", "#dfe99e", "#c9d599", "#cee2b6"]),
                 )
             if main:
                 for t in [-101, 101]:
-                    place(bus, *at(t, edge + 0.78), yaw)
+                    place(bus, *at(t, setback(t) + 1.15), yaw)
                 for t in [-68, 68, -214, 214]:
-                    place(bench, *at(t, edge + 1.27), yaw)
+                    place(bench, *at(t, setback(t) + 0.52), yaw)
 for sx in (-1, 1):
     for sy in (-1, 1):
-        x, y = 8.7 * sx, 8.7 * sy
-        a = math.atan2(y, x) + pi / 2
-        place(pole, x, y, a, 0.8)
-        anchor(
-            "lamp",
-            x + 2.912 * cos(a - pi / 2),
-            y + 2.912 * sin(a - pi / 2),
-            7.496,
-            radius=19.0,
-            yaw=a,
-            intensity=1.24,
-        )
         for x, y in [(211, 88), (94, 211), (213, 211)]:
             b = Batch("Office podium")
             b.box(sx * x, sy * y, 0.11, 49, 55, 16, shops, 5)
@@ -1291,6 +1914,11 @@ def verify():
 verify()
 # Blender groups repeated children of a common parent into EXT_mesh_gpu_instancing.
 # Keep dense fixtures in street-sized batches for camera and shadow culling.
+bpy.context.scene["movaraStaticInstances"] = True
+bpy.context.scene["movaraGround"] = {
+    "level": 0.0,
+    "cuts": [list(hole.bounds) for hole in metro_holes.geoms],
+}
 groups = {}
 for obj in list(bpy.context.scene.objects):
     if obj.data and obj.data.users > 1:
@@ -1298,8 +1926,24 @@ for obj in list(bpy.context.scene.objects):
         if obj.data in (pit, pole):
             x, y = obj.location.xy
             group = f"Street {round(x / 165)} {round(y / 165)}"
+        if obj.data.name.startswith("Shop fittings"):
+            group = "Retail interiors"
+        if obj.data == gravel:
+            group = "Tree pit gravel"
+        if obj.data.name.startswith("Parterre"):
+            group = "Flower heads"
+        if obj.data.name.startswith("Hedge shoots"):
+            group = "New leaves"
         if group not in groups:
             groups[group] = bpy.data.objects.new(group, None)
+            size = {
+                "Retail interiors": 0.18,
+                "Tree pit gravel": 0.045,
+                "Flower heads": 0.14,
+                "New leaves": 0.09,
+            }.get(group)
+            if size:
+                groups[group]["movaraDetail"] = size
             bpy.context.collection.objects.link(groups[group])
         obj.parent = groups[group]
 bpy.ops.export_scene.gltf(

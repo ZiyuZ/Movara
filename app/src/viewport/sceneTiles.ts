@@ -137,26 +137,35 @@ export function tilePool<T>(
         z: number,
         radius: number,
         visible?: (tile: SceneTile) => boolean,
+        velocity?: { x: number; y: number },
     ) {
         if (disposed) return
         idle = false
-        const distance = (tile: SceneTile) => {
+        // Reserve the closest streets first, then look three seconds ahead.
+        // The forward probe also warms turns just outside the current frustum.
+        const speed = velocity ? Math.hypot(velocity.x, velocity.y) : 0
+        const lead = Math.min(3, 80 / Math.max(speed, 1))
+        const nextX = x + (velocity?.x ?? 0) * lead
+        const nextY = y + (velocity?.y ?? 0) * lead
+        const distance = (tile: SceneTile, x: number, y: number) => {
             const [a, b, c, d] = tile.bounds
             return Math.hypot(Math.max(a - x, x - c, 0), Math.max(b - y, y - d, 0), z)
         }
         const nearby = tiles
             .map((tile) => {
-                const d = distance(tile)
+                const d = distance(tile, x, y)
                 const warm = loaded.has(tile) || loading.has(tile)
                 const wanted = radius > 0 && d < radius + (warm ? 125 : 0)
                 // Preload the closest turn, then spend the remaining slots
                 // on visible streets. Keep unused residents while there is
                 // space, so looking over your shoulder needn't fetch them again.
-                const seen = wanted && (d < 45 || !visible || visible(tile))
-                return { tile, d, seen, keep: wanted && (seen || warm) }
+                const future = speed > 1 && wanted ? distance(tile, nextX, nextY) : d
+                const seen = wanted && (d < 45 || future < 45 || !visible || visible(tile))
+                const priority = Math.min(d, Math.max(45, future + 15))
+                return { tile, priority, seen, keep: wanted && (seen || warm) }
             })
             .filter(({ keep }) => keep)
-            .sort((a, b) => Number(b.seen) - Number(a.seen) || a.d - b.d)
+            .sort((a, b) => Number(b.seen) - Number(a.seen) || a.priority - b.priority)
             .slice(0, 16)
             .map(({ tile }) => tile)
         // Reclaim before retiring. Swapping two full views should not evict

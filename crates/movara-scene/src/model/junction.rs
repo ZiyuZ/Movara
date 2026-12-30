@@ -39,6 +39,14 @@ pub enum JunctionControl {
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct JunctionGeometry {
+    /// Fit raised planters in available corner space at this junction.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub corner_plantings: Option<bool>,
+    /// Keep-clear radius at the junction centre. Applies to the whole junction.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub island_radius: Option<f64>,
     /// Extra clearance beyond the widest carriageway before angle correction.
     pub clearance: f64,
     /// From the junction boundary to the nearest crosswalk edge.
@@ -50,6 +58,8 @@ pub struct JunctionGeometry {
 impl Default for JunctionGeometry {
     fn default() -> Self {
         Self {
+            corner_plantings: None,
+            island_radius: None,
             clearance: 6.,
             crossing_offset: 0.5,
             stop_gap: 1.,

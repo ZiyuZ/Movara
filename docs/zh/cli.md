@@ -139,12 +139,12 @@ movara study run --plan 0 --factor reaction-delay --from 0.4 --to 1.6 --levels 5
 
 #### 按车道自动接管试跑
 
-在服务运行时，`scripts/drive_route.py` 可按指定顺序经过车道、变道、等灯并停靠。脚本逐步提交油门、刹车、方向和转向灯指令，仿真负责更新车身位置。每次运行使用单独的锁步会话。以下示例试跑南京新街口环岛。
+在服务运行时，`scripts/drive_route.py` 可按指定顺序经过车道、变道、等灯并停靠。脚本逐步提交油门、刹车、方向和转向灯指令，仿真负责更新车身位置。每次运行使用单独的锁步会话。以下示例从中山南路向北驶过新街口广场。
 
 ```bash
 python3 -m pip install -r scripts/requirements-drive.txt
 python3 scripts/drive_route.py --source assets/maps/XinjiekouSquare.movara.json \
-  --lanes '5@1:-2 1@4:-2 1:-2 1@1:-2 3@1:2 3:2' --speed-kmh 30
+  --lanes '3@6:3 3@5:2 3@4:2 3@3:2 3@2:2 3@1:2 3:2' --speed-kmh 30
 ```
 
 - 也可用 `--project UUID` 代替 `--source` 复用服务上已打开的工程，包括别人发来的工程包。结束后只清理脚本创建的会话和临时工程。

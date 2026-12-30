@@ -1,3 +1,4 @@
+import { mainOnly } from './sceneLod'
 import { InstancedBufferAttribute, InstancedMesh, Matrix4, Vector3, type Object3D } from 'three'
 import { publishBatch } from './instanceUpdates'
 import type { LightingQuality } from '@/store/preferences'
@@ -18,13 +19,20 @@ export function staticInstances(root: Object3D) {
     function owner(mesh: InstancedMesh) {
         return mesh.userData.movaraParked ? mesh : mesh.parent!
     }
+    function detailSize(mesh: Object3D) {
+        for (let node: Object3D | null = mesh; node; node = node.parent) {
+            const size: unknown = node.userData.movaraDetail
+            if (typeof size === 'number' && Number.isFinite(size) && size > 0) return size
+        }
+        return 0
+    }
     root.updateWorldMatrix(true, true)
     root.traverse((mesh) => {
         if (
             mesh instanceof InstancedMesh &&
             mesh.parent &&
             mesh.visible &&
-            (mesh.count >= 8 || parkedSpec(owner(mesh).userData.movaraParked)) &&
+            (mesh.count >= 8 || detailSize(mesh) > 0 || parkedSpec(owner(mesh).userData.movaraParked)) &&
             !mesh.instanceColor &&
             !mesh.morphTexture &&
             mesh.children.length === 0 &&
@@ -37,6 +45,11 @@ export function staticInstances(root: Object3D) {
     if (!sources.length) return
     const matrix = new Matrix4()
     const batches = sources.map((near) => {
+        const feature = detailSize(near)
+        if (feature) {
+            near.layers.set(mainOnly)
+            near.castShadow = false
+        }
         const far = near.clone(false)
         near.parent!.add(far)
         far.name = near.name + ' (distant)'
@@ -70,7 +83,7 @@ export function staticInstances(root: Object3D) {
             return g.boundingSphere!.clone().applyMatrix4(matrix.premultiply(near.matrixWorld))
         })
         const assignment = new Int8Array(near.count).fill(-1)
-        return { original, near, far, spheres, assignment, bays: rows.get(node) }
+        return { original, near, far, feature, spheres, assignment, bays: rows.get(node) }
     })
     function upload(mesh: InstancedMesh, count: number) {
         mesh.count = count
@@ -100,7 +113,7 @@ export function staticInstances(root: Object3D) {
         lastParking = parking
         revision = views.revision
         lastReach = reach
-        for (const { near, far, original, spheres, assignment, bays } of batches) {
+        for (const { near, far, original, feature, spheres, assignment, bays } of batches) {
             let changed = false
             for (let i = 0; i < spheres.length; i++) {
                 const sphere = spheres[i]
@@ -108,10 +121,13 @@ export function staticInstances(root: Object3D) {
                 // Leave an apron for shadows entering the view from the
                 // sides. The rear-view cameras share the main frame buffers.
                 const pad = 15 + 14 * sphere.radius
-                const caster = reach > 0 && d <= (reach + pad) ** 2
+                const caster = near.castShadow && reach > 0 && d <= (reach + pad) ** 2
                 const visible =
                     !(parking && bays?.[i]?.upgraded) &&
-                    views.sees(sphere.center, sphere.radius + (caster ? pad : 6))
+                    (feature
+                        ? views.inFront(sphere.center, sphere.radius + 2) &&
+                          views.detail(sphere, feature, assignment[i] > 0)
+                        : views.sees(sphere.center, sphere.radius + (caster ? pad : 6)))
                 const target = visible ? (caster ? 1 : 2) : 0
                 if (assignment[i] !== target) {
                     assignment[i] = target

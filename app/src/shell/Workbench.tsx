@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from '@/components/ui/dialog'
 import { useUI } from '@/store/uiStore'
 import { Palette } from './Actions'
+import { SceneChoice } from '@/wasm/SceneChoice'
 import { PackageDialog } from './PackageDialog'
 import { Header } from './Header'
 import '@/simulation/lab.css'
@@ -121,6 +122,7 @@ export function Workbench() {
             </div>
             <Status data={data} />
             <Palette data={data} />
+            {data.chooseScene && <SceneChoice choose={data.chooseScene} cancel={data.cancelScene} />}
             {data.pack && <PackageDialog data={data} pack={data.pack} />}
             <Shortcuts />
             <Dialog open={!!data.leaveDraft} onOpenChange={data.cancelLeave}>

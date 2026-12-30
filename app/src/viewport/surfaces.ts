@@ -459,6 +459,21 @@ export function surfaces(view: NetworkView, center: Vector3) {
             if (c.edge_line) markings.stripe(c.edge, c.edge_line, paint)
         }
     }
+    for (const { perimeter, planting } of view.corner_plantings ?? []) {
+        const rim = [...perimeter, perimeter[0]]
+        const top = rim.map((p) => ({ ...p, z: p.z + 0.16 }))
+        ground.strip(rim, top, concrete)
+        ground.polygon(top.slice(0, -1), concrete)
+        ground.polygon(planting.map((p) => ({ ...p, z: p.z + 0.17 })), materials.grass)
+    }
+    for (const [id, radius] of Object.entries(view.junction_islands ?? {})) {
+        const origin = view.junction_centers[Number(id)]
+        const ring = (r: number, z: number) =>
+            Array.from({ length: 81 }, (_, i) => offset(origin, i * Math.PI / 40, r, 0, z))
+        ground.strip(ring(radius, 0), ring(radius, 0.14), concrete)
+        ground.strip(ring(radius, 0.14), ring(radius - 0.22, 0.14), concrete)
+        ground.polygon(ring(radius - 0.22, 0.14).slice(0, -1), materials.grass)
+    }
     for (const m of view.road_markings) {
         // Keep an implicit crossing guide on its own asphalt, including at
         // raised kerbs. Explicit OpenDRIVE line offsets always win.

@@ -240,6 +240,12 @@ class Actors {
         this.add('distant',paint,tall?0:-l*.056,h*.955,0,cabin*(tall?1:.79),h*.09,w*.9)
         if (e.vehicle_body === 'Taxi')
             this.add('distant', taxiBeacon, -0.1, h + 0.14, 0, 0.27, 0.22, 0.58)
+        this.distantLights(e, blink, lowBeam)
+    }
+    distantLights(e: EntitySnapshot, blink: boolean, lowBeam: boolean) {
+        if(!('Rectangle' in e.footprint)) return
+        const {length:l,width:w}=e.footprint.Rectangle
+        const h=e.height
         for(const side of sides){
             const signal=blink&&(side<0 ? e.left_blinker : e.right_blinker)
             if (lowBeam||signal) this.add('lamp',signal?amber:whiteLight,l*.5,h*.46,w*.356*side,.048,.118,.32)
@@ -1101,6 +1107,8 @@ export function DynamicActors({
             destination.copy(camera.position)
             camera.getWorldDirection(forward)
         }
+        const driving = view === 'hood' || view === 'chase'
+        const reach = views.carReach(driving)
         const flying = target && camera.position.distanceToSquared(destination) > 55 ** 2
         nearby.begin(
             to.run_id,
@@ -1206,6 +1214,8 @@ export function DynamicActors({
                         (ego.x - e.pose.position.x) ** 2 + (ego.y - e.pose.position.y) ** 2 <=
                             25 ** 2,
                     detailedVehicle && (e.id === focus || nearby.has(e.id)),
+                    views.rearActive && !views.inFront(root.position, 8) ? 36 : reach,
+                    detailedVehicle && (detailScope === 'nearby' || (detailScope === 'drive' && mode === 'drive')),
                 ) ?? false
             if (distance2 < 42 ** 2) {
                 if (detailed)
@@ -1227,7 +1237,9 @@ export function DynamicActors({
                     beams.add(root, length, width, e.height, 0, models?.fixtures(e.id)?.origin)
                 continue
             }
-            if (!detailed && modelDistanceSq > 180 ** 2 && e.id !== focus) {
+            if (!detailed && !style && e.kind.endsWith('Vehicle') && models?.silhouette(e, root)) {
+                actors.distantLights(e, blink, lowBeam)
+            } else if (!detailed && modelDistanceSq > 180 ** 2 && e.id !== focus) {
                 actors.far(e, travel, blink, lowBeam)
             } else if (style) {
                 actors.powered(e,style,travel,lowBeam,blink)
@@ -1319,14 +1331,11 @@ export function DynamicActors({
                     object={models.group}
                     dispose={null}
                     onClick={(event: ThreeEvent<MouseEvent>) => {
-                        if (
-                            !useCamera.getState().street ||
-                            event.delta > 4 ||
-                            !event.object.userData.actor
-                        )
+                        const id = event.object.userData.actor ?? event.object.userData.actors?.[event.instanceId ?? -1]
+                        if (!useCamera.getState().street || event.delta > 4 || !id)
                             return
                         event.stopPropagation()
-                        selectEntity(event.object.userData.actor, event.nativeEvent.detail)
+                        selectEntity(id, event.nativeEvent.detail)
                     }}
                 />
             )}

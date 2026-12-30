@@ -408,6 +408,15 @@ pub struct GuardrailRun {
     pub dimensions: Option<Vec<[f64; 2]>>,
 }
 
+/// Closed outlines, without a duplicated end point.
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CornerPlanting {
+    pub junction_id: u64,
+    pub perimeter: Vec<Vec3>,
+    pub planting: Vec<Vec3>,
+}
+
 /// Geometry shared by renderers and surface queries, without routing or conflict tables.
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -440,6 +449,11 @@ pub struct NetworkView {
     pub signals: Vec<SignalMarker3D>,
     #[serde(default)]
     pub junction_centers: std::collections::BTreeMap<u64, Vec3>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub corner_plantings: Vec<CornerPlanting>,
+    /// Raised central islands, keyed by signal controller, in metres.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub junction_islands: std::collections::BTreeMap<u64, f64>,
 }
 
 /// Runtime OpenDRIVE road network ready for simulation and 2D/3D visualization.

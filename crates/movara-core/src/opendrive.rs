@@ -856,6 +856,7 @@ fn parse_junction(node: Node<'_, '_>) -> Result<JunctionSpec, CoreError> {
         })
         .collect::<Result<_, CoreError>>()?;
     Ok(JunctionSpec {
+        central_island: None,
         context: context::junction(node)?,
         direct,
         blocked_entries: Default::default(),

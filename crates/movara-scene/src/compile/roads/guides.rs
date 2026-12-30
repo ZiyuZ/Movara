@@ -37,7 +37,7 @@ fn broken(length: f64, color: &str) -> Vec<RoadMarkSpec> {
     vec![blank(0.), guide, blank(length - inset)]
 }
 
-fn edge(road: &mut AuthoredRoad, inner: bool, color: &str) {
+pub(super) fn edge(road: &mut AuthoredRoad, inner: bool, color: &str) {
     let marks = broken(road.length, color);
     let section = &mut road.lane_sections[0];
     if inner {

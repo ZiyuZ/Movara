@@ -14,6 +14,7 @@ pub use model::{
 pub use boundary::{BoundaryInterval, BoundaryKey, BoundaryRole};
 pub use compile::profile::vertical_profile;
 pub use compile::ramp::{RampGuide, ramp_guide};
+pub use compile::space::JunctionSpace;
 pub use compile::{
     ImportedMovement, WidthSeam, can_intersect_import, imported_movements, road_station,
     source_station, width_seams,
