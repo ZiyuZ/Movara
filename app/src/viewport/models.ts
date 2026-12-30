@@ -3,7 +3,7 @@ import { tileReader } from './sceneTiles'
 import { VehicleTemplates, type TemplateLease } from './vehicleTemplates'
 import { estimateBytesUsed } from 'three/addons/utils/BufferGeometryUtils.js'
 import { parseModel } from './modelImages'
-import { demo } from '@/wasm/transport'
+import { demo, packages } from '@/wasm/transport'
 import { actorPaths, passat, useFleet, vehiclePath, type ActorFolder } from '@/store/actorAssets'
 import { afterCrash, doorScene } from '@/store/afterCrash'
 import { exitCar } from './afterCrash'
@@ -767,7 +767,9 @@ export class ModelLibrary {
     private requestedAnimations = false
     async start(bundledOnly: boolean) {
         let paths: ActorFolder['paths'] = defaults
-        if (!demo) {
+        if (demo && this.projectId) {
+            this.mounted = projectVehicles(this.projectId, packages.get(this.projectId)?.vehicles ?? [])
+        } else if (!demo) {
             const manifest = await this.remoteManifest().catch(() => undefined)
             if (!bundledOnly)
                 paths = this.folder?.paths ?? (manifest ? actorPaths(manifest) : defaults)

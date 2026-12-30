@@ -1,3 +1,4 @@
+import type { ImportStage, PackageChoice } from '@/api/package'
 import type { Operation, Progress, Startup } from './transport'
 import { fileBody, projectBody } from '@/api/projectFile'
 import type { Frame, ProjectInfo, Request } from '@/generated'
@@ -6,6 +7,8 @@ const base = new URL(import.meta.env.BASE_URL, self.location.origin)
 const size = Number(import.meta.env.VITE_WASM_SIZE)
 const engineURL = (name: string) => new URL('engine/movara_wasm' + name + '?v=' + size, base).href
 interface Engine {
+    import_package(bytes: Uint8Array, options: string, progress: (stage: ImportStage) => void): string
+    asset(id: string, key: string): Uint8Array<ArrayBuffer>
     realtime_dt(id: string): number
     request(method: string, path: string, json: string): string
 }
@@ -153,6 +156,23 @@ self.onmessage = async ({ data, ports: [port] }: MessageEvent<Operation>) => {
     }
     try {
         const [path, query] = data.path.split('?')
+        if (path === 'projects/import/package') {
+            const { file, part, target } = data.body as PackageChoice
+            const options = { part, target: target?.project_id, revision: target?.revision }
+            const json = engine.import_package(
+                new Uint8Array(await file.arrayBuffer()),
+                JSON.stringify(options),
+                (stage) => port.postMessage({ stage }),
+            )
+            port.postMessage({ status: 200, json })
+            return
+        }
+        if (path.startsWith('packages/')) {
+            const [, id, ...key] = path.split('/')
+            const bytes = engine.asset(id, key.join('/'))
+            port.postMessage({ status: 200, bytes }, [bytes.buffer])
+            return
+        }
         let body = data.body
         if (query)
             body = Object.fromEntries(

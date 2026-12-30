@@ -488,7 +488,7 @@ export function Header({ data }: { data: WorkspaceData }) {
                             <RoadFiles data={data} />
                             <Item onSelect={() => data.file.current?.click()}>
                                 <FolderOpen />
-                                {t('Open local file…')}
+                                {t('Open file or project…')}
                             </Item>
                             <Divider />
                             {!!data.folders.length && (
@@ -572,7 +572,7 @@ export function Header({ data }: { data: WorkspaceData }) {
                         type="file"
                         hidden
                         ref={data.file}
-                        accept={demo ? '.xodr,.json' : '.xodr,.json,.zip'}
+                        accept=".xodr,.json,.zip"
                         onChange={(event) => {
                             const file = event.target.files?.[0]
                             event.target.value = ''

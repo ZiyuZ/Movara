@@ -417,7 +417,6 @@ export function useWorkspace() {
         openLocal: (file: File) =>
             navigate(() => {
                 if (!file.name.toLowerCase().endsWith('.zip')) return load.mutate(file)
-                if (demo) return report(Error('Open project packages in the local app'))
                 load.reset()
                 void packagePreview(file)
                     .then((summary) => setPack({ file, summary }))

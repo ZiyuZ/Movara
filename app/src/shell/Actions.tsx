@@ -104,7 +104,7 @@ export function Palette({ data }: { data: WorkspaceData }) {
                     </CommandItem>
                     <CommandItem onSelect={run(() => data.file.current?.click())}>
                         <FolderOpen />
-                        {t('Open local file…')}
+                        {t('Open file or project…')}
                     </CommandItem>
                     {data.active?.editable && (
                         <>

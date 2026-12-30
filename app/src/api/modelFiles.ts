@@ -3,7 +3,7 @@ import type { AssetManifest } from '@/generated'
 import { projectKey } from '@/lib/orthophoto'
 import { bundled } from '@/lib/streetFiles'
 import { downloads } from '@/store/downloads'
-import { demo } from '@/wasm/transport'
+import { demo, packages, packageFile } from '@/wasm/transport'
 
 export const packaged = (path: string) =>
     path.startsWith(bundled) ||
@@ -12,6 +12,7 @@ export const packaged = (path: string) =>
     (demo && path.startsWith('assets/scenes/'))
 
 export async function readModel(path: string, signal: AbortSignal) {
+    if (demo && path.startsWith('packages/')) return (await packageFile(path, signal)).arrayBuffer()
     const url = packaged(path)
         ? path
         : new URL('assets/' + path.split('/').map(encodeURIComponent).join('/'), apiBase)
@@ -45,7 +46,9 @@ export class ProjectModel {
     private async read(signal: AbortSignal) {
         let path: string | undefined
         if (demo) {
-            if (this.square) path = 'assets/scenes/XinjiekouSquare.glb'
+            const mount = this.projectId && packages.get(this.projectId)
+            if (mount && !mount.builtin) path = mount.scene
+            else if (this.square) path = 'assets/scenes/XinjiekouSquare.glb'
         } else {
             const reply = await fetch(manifestUrl(this.projectId), { signal })
             if (!reply.ok) throw new Error(reply.statusText)

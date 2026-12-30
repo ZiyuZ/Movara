@@ -9,7 +9,7 @@ import {
     DialogFooter,
     DialogTitle,
 } from '@/components/ui/dialog'
-import type { PackageChoice } from '@/api/package'
+import type { ImportStage, PackageChoice } from '@/api/package'
 import { diagnostic } from '@/i18n'
 import { downloadSize } from '@/lib/bytes'
 import type { WorkspaceData } from './useWorkspace'
@@ -28,6 +28,13 @@ export function PackageDialog({
         data.active?.editable && data.active.driving_lanes ? data.active.project_id : '',
     )
     const { isPending, error } = data.load
+    const [stage, setStage] = useState<'read' | ImportStage>('read')
+    const phases = {
+        read: t('Reading project'),
+        check: t('Checking project'),
+        build: t('Building road network'),
+        traffic: t('Checking traffic plans'),
+    }
     const targets = data.projects.filter((p) => p.editable && p.driving_lanes)
     const selected = part === 'traffic' ? targets.find((p) => p.project_id === target) : undefined
     const options = [
@@ -83,7 +90,9 @@ export function PackageDialog({
                     className="min-w-0"
                     onSubmit={(event) => {
                         event.preventDefault()
-                        if (!disabled) data.load.mutate({ file, part, target: selected })
+                        if (disabled) return
+                        setStage('read')
+                        data.load.mutate({ file, part, target: selected, onStage: setStage })
                     }}
                 >
                     <fieldset
@@ -148,7 +157,10 @@ export function PackageDialog({
                             {isPending ? (
                                 <>
                                     <LoaderCircle className="size-3.5 shrink-0 motion-safe:animate-spin" />
-                                    {t('Checking package and compiling roads')}
+                                    {phases[stage]}
+                                    <span className="font-mono tabular-nums">
+                                        ({Object.keys(phases).indexOf(stage) + 1}/{Object.keys(phases).length})
+                                    </span>
                                 </>
                             ) : (
                                 t('A new project will be created. Existing projects and runs stay unchanged.')

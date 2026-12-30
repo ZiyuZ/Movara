@@ -8,7 +8,9 @@ Use the project menu at the top left to switch examples. Explore mixed traffic i
 
 The demo starts in **Quality** mode. If motion stutters, select **Smooth** in the top bar. The tour continues and your browser remembers the choice.
 
-**Save your work before reloading or closing the tab.** A dot beside the project name marks edits made in this window. Finish editing the field and apply any pending draft, then press Ctrl+S (Cmd+S on Mac) or choose **Export project**. Check that the browser saved the `.movara.json` file. Use **Open file** to resume editing a saved project.
+To open a shared scene, choose **Open file or project** from the project menu and select the `.movara.zip` file (up to 256 MiB). The online demo reads it in your browser. You can import the full project, just the static scene, or just the traffic plans.
+
+**Save your work before reloading or closing the tab.** A dot beside the project name marks edits made in this window. Finish editing the field and apply any pending draft, then press Ctrl+S (Cmd+S on Mac) or choose **Export project**. Check that the browser saved the `.movara.json` file. Use **Open file or project** to resume editing a saved project.
 
 ## Drive a car
 

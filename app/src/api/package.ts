@@ -13,7 +13,9 @@ export type PackageSummary = {
     vehicle_details?: number
     opendrive: boolean
 }
+export type ImportStage = 'check' | 'build' | 'traffic'
 export type PackageChoice = {
+    onStage?: (stage: ImportStage) => void
     file: File
     part: 'all' | 'static' | 'traffic'
     target?: Pick<ProjectInfo, 'project_id' | 'revision'>
@@ -25,6 +27,26 @@ export function packagePath(choice: PackageChoice) {
         query.set('revision', String(choice.target.revision))
     }
     return 'projects/import/package?' + query
+}
+
+export async function importedProject(response: Response, onStage?: PackageChoice['onStage']): Promise<ProjectInfo> {
+    if (!response.headers.get('content-type')?.includes('application/x-ndjson'))
+        return response.json()
+    const reader = response.body?.pipeThrough(new TextDecoderStream()).getReader()
+    let buffer = ''
+    while (reader) {
+        const { value, done } = await reader.read()
+        if (done) break
+        const lines = (buffer + value).split('\n')
+        buffer = lines.pop()!
+        for (const line of lines) {
+            const update: { stage: ImportStage } | { project: ProjectInfo } | { error: string } = JSON.parse(line)
+            if ('error' in update) throw Error(update.error)
+            if ('project' in update) return update.project
+            onStage?.(update.stage)
+        }
+    }
+    throw Error('Import interrupted')
 }
 
 // Both versions put a small, stored manifest at the front, so choosing what to

@@ -1,4 +1,5 @@
 //! Transport-independent project transactions, session inputs and safety studies.
+pub mod package;
 pub mod project;
 pub mod protocol;
 pub mod roads;

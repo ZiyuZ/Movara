@@ -1,7 +1,10 @@
+import { demo, packageFile } from '@/wasm/transport'
 import { SRGBColorSpace, Texture } from 'three'
 
 async function decode(path: string, signal: AbortSignal) {
-    const reply = await fetch(path, { signal })
+    const reply = demo && path.startsWith('packages/')
+        ? await packageFile(path, signal)
+        : await fetch(path, { signal })
     if (!reply.ok) throw Error(reply.statusText)
     const pixels = await createImageBitmap(await reply.blob(), { imageOrientation: 'flipY' })
     if (signal.aborted) {

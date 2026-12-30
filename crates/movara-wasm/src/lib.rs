@@ -3,6 +3,7 @@ mod live;
 
 use live::Live;
 use movara_runtime::{
+    package::{self, Import, Media},
     project::Project,
     protocol::{HealthResponse, PROTOCOL_VERSION, SessionRequest},
     roads::{self, RoadEdits, RoadHistory, RoadUpdate},
@@ -25,6 +26,7 @@ fn encode(value: impl Serialize) -> Result<String> {
 #[derive(Default)]
 pub struct Engine {
     projects: BTreeMap<Uuid, Project>,
+    media: BTreeMap<Uuid, Media>,
     sessions: BTreeMap<Uuid, Live>,
 }
 
@@ -46,6 +48,48 @@ impl Engine {
         } else {
             0.
         })
+    }
+
+    pub fn import_package(
+        &mut self,
+        data: Vec<u8>,
+        options: &str,
+        progress: &js_sys::Function,
+    ) -> std::result::Result<String, JsError> {
+        let choice: Import = from_str(options)?;
+        let target = if let Some(id) = choice.target {
+            let base = self
+                .projects
+                .get(&id)
+                .ok_or_else(|| JsError::new("Unknown project"))?;
+            Some((
+                choice.target_document(base)?,
+                self.media.get(&id).cloned().unwrap_or_default(),
+            ))
+        } else {
+            None
+        };
+        let (project, media) = package::open(data.into(), choice.part, target, |stage| {
+            let name = match stage {
+                package::ImportStage::Check => "check",
+                package::ImportStage::Build => "build",
+                package::ImportStage::Traffic => "traffic",
+            };
+            let _ = progress.call1(&JsValue::UNDEFINED, &JsValue::from_str(name));
+        })?;
+        let id = project.info.project_id;
+        let response = serde_json::to_string(&(&project.info, media.keys().collect::<Vec<_>>()))?;
+        self.media.insert(id, media);
+        self.projects.insert(id, project);
+        Ok(response)
+    }
+
+    pub fn asset(&self, id: &str, key: &str) -> std::result::Result<Vec<u8>, JsError> {
+        self.media
+            .get(&Uuid::parse_str(id)?)
+            .and_then(|m| m.get(key))
+            .map(|b| b.to_vec())
+            .ok_or_else(|| JsError::new("Missing package asset"))
     }
 
     pub fn request(
@@ -80,7 +124,9 @@ impl Engine {
                 Ok(response)
             }
             ("DELETE", ["projects", id]) => {
-                self.projects.remove(&id.parse()?);
+                let id = id.parse()?;
+                self.media.remove(&id);
+                self.projects.remove(&id);
                 encode(())
             }
             (_, ["projects", id, tail @ ..]) => {

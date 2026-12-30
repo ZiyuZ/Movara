@@ -10,7 +10,7 @@ import { useCamera } from '@/store/camera'
 import { preparingView, usePreparation } from '@/store/loading'
 import { useUI } from '@/store/uiStore'
 import { usePreferences } from '@/store/preferences'
-import { demo } from '@/wasm/transport'
+import { demo, packages, packageFile } from '@/wasm/transport'
 import { acquireAerial } from '@/viewport/aerialTextures'
 
 export function useProjectMap(name?: string) {
@@ -18,10 +18,18 @@ export function useProjectMap(name?: string) {
     return (
         useQuery({
             queryKey: ['orthophoto', projectId, name],
-            enabled: !!name && !demo,
+            enabled: !!name && (!demo || !!(projectId && packages.get(projectId)?.aerial)),
             retry: false,
             staleTime: 60_000,
             queryFn: async ({ signal }) => {
+                if (demo) {
+                    const path = projectId && packages.get(projectId)?.aerial
+                    if (!path) return null
+                    const m: unknown = await (await packageFile(path, signal)).json()
+                    return validOrthophoto(m)
+                        ? { ...m, url: path.slice(0, -'.ortho.json'.length) + '/' }
+                        : null
+                }
                 const reply = await fetch(manifestUrl(projectId), { signal })
                 if (!reply.ok) return null
                 const { orthophotos }: AssetManifest = await reply.json()

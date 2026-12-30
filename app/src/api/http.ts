@@ -30,7 +30,7 @@ import type {
 
 import * as local from '@/wasm/transport'
 import { fileBody } from './projectFile'
-import { packagePath, type PackageChoice } from './package'
+import { importedProject, packagePath, type PackageChoice } from './package'
 
 export const apiBase = new URL('/api/', import.meta.env.VITE_SERVER_URL || window.location.origin)
 
@@ -113,19 +113,28 @@ export type LocalProject = { key: string; path: string; title: string; descripti
 export const localProjects = () => get<LocalProject[]>('local-projects')
 export const loadProject = async (source: Source | File | PackageChoice): Promise<ProjectInfo> => {
     if (!('part' in source)) return post<ProjectInfo>('projects', source)
-    if (local.demo) throw Error('Open project packages in the local app')
+    const { onStage, ...choice } = source
+    if (local.demo) {
+        const response = await checked(
+            await local.request('projects/import/package', 'POST', choice, undefined, onStage),
+        )
+        const [project, keys]: [ProjectInfo, string[]] = await response.json()
+        local.mount(project.project_id, keys, source.target?.project_id)
+        return project
+    }
     const reply = await checked(
         await fetch(new URL(packagePath(source), apiBase), {
             method: 'POST',
-            headers: { 'Content-Type': 'application/zip' },
+            headers: { 'Content-Type': 'application/zip', Accept: 'application/x-ndjson' },
             body: source.file,
         }),
     )
-    return reply.json()
+    return importedProject(reply, onStage)
 }
 export const getNetworkView = (id: string) => get<NetworkView>(`projects/${id}/network-view`)
 export async function deleteProject(id: string) {
     await request(`projects/${id}`, 'DELETE')
+    if (local.demo) local.packages.delete(id)
 }
 export const sessions = () => get<SessionInfo[]>('sessions')
 export const createSession = (input: SessionRequest) => post<Frame>('sessions', input)
