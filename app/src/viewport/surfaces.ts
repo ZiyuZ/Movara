@@ -400,13 +400,39 @@ class Batch {
     }
 }
 
+export function sidewalkStrips(view: NetworkView, visit: (a: Vec3[], b: Vec3[]) => void) {
+    const paths = view.road_surfaces.filter((s) => s.kind === 'sidewalk' && !s.key.opposite)
+    // Use exact varying boundaries where available. Standalone walking paths only supply a centre and width.
+    for (const s of paths)
+        if (s.inner_boundary.length && s.outer_boundary.length)
+            visit(s.inner_boundary, s.outer_boundary)
+    view.sidewalks.forEach((line, i) => {
+        if (line.length < 2) return
+        const p = line[0],
+            q = line[line.length - 1]
+        const matches = paths.some((s) => {
+            const a = s.inner_boundary,
+                b = s.outer_boundary
+            const near = (t: Vec3, j: number) =>
+                a[j] &&
+                b[j] &&
+                Math.hypot(
+                    (a[j].x + b[j].x) / 2 - t.x,
+                    (a[j].y + b[j].y) / 2 - t.y,
+                    (a[j].z + b[j].z) / 2 - t.z,
+                ) < 0.2
+            return (near(p, 0) && near(q, a.length - 1)) || (near(q, 0) && near(p, a.length - 1))
+        })
+        if (!matches) visit(...edges(line, view.sidewalk_widths[i] ?? 1.8))
+    })
+}
+
 export function surfaces(view: NetworkView, center: Vector3) {
     const ground = new Batch(center),
         markings = new Batch(center, true)
     const stops = view.pavement_marks.filter((m) => m.kind === 'stop_line')
     const cycleCrossings = new Set<string>()
     const laneKey = (k: RoadSurface['key']) => JSON.stringify([k.road_id, k.section_index, k.lane_id])
-    const paths = view.road_surfaces.filter((s) => s.kind === 'sidewalk' && !s.key.opposite)
     for (const s of view.road_surfaces) {
         if (s.key.opposite || s.kind === 'sidewalk') continue
         if (s.kind === 'biking' || s.kind === 'bicycle') {
@@ -425,29 +451,7 @@ export function surfaces(view: NetworkView, center: Vector3) {
             ground.strip(a, b, materials[s.kind] ?? asphalt)
         }
     }
-    // Use exact varying boundaries where available. Standalone walking paths only supply a centre and width.
-    for (const s of paths)
-        if (s.inner_boundary.length && s.outer_boundary.length)
-            ground.walk(s.inner_boundary, s.outer_boundary)
-    view.sidewalks.forEach((line, i) => {
-        if (line.length < 2) return
-        const p = line[0],
-            q = line[line.length - 1]
-        const matches = paths.some((s) => {
-            const a = s.inner_boundary,
-                b = s.outer_boundary
-            const near = (t: Vec3, j: number) =>
-                a[j] &&
-                b[j] &&
-                Math.hypot(
-                    (a[j].x + b[j].x) / 2 - t.x,
-                    (a[j].y + b[j].y) / 2 - t.y,
-                    (a[j].z + b[j].z) / 2 - t.z,
-                ) < 0.2
-            return (near(p, 0) && near(q, a.length - 1)) || (near(q, 0) && near(p, a.length - 1))
-        })
-        if (!matches) ground.walk(...edges(line, view.sidewalk_widths[i] ?? 1.8))
-    })
+    sidewalkStrips(view, (a, b) => ground.walk(a, b))
     for (const patch of junctionPatches(view.road_surfaces)) ground.polygon(patch, asphalt)
     for (const corners of Object.values(view.junction_corners ?? {})) {
         ground.polygon(

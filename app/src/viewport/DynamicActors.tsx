@@ -17,7 +17,8 @@ import { tireSpray } from './tireSpray'
 import { initInstanceColors, publishBatch } from './instanceUpdates'
 import { usePreferences } from '@/store/preferences'
 import { ModelLibrary, type BikeFit } from './models'
-import { curbHeight } from './surfaces'
+import { sidewalkHeight } from './sidewalkHeight'
+import type { NetworkView } from '@/generated'
 import { recorder } from '@/store/recorder'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { extend, useFrame, type ThreeEvent } from '@react-three/fiber'
@@ -999,6 +1000,7 @@ function lowBeams() {
 }
 
 export function DynamicActors({
+    network,
     views,
     parking,
     hiddenBody,
@@ -1008,6 +1010,7 @@ export function DynamicActors({
     onPrepared,
     reflections,
 }: {
+    network: NetworkView
     views: StreetVisibility
     parking: React.RefObject<ParkedVehicles | undefined>
     hiddenBody: React.RefObject<Object3D | undefined>
@@ -1053,6 +1056,7 @@ export function DynamicActors({
     const beams = useMemo(lowBeams, [])
     useEffect(() => () => beams.dispose(), [beams])
     const actors = useMemo(() => new Actors(), [])
+    const lift = useMemo(() => sidewalkHeight(network, center), [network, center])
     const nearby = useMemo(() => new NearbyCars(), [])
     const destination = useMemo(() => new Vector3(), [])
     const forward = useMemo(() => new Vector3(), [])
@@ -1156,11 +1160,7 @@ export function DynamicActors({
                 !views.sees(root.position, 8 + e.height +
                     ('Rectangle' in e.footprint ? e.footprint.Rectangle.length : 0))
             ) continue
-            if (e.pedestrian_behavior) {
-                const lift = recorder.curbFraction(to, k)
-                const start = a === e ? lift : recorder.curbFraction(from, i)
-                root.position.y += curbHeight * (start + (lift - start) * alpha)
-            }
+            if (e.pedestrian_behavior) root.position.y += lift(root.position, a, e, alpha)
             toEuler(pose, root.rotation)
             root.updateMatrix()
             actors.id = e.id

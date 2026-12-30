@@ -267,6 +267,7 @@ export default function Street3DLayer({
                     </>
                 )}
                 <DynamicActors
+                    network={view}
                     parking={parking}
                     views={views}
                     hiddenBody={hiddenBody}

@@ -76,52 +76,26 @@ function clear() {
 
 // Phases belong to the received trajectory, so seeks don't integrate distance from an unrelated pose.
 const phases = new WeakMap<Frame, Float64Array>()
-const curbFractions = new WeakMap<Frame, Float32Array>()
 function motionPhases(frame: Frame, prev?: Frame) {
     const before = prev?.snapshot.entities
     const old = prev && phases.get(prev)
     const values = new Float64Array(frame.snapshot.entities.length)
-    const lift = new Float32Array(values.length)
-    const priorLift = prev && curbFractions.get(prev)
     let j = 0
     frame.snapshot.entities.forEach((e, i) => {
         while (before && j < before.length && before[j].id < e.id) j++
         const a = before?.[j]
-        const behavior = e.pedestrian_behavior
-        const onCurb =
-            behavior &&
-            ('SidewalkWalk' in behavior ||
-                'SidewalkRide' in behavior ||
-                'WaitingAtCrosswalk' in behavior)
-        lift[i] = onCurb ? 1 : 0
         let phase = 0
         if (old && a?.id === e.id) {
             const p = e.pose.position,
                 q = a.pose.position
             const d = Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z)
-            // Roll off the curb over a short distance, independent of rendering fps.
-            if (priorLift && e.control_mode === 'ExternalControl' && !e.kind.endsWith('Vehicle')) {
-                const rise = d / 0.45
-                lift[i] = onCurb ? Math.min(1, priorLift[j] + rise) : Math.max(0, priorLift[j] - rise)
-            } else if (priorLift && behavior && !onCurb) {
-                lift[i] = Math.max(0, priorLift[j] - d / 0.45)
-                if ('Crossing' in behavior) {
-                    const end = behavior.Crossing.target
-                    const remaining = Math.hypot(end.x - p.x, end.y - p.y)
-                    lift[i] = Math.max(lift[i], 1 - remaining / 0.45)
-                }
-            }
             const forward = (p.x - q.x) * Math.cos(e.pose.yaw) + (p.y - q.y) * Math.sin(e.pose.yaw)
             // The renderer knows the loaded skeleton's stride. Store metres only.
             const backwards = e.kind === 'Pedestrian' ? e.speed < 0 : forward < 0
             phase = old[j] + (backwards ? -d : d)
         }
-        // A passenger can be between the open door and the sidewalk
-        // while still following a walking route.
-        if (e.curb_fraction != null) lift[i] = e.curb_fraction
         values[i] = phase
     })
-    curbFractions.set(frame, lift)
     phases.set(frame, values)
 }
 function capture(frame: Frame) {
@@ -203,7 +177,6 @@ export const recorder = {
     live,
     seek,
     download,
-    curbFraction: (frame: Frame, i: number) => curbFractions.get(frame)?.[i] ?? 0,
     phase: (frame: Frame, i: number) => phases.get(frame)?.[i],
     // The timeline and inspector select exact ticks. Render in between while playing.
     sample() {
