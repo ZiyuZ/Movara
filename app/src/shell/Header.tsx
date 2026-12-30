@@ -227,7 +227,7 @@ function SessionMenu({ data }: { data: WorkspaceData }) {
     const activeIndex = sessionId
         ? data.sessions.findIndex((s) => s.session_id === sessionId)
         : -1
-    const launchLabel = sessionId ? data.launches.get(sessionId) : undefined
+    const launchLabel = sessionId ? data.launchName(sessionId) : undefined
     const modeLabel =
         clock === 'realtime' ? t('Realtime') : clock ? t('Lockstep') : t('Session')
     return (
@@ -290,9 +290,9 @@ function SessionMenu({ data }: { data: WorkspaceData }) {
                             <span className="min-w-0 truncate">
                                 {data.projects.find((p) => p.project_id === s.project_id)?.name ??
                                     t('Session')}
-                                {data.launches.has(s.session_id) && (
+                                {data.launchName(s.session_id) && (
                                     <span className="block truncate text-muted-foreground">
-                                        {data.launches.get(s.session_id)}
+                                        {data.launchName(s.session_id)}
                                     </span>
                                 )}
                             </span>

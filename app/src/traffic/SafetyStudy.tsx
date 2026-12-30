@@ -1,3 +1,4 @@
+import { planTitle } from '@/i18n/planTitle'
 import { useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
@@ -190,12 +191,12 @@ export function SafetyStudy({ id, state, pending, data }: Props) {
             const exact = base.seed === row.request.seed && settingMatches(base, setting)
             const seedTag = t('Seed tag', { seed: row.request.seed })
             let planIndex = row.request.plan_index
-            let label = `${base.name} · ${seedTag} (20 Hz)`
+            let label = `${planTitle(base.name)} · ${seedTag} (20 Hz)`
             if (!exact) {
                 const detail = setting
                     ? `${setting.value} ${bounds[setting.factor].unit} · ${seedTag}`
                     : seedTag
-                const cloneName = `${base.name} · ${detail}`
+                const cloneName = `${planTitle(base.name)} · ${detail}`
                 const clone = applyTrialToPlan(base, row.request.seed, cloneName, setting)
                 const existing = state.plans.plans.findIndex((p) => p.name === cloneName)
                 const nextPlans = state.plans.plans.slice()
@@ -303,7 +304,7 @@ export function SafetyStudy({ id, state, pending, data }: Props) {
                         >
                             <Choice
                                 label={t('Study scope')}
-                                help={factor ? `${t('Sweep hint')} · ${current.name}` : undefined}
+                                help={factor ? `${t('Sweep hint')} · ${planTitle(current.name)}` : undefined}
                                 choices={choices}
                                 value={selected}
                                 display={(v) => t(v)}
@@ -492,7 +493,7 @@ export function SafetyStudy({ id, state, pending, data }: Props) {
                                         ].join('-')
                                         return (
                                             <tr key={rowKey}>
-                                                <td>{row.plan_name}</td>
+                                                <td>{planTitle(row.plan_name)}</td>
                                                 {variable && (
                                                     <td>
                                                         {row.request.setting?.value}{' '}

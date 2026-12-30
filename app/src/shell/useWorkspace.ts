@@ -1,10 +1,11 @@
+import { planTitle } from '@/i18n/planTitle'
 import type { squareFiles } from '@/lib/streetFiles'
 import { demo } from '@/wasm/transport'
 import { notify, report } from '@/store/notices'
 import { useProjectFiles } from './useProjectFiles'
 import { useRoad } from '@/road/useRoad'
 import { useTraffic } from '@/traffic/useTraffic'
-import { usePreferences } from '@/store/preferences'
+import { demoPresets, usePreferences } from '@/store/preferences'
 import { i18n } from '@/i18n'
 import { preparingView, usePreparation } from '@/store/loading'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
@@ -404,6 +405,7 @@ export function useWorkspace() {
             choose(() => (choice: Edition) => {
                 choose(undefined)
                 setEdition(choice)
+                usePreferences.setState(choice === 'full' ? demoPresets.high : demoPresets.performance)
                 open()
             })
         })
@@ -426,7 +428,10 @@ export function useWorkspace() {
         openingView,
         driving,
         file,
-        launches,
+        launchName(id: string) {
+            const name = launches.get(id)
+            return name && planTitle(name)
+        },
         files,
         navigate,
         leaveDraft,

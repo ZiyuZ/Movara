@@ -1,3 +1,4 @@
+import { planTitle } from '@/i18n/planTitle'
 import { useUI } from '@/store/uiStore'
 import { ChevronRight, Layers, Play, Undo2, Redo2, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -41,7 +42,7 @@ export function TrafficBar({ data }: { data: WorkspaceData }) {
                     <>
                         <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />
                         <Layers className="size-3.5 shrink-0 text-primary" />
-                        <span className="truncate font-medium">{plan.name}</span>
+                        <span className="truncate font-medium">{planTitle(plan.name)}</span>
                     </>
                 )}
             </div>

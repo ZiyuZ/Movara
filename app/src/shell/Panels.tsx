@@ -165,7 +165,7 @@ export function Outline({ data }: { data: WorkspaceData }) {
             s.session_id.includes(q) ||
             t(s.mode).toLowerCase().includes(q) ||
             projectName.toLowerCase().includes(q) ||
-            data.launches.get(s.session_id)?.toLowerCase().includes(q)
+            data.launchName(s.session_id)?.toLowerCase().includes(q)
         )
     })
     const editor = ui.mode === 'road' || ui.mode === 'traffic'
@@ -212,7 +212,7 @@ export function Outline({ data }: { data: WorkspaceData }) {
                                 (p) => p.project_id === s.project_id,
                             )?.name
                             const foreign = !!ui.projectId && s.project_id !== ui.projectId
-                            const launch = data.launches.get(s.session_id)
+                            const launch = data.launchName(s.session_id)
                             const headline = launch
                                 ? foreign && projName
                                     ? `${projName} · ${launch}`
@@ -692,8 +692,8 @@ export function Inspector({ data }: { data: WorkspaceData }) {
                                     <Radio />
                                     {t(demo ? 'Session' : 'Shared session')}
                                 </h3>
-                                {data.launches.has(f.session_id) && (
-                                    <Property label={t('Launch plan')} value={data.launches.get(f.session_id)} />
+                                {data.launchName(f.session_id) && (
+                                    <Property label={t('Launch plan')} value={data.launchName(f.session_id)} />
                                 )}
                                 <Property label={t('Revision')} value={'r' + f.revision} />
                                 {p && p.revision !== f.revision && (

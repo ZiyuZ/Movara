@@ -1,3 +1,4 @@
+import { planTitle } from '@/i18n/planTitle'
 import { OutlineFilter, PanelTitle, Section } from '@/shell/PanelTools'
 import { InitialVehicles } from './InitialVehicles'
 import { FlowService } from './FlowService'
@@ -87,7 +88,7 @@ export function TrafficOutline({ data }: Props) {
     const match = (s: string) => !q || s.toLowerCase().includes(q)
     const filteredPlans = plans
         .map((p, i) => ({ plan: p, i }))
-        .filter(({ plan: p }) => match(p.name))
+        .filter(({ plan: p }) => match(planTitle(p.name)))
     const filteredFlows = plan.flows
         .map((f, i) => ({ flow: f, i }))
         .filter(({ flow: f }) => match(`${lane(f.entry)} ${lane(f.exit)} ${f.name}`))
@@ -105,7 +106,7 @@ export function TrafficOutline({ data }: Props) {
     const add = (copy: boolean) => {
         inspect()
         let n = 1
-        const prefix = copy ? plan.name + ' · ' : t('Plan') + ' '
+        const prefix = copy ? planTitle(plan.name) + ' · ' : t('Plan') + ' '
         while (plans.some((p) => p.name === prefix + n)) n++
         save((s) => ({
             plans: [...s.plans, { ...(copy ? s.plans[active] : state.template), name: prefix + n }],
@@ -187,7 +188,7 @@ export function TrafficOutline({ data }: Props) {
                             }}
                         >
                             <Layers />
-                            <span className="truncate">{p.name}</span>
+                            <span className="truncate">{planTitle(p.name)}</span>
                             {i === active && <span className="ml-auto text-primary">●</span>}
                         </Button>
                     ))}
@@ -307,7 +308,7 @@ export function TrafficOutline({ data }: Props) {
                 <DialogContent className="sm:max-w-sm gap-3 p-4">
                     <DialogTitle>{t('Delete plan?')}</DialogTitle>
                     <DialogDescription>
-                        {t('Delete plan warning', { name: plan.name })}
+                        {t('Delete plan warning', { name: planTitle(plan.name) })}
                     </DialogDescription>
                     <DialogFooter>
                         <Button
@@ -480,7 +481,7 @@ export function TrafficInspector({ data }: Props) {
                     >
                         <ArrowLeft />
                         <span className="truncate">
-                            {t('Back to plan')} · {plan.name}
+                            {t('Back to plan')} · {planTitle(plan.name)}
                         </span>
                     </Button>
                     {junction != null && (
@@ -526,21 +527,21 @@ export function TrafficInspector({ data }: Props) {
                     ) : (
                         <>
                             <Input
-                                key={plan.name}
+                                key={planTitle(plan.name)}
                                 aria-label={t('Plan name')}
-                                defaultValue={plan.name}
+                                defaultValue={planTitle(plan.name)}
                                 onKeyDown={(ev) => {
                                     if (ev.nativeEvent.isComposing) return
                                     if (ev.key === 'Enter') ev.currentTarget.blur()
                                     if (ev.key === 'Escape') {
-                                        ev.currentTarget.value = plan.name
+                                        ev.currentTarget.value = planTitle(plan.name)
                                         ev.currentTarget.blur()
                                     }
                                 }}
                                 onBlur={(ev) => {
                                     const name = ev.target.value.trim()
-                                    ev.target.value = plan.name
-                                    if (name && name !== plan.name)
+                                    ev.target.value = planTitle(plan.name)
+                                    if (name && name !== planTitle(plan.name))
                                         e.update((p) => ({ ...p, name }))
                                 }}
                             />

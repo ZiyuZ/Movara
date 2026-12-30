@@ -1,11 +1,11 @@
 import type { en } from './en'
 export const zh = {
     'Square detail': '南京新街口 · 场景精细度',
-    'Scene download hint': '进入三维视图时只下载所选模型。大小不含共用资源。',
+    'Scene download hint': '进入三维视图后可以调节画质，无需重新下载场景。大小不含共用资源。',
     'Compact scenery': '轻量版',
-    'Compact scenery description': '保留地标建筑、街道与花坛',
+    'Compact scenery description': '默认流畅 · 保留地标、街道和橱窗',
     'Full scenery': '精细版',
-    'Full scenery description': '增加雕像细节、立体花瓣与商铺内景',
+    'Full scenery description': '默认高清 · 增加雕像、花坛和展柜细节',
     'Fly camera': '自由视角',
     'Fly keys': 'WASD 移动 · 右键拖动转头 · Q / E 降低和升高 · Shift 加速 · Esc 退出',
     'Project package exceeds 256 MiB': '文件超过 256 MiB 的大小限制',

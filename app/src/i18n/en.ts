@@ -1,10 +1,10 @@
 export const en = {
     'Square detail': 'Xinjiekou Square · 3D detail',
-    'Scene download hint': 'Only the selected model downloads in 3D. Shared assets are separate.',
+    'Scene download hint': 'Adjust graphics later without downloading the scene again. Sizes exclude shared assets.',
     'Compact scenery': 'Compact',
-    'Compact scenery description': 'City landmarks, streets and gardens',
+    'Compact scenery description': 'Smooth · Landmarks, streets and shop windows',
     'Full scenery': 'Full detail',
-    'Full scenery description': 'Fine sculpture, flower petals and shop interiors',
+    'Full scenery description': 'Quality · Finer sculpture, flowers and display cases',
     'Fly camera': 'Fly camera',
     'Fly keys': 'WASD move · Right drag to look · Q / E down and up · Shift for speed · Esc to exit',
     'Project package exceeds 256 MiB': 'Project file exceeds 256 MiB',

@@ -1,3 +1,4 @@
+import { planTitle } from '@/i18n/planTitle'
 import { Cycling } from './Cycling'
 import { sameTrafficVersion } from '@/api/http'
 import { useState } from 'react'
@@ -143,7 +144,7 @@ function PlanDialog({
                 <DialogTitle className="flex items-center gap-1.5 truncate border-b px-4 py-3 pr-10 text-sm">
                     <span>{t(panel)}</span>
                     <span className="truncate font-normal text-muted-foreground">
-                        / {plan.name}
+                        / {planTitle(plan.name)}
                     </span>
                     <HelpTip
                         label={t(drivers ? 'Class sampling note' : 'Weather schedule note')}

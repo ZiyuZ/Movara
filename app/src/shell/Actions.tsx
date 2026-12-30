@@ -184,7 +184,7 @@ export function Palette({ data }: { data: WorkspaceData }) {
                             .filter((s) => s.session_id !== sessionId)
                             .map((s, idx) => {
                                 const name =
-                                    data.launches.get(s.session_id) ??
+                                    data.launchName(s.session_id) ??
                                     data.projects.find((p) => p.project_id === s.project_id)
                                         ?.name ??
                                     t('Session')

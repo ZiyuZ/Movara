@@ -1,3 +1,4 @@
+import { planTitle } from '@/i18n/planTitle'
 import { shallow } from 'zustand/shallow'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -93,7 +94,7 @@ function Settings({ editor, plan, state, close }: Props & { close: () => void })
                 <DialogTitle className="flex items-center gap-1.5 truncate border-b px-4 py-3 pr-10 text-sm">
                     <span>{t('Cycling behavior')}</span>
                     <span className="truncate font-normal text-muted-foreground">
-                        / {plan.name}
+                        / {planTitle(plan.name)}
                     </span>
                     <HelpTip
                         label={t('Rider presets change behavior only. Counts depend on usable space.')}
