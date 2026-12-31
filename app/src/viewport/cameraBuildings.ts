@@ -74,15 +74,20 @@ export function cameraBuildings(buildings: Building[], ground: number, skyline?:
     }
 
     let radius = Infinity
+    let overview = false
     function reset() {
+        overview = false
         radius = Infinity
     }
-    function orbit(eye: Vector3, target: Vector3, protectView = false, dt = 0) {
+    function orbit(eye: Vector3, target: Vector3, protectView: boolean | 'free' = false, dt = 0) {
         direction.subVectors(eye, target)
         const length = direction.length()
         if (length < 1e-6) return
         direction.divideScalar(length)
-        if (protectView) {
+        // Judge intent from the requested orbit, never the shortened render radius.
+        // A block in the middle of a wide shot is part of the view.
+        overview = protectView === 'free' && length >= (overview ? 60 : 80)
+        if (protectView && !overview) {
             // Pull in immediately, even if one frame crosses an entire block.
             // Only damp the return, never the clearance against the wall.
             const limit = trace(target, direction, length, false)
@@ -96,14 +101,16 @@ export function cameraBuildings(buildings: Building[], ground: number, skyline?:
                 eye.copy(target).addScaledVector(direction, radius)
                 eye.y = Math.max(eye.y, floor)
                 direction.subVectors(eye, target).normalize()
-            } else reset()
-        } else reset()
-        direction.negate()
+            } else radius = Infinity
+        } else radius = Infinity
+        // If an overview eye actually enters a tower, back out along the same
+        // sightline instead of pulling the camera through the block.
+        if (!overview) direction.negate()
         for (let count = 0; count < 8; count++) {
             let exit = trace(eye, direction, 0, true)
             if (!Number.isFinite(exit)) return
             // Looking down from inside a roof must not jump under the ground.
-            if (eye.y + exit * direction.y <= ground || exit >= length) {
+            if (eye.y + exit * direction.y <= ground || (!overview && exit >= length)) {
                 direction.set(0, 1, 0)
                 exit = trace(eye, direction, 0, true)
             }

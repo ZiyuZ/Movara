@@ -375,7 +375,7 @@ export function CameraRig({
             bookmark.buildings.orbit(
                 perspective.position,
                 bookmark.target,
-                orbiting || mode === 'chase',
+                orbiting ? 'free' : mode === 'chase',
                 reduceMotion.matches ? 0 : dt,
             )
             if (!perspective.position.equals(bookmark.eye)) {
