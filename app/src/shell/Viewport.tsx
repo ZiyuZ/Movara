@@ -1,5 +1,6 @@
 import { ProjectModel } from '@/api/modelFiles'
 import { demo } from '@/wasm/transport'
+import { ExampleTourPlayer } from './ExampleTourPlayer'
 import { DemoHandoff, DemoIntro } from '@/wasm/DemoIntro'
 import { useBackground } from '@/store/background'
 import { downloadSize } from '@/lib/bytes'
@@ -8,6 +9,7 @@ import { ProfileChart } from '@/road/ProfileChart'
 import { phasePercent, preparingView, useLoading, usePreparation } from '@/store/loading'
 import { useTranslation } from 'react-i18next'
 import { diagnostic } from '@/i18n'
+import { viewpointTitle } from '@/i18n/planTitle'
 import { Collision } from './Interventions'
 import { ViewportContextMenu } from './ContextMenu'
 import { DrivePip } from './DrivePip'
@@ -45,6 +47,7 @@ const plans = [
     'M-4 50C40 50 23 12 55 12H100M-4 16H18C56 16 34 47 69 47H100',
     'M-4 30H96M61 -4V64',
     'M45 -4V14M45 46V70M-4 30H29M61 30H99M29 30a16 16 0 1 0 32 0a16 16 0 1 0 -32 0',
+    'M22 65Q46 32 11 -4M24 20H94M25 20C35 40 57 39 65 20M32 39 60 65',
 ]
 function Welcome({ data }: { data: WorkspaceData }) {
     const { t } = useTranslation()
@@ -94,7 +97,7 @@ function Welcome({ data }: { data: WorkspaceData }) {
                         </g>
                     </svg>
                     <span>
-                        {s.name}
+                        {t(s.name)}
                         <small>{t(s.subtitle)}</small>
                     </span>
                     <ArrowUpRight className="ml-auto" />
@@ -261,6 +264,9 @@ export function Viewport({ data }: { data: WorkspaceData }) {
                 <LoadingProgress />
             </div>
             {demo && <DemoIntro data={data} onFinish={setTourRun} />}
+            {view && data.active && data.presentation && data.presentation.runId === runId && (
+                <ExampleTourPlayer key={runId} data={data} run={data.presentation} />
+            )}
             <Preparation />
             {basemap && view && <MapAttribution map={basemap} />}
             <AerialOverview
@@ -360,7 +366,7 @@ function CameraMenu({ items, label, icon }: {
             <DropdownMenuContent align="end" side="top">
                 {items.map((v) => (
                     <DropdownMenuItem key={v.name} onSelect={() => goToViewpoint(v)}>
-                        {v.name}
+                        {viewpointTitle(v.name)}
                     </DropdownMenuItem>
                 ))}
             </DropdownMenuContent>

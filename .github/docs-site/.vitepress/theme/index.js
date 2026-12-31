@@ -1,4 +1,5 @@
 import DefaultTheme from 'vitepress/theme';
+import Layout from './Layout.vue';
 import './style.css';
 import './home.css';
 
@@ -171,6 +172,7 @@ function installImageLightbox() {
 
 export default {
     extends: DefaultTheme,
+    Layout,
     enhanceApp() {
         installImageLightbox();
     },

@@ -1,3 +1,4 @@
+import { languageScript, pages, pairFor } from './languages.js';
 import { defineConfig } from 'vitepress';
 import { readdirSync, statSync } from 'node:fs';
 import { posix, resolve } from 'node:path';
@@ -8,6 +9,7 @@ if (!process.env.MOVARA_REPOSITORY) {
 const workspace = resolve(process.env.MOVARA_REPOSITORY, '.local/docs-site');
 const base = process.env.VITEPRESS_BASE || '/Movara/';
 
+const publicSite = new URL(base, process.env.MOVARA_SITE_URL || 'https://ziyuz.github.io');
 const link = (text, file) => ({ text, link: `/${file}.html` });
 const guide = [
     link('开始使用', 'docs/zh/workbench'),
@@ -23,6 +25,7 @@ const development = [
 ];
 const platform = [
     { text: '使用指南', items: guide },
+    { text: '场景预览', items: [link('Hasselt · Dusartplein', 'docs/zh/scenes/hasselt')] },
     { text: '开发参考', collapsed: true, items: development },
     {
         text: '项目资料',
@@ -94,6 +97,9 @@ const enDocs = [{
     items: [
         link('Getting started', 'docs/en/README'),
     ],
+}, {
+    text: 'Scene previews',
+    items: [link('Hasselt · Dusartplein', 'docs/en/scenes/hasselt')],
 }];
 
 const editLink = ({ relativePath }) => {
@@ -116,7 +122,7 @@ const config = defineConfig({
             themeConfig: {
                 nav: [
                     link('User guide', 'docs/en/README'),
-                    { text: '简体中文', link: '/' },
+                    link('Hasselt preview', 'docs/en/scenes/hasselt'),
                 ],
                 outline: { level: [2, 3], label: 'On this page' },
                 docFooter: { prev: 'Previous page', next: 'Next page' },
@@ -131,6 +137,30 @@ const config = defineConfig({
     },
     base,
     head: [['link', { rel: 'icon', type: 'image/svg+xml', href: `${base}logo.svg` }]],
+    transformHead({ pageData }) {
+        const pair = pairFor(pageData.relativePath);
+        if (!pair) return [];
+        const tags = languageScript(base, pair);
+        for (const [key, path] of Object.entries(pair)) {
+            tags.push(['link', { rel: 'alternate', hreflang: key, href: new URL(path, publicSite).href }]);
+        }
+        if (pair === pages.hasselt) {
+            const language = pageData.relativePath.startsWith('docs/en/') ? 'en' : 'zh';
+            const meta = {
+                'og:type': 'article',
+                'og:site_name': 'Movara',
+                'og:title': pageData.title,
+                'og:description': pageData.description,
+                'og:url': new URL(pair[language], publicSite).href,
+                'og:image': new URL('scenes/hasselt.jpg', publicSite).href,
+            };
+            for (const [property, content] of Object.entries(meta)) {
+                tags.push(['meta', { property, content }]);
+            }
+            tags.push(['meta', { name: 'twitter:card', content: 'summary_large_image' }]);
+        }
+        return tags;
+    },
     srcDir: resolve(workspace, 'project/content'),
     outDir: resolve(workspace, 'dist'),
     cacheDir: resolve(workspace, 'cache'),
@@ -179,7 +209,7 @@ const config = defineConfig({
                 link('场景与道路规则', 'docs/zh/scene/README'),
                 ...development,
             ] },
-            { text: 'English', link: '/en/' },
+            link('Hasselt 预览版', 'docs/zh/scenes/hasselt'),
         ],
         sidebar: {
             '/docs/en/': enDocs,

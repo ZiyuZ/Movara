@@ -12,6 +12,8 @@ export type SceneGround = {
     markPiers?: boolean
     /** These road IDs have their deck, abutments and supports in the scene GLB. */
     customBridges?: string[]
+    /** All walkable surfaces, including indoor paths, are modelled in the scene. */
+    customSidewalks?: boolean
 }
 
 function validOpenings(input: unknown): input is Point[][] {
@@ -41,6 +43,7 @@ export function sceneGround(input: unknown): SceneGround | undefined {
             cuts: g.cuts,
             openings: validOpenings(g.openings) ? g.openings : undefined,
             markPiers: g.markPiers === true,
+            customSidewalks: g.customSidewalks === true,
             customBridges:
                 Array.isArray(g.customBridges) &&
                 g.customBridges.every((road) => typeof road === 'string' && road.length)

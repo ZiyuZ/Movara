@@ -20,6 +20,8 @@ import { ModelLibrary, type BikeFit } from './models'
 import { sidewalkHeight } from './sidewalkHeight'
 import type { NetworkView } from '@/generated'
 import { recorder } from '@/store/recorder'
+import { boardings } from '@/store/boarding'
+import { boardingPose } from './boarding'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { extend, useFrame, type ThreeEvent } from '@react-three/fiber'
 import { VehicleGeometry, WheelGeometry } from './VehicleGeometry'
@@ -206,7 +208,7 @@ class Actors {
     // Outside the model library's full-detail radius, retain selectable
     // silhouettes, lights and gait. Never draw thousands of distant wheels,
     // hands and faces in each shadow cascade.
-    far(e: EntitySnapshot, travel: number, blink: boolean, lowBeam: boolean) {
+    far(e: EntitySnapshot, travel: number, blink: boolean, lowBeam: boolean, livery?: Color) {
         const h = e.height
         if (e.kind === 'Pedestrian') {
             const phase = Math.sin(travel * 2 * Math.PI / (h * .79))
@@ -232,7 +234,7 @@ class Actors {
         if (!('Rectangle' in e.footprint)) return
         const {length:l,width:w}=e.footprint.Rectangle
         const bus=e.vehicle_body==='CityBus'
-        const paint = bus && !e.vehicle_model ? colors.transit : carColor(e)
+        const paint = livery ?? (bus && !e.vehicle_model ? colors.transit : carColor(e))
         const tall=bus || h>2
         const cabin=tall?l*.987:l*.64
         this.add('distant',dark,0,h*.2,0,l*.85,h*.39,w*.97)
@@ -264,12 +266,13 @@ class Actors {
         travel: number,
         steering: number,
         lowBeam: boolean,
+        livery?: Color,
     ) {
         const bus = e.vehicle_body === 'CityBus'
         const refuse = e.vehicle_body === 'GarbageTruck'
         const mixer = e.vehicle_body === 'Mixer'
         const heavy = refuse || mixer
-        const paint = bus ? colors.transit : heavy ? colors.cargo : colors.helmet
+        const paint = livery ?? (bus ? colors.transit : heavy ? colors.cargo : colors.helmet)
         const radius = heavy || bus ? 0.49 : 0.355
         const cab = bus ? l : 2.28
         const top = bus ? h : h * 0.8
@@ -351,13 +354,13 @@ class Actors {
             if (e.reverse_light) this.add('lamp', whiteLight, -0.5 * l, 0.82, z, 0.04, 0.07, 0.16)
         }
     }
-    car(e: EntitySnapshot, blink: boolean, travel: number, steering: number, lowBeam: boolean) {
+    car(e: EntitySnapshot, blink: boolean, travel: number, steering: number, lowBeam: boolean, livery?: Color) {
         if (!('Rectangle' in e.footprint)) return
         const { length: l, width: w } = e.footprint.Rectangle,
             h = e.height
         if (e.vehicle_body && h > 2)
-            return this.commercial(e, l, w, h, blink, travel, steering, lowBeam)
-        const paint = carColor(
+            return this.commercial(e, l, w, h, blink, travel, steering, lowBeam, livery)
+        const paint = livery ?? carColor(
             e,
             e.kind === 'EgoVehicle' ? useFleet.getState().paint : undefined,
         )
@@ -1088,8 +1091,10 @@ export function DynamicActors({
         }
         const { from, to, alpha } = sample
         const { entities, hazards, active_contacts } = to.snapshot
-        if (entities.length + hazards.length > requested.current) {
-            requested.current = 2 ** Math.ceil(Math.log2(entities.length + hazards.length))
+        const boarding = boardings(to)
+        const count = entities.length + (boarding?.length ?? 0)
+        if (count + hazards.length > requested.current) {
+            requested.current = 2 ** Math.ceil(Math.log2(count + hazards.length))
             setLimit(requested.current)
         }
         const selection = useUI.getState().entityId
@@ -1135,10 +1140,17 @@ export function DynamicActors({
         const previous = from.snapshot.entities
         let i = 0
         const root = actors.root
-        for (let k = 0; k < entities.length; k++) {
-            const e = entities[k]
+        for (let k = 0; k < count; k++) {
+            // Draw the same rig once, including the brief continuation inside
+            // the bus. Keep indices into the original frame and recorder intact.
+            const entry = k >= entities.length
+                ? boardingPose(boarding![k - entities.length], time)
+                : undefined
+            const e = entry?.actor ?? entities[k]
+            if (!entry && e.pickup?.boarding != null && boarding?.some(b => b.passenger.id === e.id))
+                continue
             while (i < previous.length && previous[i].id < e.id) i++
-            const a = previous[i]?.id === e.id ? previous[i] : e
+            const a = !entry && previous[i]?.id === e.id ? previous[i] : e
             const pose = interpolate(a, e, sample, center, root.position)
             const distance2 = root.position.distanceToSquared(camera.position)
             // A vehicle about to enter the view on a bend can share a template
@@ -1197,7 +1209,7 @@ export function DynamicActors({
                     e.footprint.Rectangle.width,
                 )
             }
-            const b = recorder.phase(to, k) ?? 0
+            const b = entry?.travel ?? recorder.phase(to, k) ?? 0
             const start = a === e ? b : (recorder.phase(from, i) ?? b)
             const travel = start + (b - start) * alpha
             const detailed =
@@ -1240,7 +1252,7 @@ export function DynamicActors({
             if (!detailed && !style && e.kind.endsWith('Vehicle') && models?.silhouette(e, root)) {
                 actors.distantLights(e, blink, lowBeam)
             } else if (!detailed && modelDistanceSq > 180 ** 2 && e.id !== focus) {
-                actors.far(e, travel, blink, lowBeam)
+                actors.far(e, travel, blink, lowBeam, models?.livery(e))
             } else if (style) {
                 actors.powered(e,style,travel,lowBeam,blink)
                 if (!detailed || models?.bikeFit(e.id)) actors.rider(e,travel,frames[style].fit)
@@ -1256,6 +1268,7 @@ export function DynamicActors({
                     travel,
                     a.steering_angle + (e.steering_angle - a.steering_angle) * alpha,
                     lowBeam,
+                    models?.livery(e),
                 )
             if ('Rectangle' in e.footprint && e.kind !== 'Cyclist' && distance2 < 60 ** 2) {
                 const { length, width } = e.footprint.Rectangle
@@ -1284,7 +1297,7 @@ export function DynamicActors({
             }
             const hit = hasContact(active_contacts, e.id)
             if (
-                afterCrash?.run !== to.run_id &&
+                !entry && afterCrash?.run !== to.run_id &&
                 (hit || (!tracked && (selection === e.id || e.kind === 'EgoVehicle')))
             ) {
                 const size = 'Circle' in e.footprint ? 0.72 : e.footprint.Rectangle.length * 0.64

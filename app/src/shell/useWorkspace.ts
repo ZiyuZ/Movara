@@ -1,3 +1,5 @@
+import { harborAvenue, linkedExample, samples, samplePath } from '@/lib/examples'
+import { hasTourViews, tourVehicle, type ExampleTour } from '@/lib/exampleTour'
 import { planTitle } from '@/i18n/planTitle'
 import type { squareFiles } from '@/lib/streetFiles'
 import { demo } from '@/wasm/transport'
@@ -22,12 +24,7 @@ import { sessionLink, useUI } from '@/store/uiStore'
 import { prepareRoute, type GuidedRun } from './driveGuide'
 import { destination, namedIndex } from './projectDestination'
 
-export const samples = [
-    { file: 'HarborAvenue', name: 'Harbor Avenue', subtitle: 'Urban grid' },
-    { file: 'RoadLab', name: 'Road Lab', subtitle: 'Lane transitions' },
-    { file: 'ConflictLab', name: 'Conflict Lab', subtitle: 'Safety experiments' },
-    { file: 'XinjiekouSquare', name: 'Xinjiekou Square', subtitle: 'Nanjing night drive' },
-]
+export { samples } from '@/lib/examples'
 export const roleName = {
     controller: 'Controller',
     observer: 'Observer',
@@ -189,12 +186,16 @@ export function useWorkspace() {
         staleTime: Infinity,
         structuralSharing: false,
     })
+    const [initial] = useState(() => demo ? linkedExample(new URLSearchParams(location.search)) : undefined)
     const [loadedSamples] = useState(
         () =>
             new Map<string, string>(
-                demo && projectId ? [['assets/maps/HarborAvenue.movara.json', projectId]] : [],
+                demo && projectId ? [[samplePath(initial ?? harborAvenue), projectId]] : [],
             ),
     )
+    const example = projectId
+        ? samples.find(item => loadedSamples.get(samplePath(item)) === projectId)
+        : undefined
     const [packaged] = useState(() => new Set<string>())
     const load = useMutation({
         mutationFn: api.loadProject,
@@ -218,10 +219,20 @@ export function useWorkspace() {
     // Use only known sample names and server-listed directories. A URL
     // must never be forwarded as a file path. Keep older sample links working.
     const checkedSample = useRef(false)
-    const [link, setLink] = useState<{ id: string; target: ReturnType<typeof destination> }>()
+    const [link, setLink] = useState<{ id: string; target: ReturnType<typeof destination> } | undefined>(
+        () => initial && projectId ? { id: projectId, target: destination(new URLSearchParams(location.search)) } : undefined,
+    )
     const target = link && link.id === projectId ? link.target : undefined
     const cameraIndex = target?.kind === 'view' ? namedIndex(active?.viewpoints, target.name) : -1
-    const openingView = active?.viewpoints?.[Math.max(0, cameraIndex)]
+    const openingView = target?.kind === 'route'
+        ? undefined
+        : active?.viewpoints?.[Math.max(0, cameraIndex)]
+    useEffect(() => {
+        if (target?.kind === 'view' && active && cameraIndex < 0) {
+            notify('warning', i18n.t('Viewpoint unavailable'))
+            setLink(undefined)
+        }
+    }, [active, cameraIndex, target])
     const { mutate: openSample } = load
     useEffect(() => {
         if (checkedSample.current || demo) return
@@ -232,21 +243,17 @@ export function useWorkspace() {
             checkedSample.current = true
             return
         }
-        const sample = !local && samples.find((s) => s.file === requested)
+        const sample = !local && linkedExample(params)
         if (!sample && folders.isPending) return
         checkedSample.current = true
         const path = sample
-            ? `assets/maps/${sample.file}.movara.json`
+            ? samplePath(sample)
             : folders.data?.find((item) => item.key === requested)?.path
         if (path) {
             const target = destination(params)
             openSample({ path }, {
                 onSuccess(data) {
                     if (!target) return
-                    if (target.kind === 'view' && namedIndex(data.viewpoints, target.name) < 0) {
-                        notify('warning', i18n.t('Viewpoint unavailable'))
-                        return
-                    }
                     setLink({ id: data.project_id, target })
                 },
             })
@@ -306,6 +313,37 @@ export function useWorkspace() {
     const opened = useRef<string | undefined>(undefined)
     const { isPending: starting, mutate: start } = create
     const [guide, setGuide] = useState<GuidedRun>()
+    const [presentation, present] = useState<{
+        tour: ExampleTour
+        runId: string
+        vehicle: number
+    }>()
+    const stopTour = useCallback(() => present(undefined), [])
+    const tour = example?.tour
+    const tourIndex = tour ? namedIndex(traffic.state?.plans.plans, tour.plan) : -1
+    const playTour = useCallback(() => {
+        if (!tour || !canGuide || tourIndex < 0 || !hasTourViews(tour, active?.viewpoints)) return false
+        // Keep the viewer's previous run intact. The clock stays at zero until
+        // the first 3D frame is ready, even on a cold network or a slow GPU.
+        start(
+            { plan_index: tourIndex, start_paused: true, wait_for_client: true, dt: 0.05 },
+            {
+                onSuccess(frame) {
+                    if (useUI.getState().sessionId !== frame.session_id) return
+                    const vehicle = tourVehicle(tour, frame.snapshot.entities)
+                    if (vehicle == null) {
+                        notify('warning', i18n.t('Tour interrupted'))
+                        return
+                    }
+                    present({ tour, runId: frame.run_id, vehicle })
+                },
+            },
+        )
+        return true
+    }, [tour, tourIndex, canGuide, active?.viewpoints, start])
+    useEffect(() => {
+        if (presentation && runId && presentation.runId !== runId) stopTour()
+    }, [presentation, runId, stopTour])
     const startRoute = useCallback((plan_index: number) => {
         const plan = traffic.state?.plans.plans[plan_index]
         if (!canGuide || !plan?.guide) return
@@ -346,6 +384,15 @@ export function useWorkspace() {
             return
         }
         if (!sessions.data || starting) return
+        if (target?.kind === 'tour' && tour) {
+            if (canGuide && !traffic.state && !traffic.error) return
+            setLink(undefined)
+            if (playTour()) {
+                opened.current = key
+                return
+            }
+            notify('warning', i18n.t('Tour interrupted'))
+        }
         if (target?.kind === 'route') {
             if (canGuide && !traffic.state && !traffic.error) return
             // Consume the link once, including invalid names. Later panel
@@ -380,6 +427,8 @@ export function useWorkspace() {
         starting,
         start,
         target,
+        tour,
+        playTour,
         canGuide,
         traffic.state,
         traffic.error,
@@ -399,9 +448,13 @@ export function useWorkspace() {
         choose: (choice: Edition, drive: boolean) => void
     }>()
     function sample(name: string, nextMode?: 'drive' | 'traffic' | 'road') {
+        const example = samples.find((item) => item.file === name)
+        if (!example) return
+        const path = samplePath(example)
         function open(target = nextMode) {
             if (target) useUI.getState().switchMode(target)
-            openPath(`assets/maps/${name}.movara.json`)
+            else if (example?.tour) useUI.getState().switchMode('simulate')
+            openPath(path)
         }
         navigate(() => {
             if (!demo || name !== 'XinjiekouSquare') return open()
@@ -457,6 +510,10 @@ export function useWorkspace() {
         },
         sample,
         edition,
+        example,
+        playTour: tour && canGuide && tourIndex >= 0 ? playTour : undefined,
+        presentation,
+        stopTour,
         chooseScene,
         cancelScene: () => choose(undefined),
         folders: folders.data ?? [],

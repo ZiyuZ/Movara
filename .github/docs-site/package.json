@@ -3,10 +3,13 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "docs:build": "bun prepare.mjs && bun --bun run vitepress build && bun anchors.mjs"
+    "docs:build": "bun test ./languages.test.mjs && bun prepare.mjs && bun --bun run vitepress build && bun anchors.mjs && bun standalone.mjs"
   },
   "devDependencies": {
+    "@vitejs/plugin-vue": "5.2.4",
     "@vueuse/core": "12.8.2",
-    "vitepress": "1.6.4"
+    "vite": "5.4.21",
+    "vitepress": "1.6.4",
+    "vue": "3.5.44"
   }
 }

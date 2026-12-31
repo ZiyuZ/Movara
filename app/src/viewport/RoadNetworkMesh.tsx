@@ -16,7 +16,7 @@ import { useRef, useEffect, useMemo, useState } from 'react'
 import { extend, useFrame } from '@react-three/fiber'
 import { DoubleSide, type Vector3, Color, MathUtils } from 'three'
 import type { NetworkView } from '@/generated'
-import type { surfaces } from './surfaces'
+import { streetPaving, type surfaces } from './surfaces'
 import type { StreetVisibility } from './streetVisibility'
 import { StreetGeometry } from './StreetGeometry'
 
@@ -58,13 +58,15 @@ export function RoadNetworkMesh({
     layers,
     land,
     ground,
+    country,
     aerial,
     scans,
     reflections,
-}: MapProps & Layers & { views: StreetVisibility; ground?: SceneGround; aerial?: ProjectMap; land?: SiteTexture; scans?: Scans; reflections?: WetLights }) {
+}: MapProps & Layers & { views: StreetVisibility; ground?: SceneGround; country?: string; aerial?: ProjectMap; land?: SiteTexture; scans?: Scans; reflections?: WetLights }) {
     const overview = useGroundImage(aerial, center)
-    const batches = useMemo(() => layers.map(({ positions, colors, paving }, i) =>
-        i === 0 ? { positions, colors, paving } : { positions, colors }), [layers])
+    const batches = useMemo(() => layers.map((layer, i) =>
+        i === 0 ? streetPaving(layer, ground?.customSidewalks)
+            : { positions: layer.positions, colors: layer.colors }), [layers, ground?.customSidewalks])
     const plane = useMemo(() => groundPlane(center, ground), [center, ground])
     const daylight = useMemo(() => (ground?.tint ? new Color(ground.tint) : day), [ground?.tint])
     useEffect(() => () => plane.dispose(), [plane])
@@ -164,6 +166,7 @@ export function RoadNetworkMesh({
                 key={land?.illumination.uuid}
                 view={view}
                 center={center}
+                country={country}
                 street
                 radiance={radiance}
                 darkness={darkness}

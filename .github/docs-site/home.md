@@ -27,6 +27,13 @@ slides:
   - image: night
     alt: 夜间驶近斑马线，右侧有一名骑行者
 enlarge: 放大
+scene:
+  title: Hasselt · Dusartplein
+  status: 预览版
+  text: 在比利时的市中心公交站，跟随 20a 路靠站、上下客，再驶入 N702。
+  action: 探索场景
+  link: /docs/zh/scenes/hasselt.html
+  alt: 从小环线望向广场中央的公交站台
 guides:
   - title: 设计道路与路口
     text: 在地图上画出十字路口或环岛，设置车道、标线和转向规则。

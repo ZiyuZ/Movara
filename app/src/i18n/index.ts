@@ -9,7 +9,7 @@ i18n.on('languageChanged', (language) => {
 })
 void i18n.use(initReactI18next).init({
     resources: { en: { translation: en }, zh: { translation: zh } },
-    lng: currentLanguage(),
+    lng: currentLanguage(true),
     fallbackLng: 'en',
     keySeparator: false,
     nsSeparator: false,

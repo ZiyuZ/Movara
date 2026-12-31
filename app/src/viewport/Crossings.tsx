@@ -66,14 +66,18 @@ export function walkColor(l: ReturnType<typeof crossingLamps>[number], snap?: Li
 }
 // Integrate each pixel's footprint along the strip, converging to mean coverage at distance.
 const Basic = extend(MeshBasicNodeMaterial)
-// GB 5768.3-2009 §4.9.3. Use a 40 cm stripe and 60 cm clear interval.
-const v = attribute('station', 'float').sub(0.30)
-const w = fwidth(v).max(0.001)
-const integral = (x: typeof v) => x.floor().mul(0.4).add(x.fract().min(0.4))
-const coverage = integral(v.add(w.mul(0.5)))
-    .sub(integral(v.sub(w.mul(0.5))))
-    .div(w)
-    .saturate()
+function stripeCoverage(width: number) {
+    const v = attribute('station', 'float').sub((1 - width) / 2)
+    const w = fwidth(v).max(0.001)
+    const integral = (x: typeof v) => x.floor().mul(width).add(x.fract().min(width))
+    return integral(v.add(w.mul(0.5)))
+        .sub(integral(v.sub(w.mul(0.5))))
+        .div(w)
+        .saturate()
+}
+// One metre pitch. GB 5768.3-2009 §4.9.3 and AWV MOW 2019/2 §3.1.
+const coverage = stripeCoverage(0.4)
+const belgianCoverage = stripeCoverage(0.5)
 const ink = vec3(0.63, 0.67, 0.71)
 const worn = ink.mul(wornInk())
 const red = new Color('#ff3747').multiplyScalar(2),
@@ -83,6 +87,7 @@ export function Crossings({
     view,
     center,
     street,
+    country,
     radiance,
     darkness,
 }: {
@@ -91,6 +96,7 @@ export function Crossings({
     view: NetworkView
     center: Vector3
     street: boolean
+    country?: string
 }) {
     const paint = useMemo(
         () => (radiance && darkness ? worn.mul(radiance.add(darkness.mul(-0.83).add(1))) : worn),
@@ -143,9 +149,9 @@ export function Crossings({
                     <bufferAttribute attach="attributes-station" args={[station, 1]} />
                 </bufferGeometry>
                 <Basic
-                    key={Number(street)}
+                    key={Number(street) + (country ?? '')}
                     colorNode={street ? paint : ink}
-                    opacityNode={coverage}
+                    opacityNode={country === 'BE' ? belgianCoverage : coverage}
                     side={DoubleSide}
                     transparent
                     depthWrite={false}

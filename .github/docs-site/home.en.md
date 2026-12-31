@@ -24,6 +24,13 @@ slides:
   - image: night
     alt: Approaching a crosswalk at night with a cyclist on the right
 enlarge: Enlarge
+scene:
+  title: Hasselt · Dusartplein
+  status: Preview
+  text: Follow bus 20a into the centre of Hasselt, Belgium. Watch passengers board before the bus pulls out onto the N702.
+  action: Explore the scene
+  link: /docs/en/scenes/hasselt.html
+  alt: Two buses at the island platform seen from Hasselt’s inner ring road
 guides:
   - title: Design a junction
     text: Draw a four-way intersection or a roundabout. Set the lanes, markings and permitted turns.

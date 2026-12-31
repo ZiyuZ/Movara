@@ -32,6 +32,7 @@ import {
     AnimationClip,
     AnimationMixer,
     Box3,
+    Color,
     Group,
     InstancedMesh,
     LoadingManager,
@@ -66,6 +67,7 @@ export type BikeFit = {
 }
 type Template = {
     scene: Group
+    livery?: Color
     size: Vector3
     offset: Vector3
     angle: number
@@ -273,7 +275,13 @@ async function prepare(
     if (kind !== 'two_wheelers') {
         const shadow = model?.version === 1 && path.startsWith('assets/vehicles/')
             ? vehicleShadow(scene) : undefined
-        return { scene, size, offset, angle, clips, fixtures, materials, shadow }
+        // A project can replace a stock GLB with a local livery. Retain its
+        // dominant colour when the detailed mesh is outside the draw budget.
+        const livery =
+            model?.version === 1 && typeof model.livery === 'string' && /^#[0-9a-f]{6}$/i.test(model.livery)
+                ? new Color(model.livery)
+                : undefined
+        return { scene, size, offset, angle, clips, fixtures, materials, shadow, livery }
     }
     const seat = anchor('Seat'),
         hand = anchor('HandlerRightSocket'),
@@ -1081,6 +1089,10 @@ export class ModelLibrary {
         this.group.remove(item.root)
         this.instances.delete(id)
         this.dormant.delete(id)
+    }
+    livery(e: EntitySnapshot) {
+        if (!e.vehicle_model) return
+        return this.templates.get(vehiclePath(e))?.livery
     }
     silhouette(e: EntitySnapshot, pose: Object3D) {
         if (!this.fleet || !this.available.vehicles.length) return false

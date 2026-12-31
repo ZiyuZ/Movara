@@ -354,10 +354,11 @@ class Batch {
             )
         }
     }
-    arrays() {
+    arrays(roadVertices = this.positions.length / 3) {
         if (!this.isPaint)
             while (this.paving.length < this.positions.length) this.paving.push(0, 0, 0)
         return {
+            roadVertices,
             paving: new Float32Array(this.paving),
             positions: new Float32Array(this.positions),
             colors: new Float32Array(this.colors),
@@ -413,7 +414,6 @@ export function surfaces(view: NetworkView, center: Vector3) {
         const [a, b] = compactStrip(s.inner_boundary, s.outer_boundary)
         ground.strip(a, b, materials[s.kind] ?? asphalt)
     }
-    sidewalkStrips(view, (a, b) => ground.walk(a, b))
     for (const patch of junctionPatches(view.road_surfaces)) ground.polygon(patch, asphalt)
     for (const corners of Object.values(view.junction_corners ?? {})) {
         ground.polygon(
@@ -452,5 +452,20 @@ export function surfaces(view: NetworkView, center: Vector3) {
         markings.marking(m, inside ? -Math.sign(m.key.lane_id) * (m.width || 0.15) * 0.55 : 0)
     }
     for (const m of view.pavement_marks) markings.symbol(m)
-    return [ground.arrays(), markings.arrays()]
+    // Keep authored pedestrian links on the map. In 3D a station floor or
+    // plaza mesh can replace this suffix without rebuilding the road mesh.
+    const roadVertices = ground.positions.length / 3
+    sidewalkStrips(view, (a, b) => ground.walk(a, b))
+    return [ground.arrays(roadVertices), markings.arrays()]
+}
+
+export function streetPaving(layer: ReturnType<typeof surfaces>[number], customSidewalks?: boolean) {
+    const { positions, colors, widths, paving, roadVertices } = layer
+    if (!customSidewalks) return { positions, colors, widths, paving }
+    return {
+        positions: positions.subarray(0, 3 * roadVertices),
+        colors: colors.subarray(0, 3 * roadVertices),
+        widths: widths.subarray(0, 2 * roadVertices),
+        paving: paving.subarray(0, 3 * roadVertices),
+    }
 }

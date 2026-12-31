@@ -78,12 +78,86 @@ class RouteRules:
         return line, self.speed
 
 
+@dataclass(frozen=True)
+class SignalGate:
+    """Match the controller to the individual approach head shown in the viewport."""
+
+    junction: int
+    group: str
+    approach: str | None
+    left_only: bool
+    lane: dict
+
+    @classmethod
+    def from_head(cls, signal, leg):
+        axis = 'east_west' if signal['signal_group'] == 'EastWest' else 'north_south'
+        return cls(
+            signal['junction_id'], axis, signal.get('approach'), leg['left_turn_only'], leg['key']
+        )
+
+    def color(self, signal):
+        scheme = signal['phasing_scheme']
+        stage = signal.get('stage_index')
+        if stage is not None:
+            held = signal['timing']['stages'][stage].get('held_lanes', [])
+            if any(
+                lane_name(k) == lane_name(self.lane)
+                and bool(k.get('opposite')) == bool(self.lane.get('opposite'))
+                for k in held
+            ):
+                return 'Red'
+        if self.approach and scheme in ('Custom', 'SplitApproach'):
+            if self.left_only:
+                index = ('North', 'South', 'East', 'West').index(self.approach)
+                return signal['approach_left'][index]
+            return signal[self.approach.lower() + '_approach']
+        # A dedicated turn lane can have a permissive green in a two-phase program.
+        return signal[self.group + ('_left' if self.left_only and scheme == 'ProtectedLeft' else '')]
+
+
+@dataclass(frozen=True)
+class ClearingMovement:
+    """A previous green can leave a queue on a crossing or merging connector."""
+
+    signal: SignalGate
+    line: sh.LineString
+    end: float
+
+    @classmethod
+    def along(cls, route, line, signal):
+        # Use the receiving edge of the common pavement. Ignore movements
+        # which never enter our lane even when their green ends at the same time.
+        overlap = line.intersection(route.buffer(2.6, cap_style='flat'))
+        if overlap.is_empty:
+            return None
+        at = sh.line_locate_point(line, sh.points(sh.get_coordinates(overlap)))
+        return cls(signal, line, float(np.max(at)))
+
+    def occupied(self, actor):
+        box = actor['footprint'].get('Rectangle')
+        if not box:
+            return False
+        p = sh.Point(xy(actor['pose']['position']))
+        if self.line.distance(p) > 1.38:
+            return False
+        at = self.line.project(p)
+        # Neither a stopped vehicle behind the entry line nor one which
+        # has already cleared the connector still owns the crossing.
+        if at < 0.05 or at >= self.line.length - 0.01 or at - box['length'] / 2 > self.end:
+            return False
+        a = self.line.interpolate(max(0, at - 1))
+        b = self.line.interpolate(at + 1)
+        return cos(actor['pose']['yaw'] - atan2(b.y - a.y, b.x - a.x)) > 0.87
+
+
 class LaneRoute:
     """Assemble approach, turning and receiving lanes in travel order."""
 
     def __init__(self, view, route, stops, rules):
         lanes = {}
         lights = {}
+        junctions = {}
+        self.crossing_movements = {}
         for signal in view['signals']:
             if signal['dynamic']:
                 for leg in signal['approach_lanes']:
@@ -94,6 +168,11 @@ class LaneRoute:
             k = seg['key']
             name = k['road_id'] if seg['is_junction_lane'] else lane_name(k)
             lanes[name] = travel_line(seg)
+            if seg['is_junction_lane']:
+                incoming = name.partition('>')[0]
+                if incoming in lights:
+                    head = SignalGate.from_head(*lights[incoming])
+                    junctions.setdefault(head.junction, []).append((head, lanes[name]))
         self.gates = []
         self.indicators = []
         self.merges = []
@@ -166,16 +245,16 @@ class LaneRoute:
             line, speed = rules.section(axis, lane, line, length, self.zones, index == len(turns) - 1)
             if index < len(turns) - 1 and previous in lights:
                 s, leg = lights[previous]
-                group = 'east_west' if s['signal_group'] == 'EastWest' else 'north_south'
-                if leg['left_turn_only']:
-                    group += '_left'
-                margin = rules.margin
-                self.gates.append(
-                    (
-                        length + line.project(sh.Point(xy(leg['position']))) - margin,
-                        (s['junction_id'], group),
-                    )
-                )
+                light = SignalGate.from_head(s, leg)
+                gate = length + line.project(sh.Point(xy(leg['position']))) - rules.margin
+                self.gates.append((gate, light))
+                connector = lanes.get(previous + '>' + turns[index + 1].split('/')[0])
+                if connector is not None:
+                    self.crossing_movements[gate] = [
+                        conflict
+                        for head, other in junctions.get(light.junction, [])
+                        if head != light and (conflict := ClearingMovement.along(connector, other, head))
+                    ]
             append(line, speed)
             if index == 0:
                 self.entry = line
@@ -185,7 +264,7 @@ class LaneRoute:
             if p.distance(self.line) >= 0.8:
                 raise ValueError(f'Stop {x},{y} is {p.distance(self.line):.2f} m from route')
             self.gates.append((self.line.project(p), t))
-        self.gates.sort()
+        self.gates.sort(key=lambda item: item[0])
         # Restrict nearest-point projection to a moving window so a second
         # visit to the start street cannot accidentally skip the circuit.
         self.samples = np.linspace(0, self.line.length, int(self.line.length * 1.4) + 2)
@@ -217,6 +296,24 @@ class ControlledPath(LaneRoute):
                     a, b = np.searchsorted(self.samples, [gate, end])
                     self.left_turns[gate] = a, b
                     break
+
+    def clearing(self, gate, signal, z, actors):
+        """Wait for vehicles already inside when conflicting greens end.
+
+        Crawling vehicles may come to a complete stop behind another turn
+        and then restart. A constant velocity projection misses that case.
+        """
+        for movement in self.crossing_movements.get(gate, ()):
+            if movement.signal.color(signal) == 'Green':
+                continue
+            for e in actors:
+                if (
+                    e['id'] != self.entity and e['kind'].endswith('Vehicle')
+                    and abs(e['pose']['position']['z'] - z) <= 3
+                    and movement.occupied(e)
+                ):
+                    return True
+        return False
 
     def oncoming(self, gate, z, actors):
         """Wait for a gap before committing to a permissive left turn."""
@@ -577,7 +674,10 @@ class Driver:
         while True:
             message = loads(self.ws.recv(timeout=30))
             if message['type'] in ('Faulted', 'Error'):
-                raise RuntimeError(str(message)[:300])
+                # The snapshot can be hundreds of kB. Report the cause even
+                # when it is serialized after the entire frame.
+                reason = message.get('reason') or message.get('message') or str(message)[:300]
+                raise RuntimeError(f"{message['type']} at tick {message.get('tick')}: {reason}")
             if message.get('request_id') == tag:
                 self.frame = message
                 return message['snapshot']
@@ -729,13 +829,12 @@ def follow(driver, path, trip, verbose=False, service=Service()):
                         pause = None
                         dwells += 1
             else:
-                jid, group = event
-                signal = next(a for a in snapshot['junction_signals'] if a['junction_id'] == jid)
-                # A geometrically left-only lane can still have a permissive
-                # left on a two-phase junction. Unused protected lamps stay red.
-                if signal['phasing_scheme'] == 'TwoPhase':
-                    group = group.removesuffix('_left')
-                wait = signal[group] != 'Green'
+                signal = next(
+                    a for a in snapshot['junction_signals'] if a['junction_id'] == event.junction
+                )
+                wait = event.color(signal) != 'Green'
+                if not wait and gap <= max(22, speed * 2.5):
+                    wait = path.clearing(gate, signal, e['pose']['position']['z'], snapshot['entities'])
                 if not wait and signal['phasing_scheme'] == 'TwoPhase' and gap <= 22:
                     wait = path.oncoming(gate, e['pose']['position']['z'], snapshot['entities'])
                 if not wait and gap <= max(4, speed * 0.96):

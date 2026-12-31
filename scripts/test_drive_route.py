@@ -3,7 +3,40 @@
 import unittest
 from math import cos, pi, sin
 
-from drive_route import ControlledPath, RouteRules
+import shapely as sh
+
+from drive_route import ClearingMovement, ControlledPath, RouteRules, SignalGate
+
+
+class StageTests(unittest.TestCase):
+    def setUp(self):
+        self.key = {"road_id": "ring", "lane_id": -1}
+        self.through = SignalGate(4, "north_south", "South", False, self.key)
+        self.left = SignalGate(4, "north_south", "South", True, self.key)
+        self.signal = dict(
+            phasing_scheme="Custom", stage_index=0, timing={"stages": [{"held_lanes": []}]},
+            north_south="Red", north_south_left="Yellow", north_approach="Red",
+            south_approach="Green", approach_left=["Green", "Red", "Red", "Red"],
+        )
+
+    def test_directional_programs_select_the_approach(self):
+        for scheme in ("Custom", "SplitApproach"):
+            self.signal["phasing_scheme"] = scheme
+            self.assertEqual(self.through.color(self.signal), "Green")
+            self.assertEqual(self.left.color(self.signal), "Red")
+
+    def test_held_lanes_apply_only_to_the_matching_direction_and_section(self):
+        stage = self.signal["timing"]["stages"][0]
+        stage["held_lanes"] = [dict(self.key, opposite=True), dict(self.key, section_index=1)]
+        self.assertEqual(self.through.color(self.signal), "Green")
+        stage["held_lanes"].append(dict(self.key, section_index=0))
+        self.assertEqual(self.through.color(self.signal), "Red")
+
+    def test_axis_programs_distinguish_protected_and_permissive_left(self):
+        self.signal.update(phasing_scheme="TwoPhase", north_south="Green", stage_index=None)
+        self.assertEqual(self.left.color(self.signal), "Green")
+        self.signal.update(phasing_scheme="ProtectedLeft")
+        self.assertEqual(self.left.color(self.signal), "Yellow")
 
 
 def bus(points):
@@ -29,6 +62,38 @@ def van(x, y, z=0, yaw=0, speed=4.167):
         "linear_velocity": {"x": cos(yaw) * speed, "y": sin(yaw) * speed},
         "footprint": {"Rectangle": {"length": 5.22, "width": 1.88}},
     }
+
+
+class ClearanceTests(unittest.TestCase):
+    def setUp(self):
+        self.path = bus([(0, 0), (24, 0)])
+        self.road = sh.LineString([(0, 0), (24, 0)])
+        self.light = SignalGate(7, 'north_south', 'South', False, {'road_id': '2', 'lane_id': -1})
+        self.path.crossing_movements[0] = [
+            ClearingMovement.along(self.road, sh.LineString([(12, -18), (12, 18)]), self.light)
+        ]
+        self.program = dict(phasing_scheme='Custom', south_approach='Red')
+
+    def held(self, actor):
+        return self.path.clearing(0, self.program, 0, [actor])
+
+    def test_wait_for_a_stalled_vehicle_already_across_the_stop_line(self):
+        self.assertTrue(self.held(van(12, -11, yaw=pi / 2, speed=0)))
+        self.assertTrue(self.held(van(12, 4, yaw=pi / 2)))
+        self.assertFalse(self.held(van(12, 6, yaw=pi / 2)))
+
+    def test_ignore_a_waiting_approach_or_another_level(self):
+        self.assertFalse(self.held(van(12, -19, yaw=pi / 2, speed=0)))
+        self.assertFalse(self.held(van(12, -8, z=6, yaw=pi / 2)))
+        self.assertFalse(self.held(van(12, 0, yaw=0)))
+
+    def test_same_green_has_its_own_yield_rules(self):
+        self.program['south_approach'] = 'Green'
+        self.assertFalse(self.held(van(12, -9, yaw=pi / 2)))
+
+    def test_no_conflict_on_parallel_connector(self):
+        parallel = sh.LineString([(0, 3.3), (24, 3.3)])
+        self.assertIsNone(ClearingMovement.along(self.road, parallel, self.light))
 
 
 class MergingTests(unittest.TestCase):

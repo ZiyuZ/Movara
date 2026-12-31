@@ -50,11 +50,15 @@ export function staticInstances(root: Object3D) {
             near.layers.set(mainOnly)
             near.castShadow = false
         }
-        const far = near.clone(false)
-        near.parent!.add(far)
-        far.name = near.name + ' (distant)'
-        far.castShadow = false
-        far.count = 0
+        // Only casters need a shadow-free copy. Detail meshes and unlit
+        // parts already render in one pass, even when the camera is far.
+        const far = near.castShadow ? near.clone(false) : undefined
+        if (far) {
+            near.parent!.add(far)
+            far.name = near.name + ' (distant)'
+            far.castShadow = false
+            far.count = 0
+        }
         const original = near.instanceMatrix.array.slice()
         const node = owner(near)
         const spec = parkedSpec(node.userData.movaraParked)
@@ -128,7 +132,7 @@ export function staticInstances(root: Object3D) {
                         ? views.inFront(sphere.center, sphere.radius + 2) &&
                           views.detail(sphere, feature, assignment[i] > 0)
                         : views.sees(sphere.center, sphere.radius + (caster ? pad : 6)))
-                const target = visible ? (caster ? 1 : 2) : 0
+                const target = visible ? (caster || !far ? 1 : 2) : 0
                 if (assignment[i] !== target) {
                     assignment[i] = target
                     changed = true
@@ -140,11 +144,11 @@ export function staticInstances(root: Object3D) {
             for (let i = 0; i < assignment.length; i++) {
                 if (!assignment[i]) continue
                 const row = original.subarray(i * 16, i * 16 + 16)
-                if (assignment[i] === 1) near.instanceMatrix.array.set(row, n++ * 16)
-                else far.instanceMatrix.array.set(row, f++ * 16)
+                if (assignment[i] === 2 && far) far.instanceMatrix.array.set(row, f++ * 16)
+                else near.instanceMatrix.array.set(row, n++ * 16)
             }
             upload(near, n)
-            upload(far, f)
+            if (far) upload(far, f)
         }
     }
 }

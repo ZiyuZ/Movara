@@ -115,6 +115,8 @@ arrow.closePath()
 function equipment(props: MapProps, fixtures: Fixture[], overrides: Map<number, JunctionTiming>, style?: SignalStyle, detailed = true) {
     const equipped = (id?: number) => (id != null ? overrides.get(id)?.countdown : undefined) ?? style?.countdowns
     const poles: Instance[] = [],
+        yellow: Instance[] = [],
+        black: Instance[] = [],
         boxes: Instance[] = [],
         visors: Instance[] = [],
         lenses: Instance[] = [],
@@ -154,7 +156,20 @@ function equipment(props: MapProps, fixtures: Fixture[], overrides: Map<number, 
         part.updateMatrix()
         list.push({ id: owner, matrix: root.matrix.clone().multiply(part.matrix), light })
     }
-    function pole(h: number, d: number) {
+    function pole(h: number, d: number, signal = true) {
+        // Belgian signal poles have a yellow foot and alternating sleeves.
+        // Keep signs and overhead gantries on unpainted steel. The surveyed
+        // position, collision volume and live signal state remain shared.
+        if (style?.country === 'BE' && signal && h <= 4) {
+            add(yellow, 0, h / 2, 0, d, h, d)
+            add(yellow, 0, 0.48, 0, d * 1.4, 0.96, d * 1.4)
+            add(black, 0, 0.075, 0, d * 1.62, 0.15, d * 1.62)
+            add(black, 0, 0.98, 0, d * 1.49, 0.085, d * 1.49)
+            for (let base = 1.18; base + 0.17 <= h; base += 0.35) {
+                add(black, 0, base + 0.085, 0, d + 0.005, 0.17, d + 0.005)
+            }
+            return
+        }
         add(poles, 0, h / 2, 0, d, h, d)
         add(poles, 0, 0.065, 0, d * 2.45, 0.13, d * 2.45)
         add(poles, 0, 0.18, 0, d * 1.52, 0.15, d * 1.52)
@@ -250,7 +265,7 @@ function equipment(props: MapProps, fixtures: Fixture[], overrides: Map<number, 
             trays.set(sides, plate)
             const artwork = signs.get(key) ?? { face, items: [] }
             signs.set(key, artwork)
-            pole(height + 0.2, signMount.postDiameter)
+            pole(height + 0.2, signMount.postDiameter, false)
             for (const dy of [-0.15, 0.15]) {
                 add(panels, 0, height + dy, signMount.bracketCenter, 0.44, 0.054, signMount.bracketDepth)
             }
@@ -410,7 +425,7 @@ function equipment(props: MapProps, fixtures: Fixture[], overrides: Map<number, 
             add(boxes, 0, y + 0.192, 0.242, 0.423, 0.02, 0.14)
         }
     }
-    return { poles, boxes, visors, lenses, trays, signs, wait, walk, cycle, leds, turns, panels, rims }
+    return { poles, yellow, black, boxes, visors, lenses, trays, signs, wait, walk, cycle, leds, turns, panels, rims }
 }
 
 export function TrafficSignals(props: MapProps & { style?: SignalStyle; detailed: boolean }) {
@@ -444,6 +459,16 @@ export function TrafficSignals(props: MapProps & { style?: SignalStyle; detailed
                 <cylinderGeometry args={[0.5, 0.5, 1, 12]} />
                 <meshStandardMaterial color="#acb5ba" metalness={0.48} roughness={0.52} />
             </Batch>
+            {(['yellow', 'black'] as const).map((finish) => (
+                <Batch key={finish} name={finish + ' signal poles'} items={parts[finish]}>
+                    <cylinderGeometry args={[0.5, 0.5, 1, 12]} />
+                    <meshStandardMaterial
+                        color={finish === 'yellow' ? '#f6bd22' : '#1c2021'}
+                        metalness={0.15}
+                        roughness={0.55}
+                    />
+                </Batch>
+            ))}
             <Batch name="signal surrounds" items={parts.panels}>
                 <boxGeometry />
                 <meshStandardMaterial color="#d3d9dc" metalness={0.35} roughness={0.5} />

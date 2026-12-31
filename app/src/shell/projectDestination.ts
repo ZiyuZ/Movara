@@ -3,6 +3,9 @@
 export function destination(params: URLSearchParams) {
     const views = params.getAll('view')
     const routes = params.getAll('route')
+    const tours = params.getAll('tour')
+    if (!views.length && !routes.length && tours.length === 1 && tours[0] === '1')
+        return { kind: 'tour' } as const
     if (views.length + routes.length !== 1) return
     const name = views[0] ?? routes[0]
     if (!name) return

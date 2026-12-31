@@ -168,7 +168,7 @@ export function Palette({ data }: { data: WorkspaceData }) {
                     {samples.map((s) => (
                         <CommandItem key={s.file} onSelect={run(() => data.sample(s.file))}>
                             <Map />
-                            {t('Load')} {s.name}
+                            {t('Load')} {t(s.name)}
                         </CommandItem>
                     ))}
                 </CommandGroup>

@@ -91,6 +91,14 @@ useSwipe(gallery, {
         <figcaption v-if="slide.caption">{{ slide.caption }}</figcaption>
       </figure>
     </section>
+    <a class="home-scene" :href="withBase(page.scene.link)">
+      <img :src="withBase('/scenes/hasselt.jpg')" width="1200" height="630" :alt="page.scene.alt">
+      <div>
+        <h2>{{ page.scene.title }} <span>{{ page.scene.status }}</span></h2>
+        <p>{{ page.scene.text }}</p>
+      </div>
+      <strong>{{ page.scene.action }} <span aria-hidden="true">→</span></strong>
+    </a>
     <section class="home-guides" :aria-label="page.guide">
       <article v-for="guide in page.guides" :key="guide.image">
         <button class="home-shot" :aria-label="page.enlarge + ' ' + guide.alt">

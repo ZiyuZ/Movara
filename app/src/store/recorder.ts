@@ -1,4 +1,5 @@
 import type { Frame, DomainEvent, ContactImpact } from '@/generated'
+import { recordBoarding } from './boarding'
 import { useUI } from './uiStore'
 
 // All consumers use the same presentation time, including the exact endpoints
@@ -95,6 +96,7 @@ function motionPhases(frame: Frame, prev?: Frame) {
             phase = old[j] + (backwards ? -d : d)
         }
         values[i] = phase
+        if (e.pickup?.boarding != null || e.boarded != null) recordBoarding(frame, prev, e, phase)
     })
     phases.set(frame, values)
 }

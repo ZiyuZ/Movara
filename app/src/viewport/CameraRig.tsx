@@ -235,7 +235,14 @@ export function CameraRig({
                     state.following && state.actor === actor && state.run === sample.to.run_id
                 if (state.relative) state.startTarget.sub(point)
                 state.interval = 1 / 60
-                const cut = state.run !== '' && state.run !== sample.to.run_id
+                // A route may start hundreds of metres from an authored
+                // pedestrian camera. Flying there at street height crosses
+                // buildings. Start at the subject and ease local changes only.
+                const cut =
+                    (state.run !== '' && state.run !== sample.to.run_id) ||
+                    (!state.following &&
+                        ((sample.to.paused && !sample.to.tick) ||
+                            state.startTarget.distanceTo(point) > state.startOrbit.radius * 3))
                 state.transition = cut || reduceMotion.matches ? 1 : 0
                 state.actor = actor
                 state.hood = hood

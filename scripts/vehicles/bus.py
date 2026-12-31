@@ -188,6 +188,12 @@ def build(route='城 市 公 交', *, detail=False):
     m.texture('Route', label(route, '101519', 'eebb68', 84), emission=0.77)
     m.texture('Boarding', label('上 车   ▶', '195443', 'ffffff', 71))
     m.texture('Alighting', label('下 车   ◀', '8b3e31', 'ffffff', 71))
+    body(m)
+    m.export()
+
+
+def body(m):
+    """Share the A10 shell, door rig, lighting and interior across liveries."""
     axles = (3.015, -2.685)
     m.box('Gasket', (0, 0.245, 0), (10.28, 0.129, 1.98))
     m.box('Satin', (0, 0.329, 0), (10.29, 0.054, 1.974))
@@ -229,9 +235,8 @@ def build(route='城 市 公 交', *, detail=False):
     m.box('Cabin', (4.805, 1.18, -0.662), (0.411, 0.211, 0.965))
     chair(m, 4.158, 1.042, -0.712)
     driver(m, 4.191, 1.671, -0.712)
-    if detail:
+    if m.detail:
         from closeup import transit
 
         transit(m)
     wheels(m, axles, 0.481, count=10, truck=True)
-    m.export()

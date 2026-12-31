@@ -287,9 +287,9 @@ class Model:
                     coords = np.broadcast_to((u[name], 0.5), (len(pos), 2))
                     group[trim].append((pos, norms, faces, coords))
 
-    def export(self):
+    def export(self, root=OUT, *, livery=None):
         self.pack_trim()
-        folder = OUT / 'detail' if self.detail else OUT
+        folder = root / 'detail' if self.detail else root
         folder.mkdir(parents=True, exist_ok=True)
         data = bytearray()
         info = {
@@ -306,6 +306,7 @@ class Model:
                             'width': self.size[1],
                             'height': self.size[2],
                             'wheelbase': self.size[3],
+                            **({'livery': livery} if livery else {}),
                         }
                     },
                 }

@@ -1,3 +1,4 @@
+import { planTitle } from '@/i18n/planTitle'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
@@ -61,7 +62,7 @@ export function DrivingRoutes({ data }: { data: WorkspaceData }) {
                                 key={name}
                                 onSelect={() => data.startRoute(plan_index)}
                             >
-                                <span>{name}</span>
+                                <span>{planTitle(name)}</span>
                                 <span className="ml-auto pl-5 text-xs tabular-nums text-muted-foreground">
                                     {distance(prepareRoute(guide).length)}
                                 </span>
@@ -124,7 +125,7 @@ export function Directions({ run, view }: { run: GuidedRun; view: NetworkView })
                               : distance((cue?.at_m ?? route.length) - progress)}
                     </strong>
                     <span className="block text-xs my-0.5">
-                        {done || off ? run.name : (cue?.label ?? run.name)}
+                        {planTitle(done || off ? run.name : (cue?.label ?? run.name))}
                     </span>
                 </span>
                 {compact ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
@@ -146,7 +147,7 @@ export function Directions({ run, view }: { run: GuidedRun; view: NetworkView })
                     )}
                     <div className="text-xs flex items-center gap-2 justify-between px-2.5 py-1.5">
                         <span className="truncate">
-                            {starting ? t('Take over below') : run.name}
+                            {starting ? t('Take over below') : planTitle(run.name)}
                         </span>
                         <span className="shrink-0 tabular-nums">
                             {distance(route.length - progress)}

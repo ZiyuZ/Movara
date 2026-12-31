@@ -1,5 +1,6 @@
 import { prefetchStreet } from './prefetch'
 import { reduceMotion } from '@/lib/reveal'
+import { harborAvenue } from '@/lib/examples'
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
@@ -247,17 +248,20 @@ export function DemoIntro({
     useEffect(() => {
         if (touring) return prefetchStreet()
     }, [touring])
-    const [home] = useState<TourWorkspace>(() => ({
-        harbor: data.active!.project_id,
-        revision: data.active!.revision,
-        session: useUI.getState().sessionId!,
-    }))
+    const [home] = useState<TourWorkspace>(() => {
+        // A direct example opens without a tour session. Only Replay tour
+        // should allocate a fresh Harbor Avenue in that case.
+        const session = useUI.getState().sessionId
+        return session && data.active && data.example === harborAvenue
+            ? { harbor: data.active.project_id, revision: data.active.revision, session }
+            : {}
+    })
     const mode = useUI((s) => s.mode)
     useEffect(() => {
         const restart = pass > prevPass.current
         prevPass.current = pass
         const jumped = jumpToken > 0 && !restart
-        if (!pass && !jumpToken && reduceMotion.matches) return
+        if (!pass && !jumpToken && (!home.harbor || reduceMotion.matches)) return
         const controller = new AbortController()
         const { signal } = controller
         function welcome() {

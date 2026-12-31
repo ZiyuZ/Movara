@@ -238,6 +238,44 @@
     font-size: 15px;
     letter-spacing: -0.035em;
 }
+.brand a svg {
+    display: none;
+}
+.titlebar .tour-restart[data-slot='button'] {
+    flex: none;
+    padding: 0 9px;
+    font-weight: 550;
+}
+@media (max-width: 1320px) {
+    .titlebar .tour-restart[data-slot='button'] {
+        padding: 0 7px;
+    }
+}
+@media (max-width: 959px) {
+    .titlebar .tour-restart span {
+        display: none;
+    }
+}
+@media (max-width: 860px) {
+    .titlebar .tour-restart[data-slot='button'] {
+        padding: 0 5px;
+    }
+}
+@media (max-width: 1150px) {
+    .brand a {
+        margin-left: 4px;
+        padding-left: 8px;
+        border-left: 1px solid var(--border);
+    }
+    .brand a span {
+        display: none;
+    }
+    .brand a svg {
+        display: block;
+        width: 15px;
+        height: 15px;
+    }
+}
 .bar button {
     font-size: 12px;
 }
@@ -1815,7 +1853,7 @@ html[data-reveal='fade']::view-transition-old(workspace) {
     box-shadow: 0 0 0 3px #22262b, 0 0 0 4px #697079, 0 4px 10px #0005,
         inset 0 1px 5px #0006;
 }
-.viewport:has(.tour-guide) .mirror-frame.center { top: 74px; }
+.viewport:has(.tour-guide, .example-tour) .mirror-frame.center { top: 74px; }
 .viewport:has(.collision) .mirror-frame.center { top: 102px; }
 
 .viewport:has(.mirrors[data-ready]) .background-progress {

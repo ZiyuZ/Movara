@@ -4,6 +4,7 @@ import { reveal } from '@/lib/reveal'
 import { setSound, useSoundActivation } from '@/audio/playback'
 import { demo } from '@/wasm/transport'
 import { restartTour } from '@/wasm/restart'
+import { articleLink } from '@/lib/examples'
 import { notify, report } from '@/store/notices'
 import { RoadBar, RoadFiles } from '@/road/RoadBar'
 import { TrafficBar } from '@/traffic/TrafficBar'
@@ -410,6 +411,11 @@ export function Header({ data }: { data: WorkspaceData }) {
     const { t, i18n } = useTranslation()
     const ui = useUI()
     const edited = data.active && data.files.edits[data.active.project_id]
+    const language = i18n.language === 'zh' ? 'zh' : 'en'
+    const article = articleLink(data.example, language)
+    const guideLabel = article ? t('Scene preview') : t('User guide')
+    const replay = data.example?.tour ? data.playTour : demo ? restartTour : undefined
+    const tourLabel = t(data.example?.tour ? 'Station tour' : 'Replay tour')
     const sound = useSoundActivation()
     const soundAction = t(sound ? 'Mute street sounds' : 'Enable street sounds')
     const defaultClock = usePreferences((s) => s.clock)
@@ -435,20 +441,16 @@ export function Header({ data }: { data: WorkspaceData }) {
                             />
                         </svg>
                         <b>Movara</b>
-                        {demo && (
+                        {(demo || (article && import.meta.env.BASE_URL.endsWith('/demo/'))) && (
                             <a
-                                href={
-                                    i18n.language === 'zh'
-                                        ? '../docs/zh/workbench.html'
-                                        : '../docs/en/README.html'
-                                }
+                                href={article ?? (language === 'zh' ? '../docs/zh/workbench.html' : '../docs/en/README.html')}
                                 target="_blank"
                                 rel="noopener"
-                                title={t('User guide')}
-                                aria-label={t('User guide')}
+                                title={guideLabel}
+                                aria-label={guideLabel}
                                 className="text-xs text-primary hover:underline whitespace-nowrap"
                             >
-                                <span>{t('User guide')} ↗</span>
+                                <span>{guideLabel} ↗</span>
                                 <BookOpen />
                             </a>
                         )}
@@ -515,7 +517,7 @@ export function Header({ data }: { data: WorkspaceData }) {
                                     onSelect={() => data.sample(s.file)}
                                 >
                                     <Map />
-                                    {s.name}
+                                    {t(s.name)}
                                 </Item>
                             ))}
                             {!!data.projects.length && (
@@ -549,23 +551,23 @@ export function Header({ data }: { data: WorkspaceData }) {
                         </Content>
                     </Menu>
                     {data.welcome && <SessionMenu data={data} />}
-                    {demo && (
+                    {replay && (
                         <Button
                             size="sm"
                             variant="outline"
                             className="tour-restart"
-                            title={t('Replay tour')}
-                            aria-label={t('Replay tour')}
+                            title={tourLabel}
+                            aria-label={tourLabel}
                             disabled={
                                 data.load.isPending ||
                                 data.create.isPending ||
                                 data.road.pending ||
                                 data.traffic.pending
                             }
-                            onClick={() => data.navigate(restartTour)}
+                            onClick={() => data.navigate(replay)}
                         >
                             <RotateCcw />
-                            <span>{t('Replay tour')}</span>
+                            <span>{tourLabel}</span>
                         </Button>
                     )}
                     <input

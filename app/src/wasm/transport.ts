@@ -1,9 +1,7 @@
 import type { ImportStage } from '@/api/package'
-import type { Frame, NetworkView, ProjectInfo } from '@/generated'
 
 export const demo = import.meta.env.MODE === 'demo'
-export type Startup = { project: ProjectInfo; frame: Frame; view: NetworkView }
-export type Progress = { stage: 'download' | 'init' | 'map'; loaded: number; total: number }
+export type Progress = { stage: 'download' | 'init'; loaded: number; total: number }
 export type Operation =
     | { kind: 'request'; path: string; method: string; body?: unknown }
     | { kind: 'connect'; id: string }

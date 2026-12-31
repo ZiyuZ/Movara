@@ -124,6 +124,8 @@ test('a parking space switches every primitive together, only after its model is
         return m
     })
     const compact = staticInstances(root)!
+    // Neither primitive casts shadows, so no extra distant copy is needed.
+    expect(row.children).toHaveLength(shells.length)
     const camera = new PerspectiveCamera(60, 1, 0.1, 2000)
     const eyes = new StreetVisibility().update(camera)
     const scene = new Group()

@@ -28,6 +28,8 @@ import type {
     Source,
 } from '@/generated'
 
+import { downloads } from '@/store/downloads'
+import { samples, samplePath } from '@/lib/examples'
 import * as local from '@/wasm/transport'
 import { fileBody } from './projectFile'
 import { importedProject, packagePath, type PackageChoice } from './package'
@@ -112,6 +114,15 @@ export const projects = () => get<ProjectInfo[]>('projects')
 export type LocalProject = { key: string; path: string; title: string; description: string }
 export const localProjects = () => get<LocalProject[]>('local-projects')
 export const loadProject = async (source: Source | File | PackageChoice): Promise<ProjectInfo> => {
+    if ('path' in source) {
+        const example = samples.find(item => item.archive && samplePath(item) === source.path)
+        if (example?.archive) {
+            const transfer = downloads(new AbortController().signal, [])
+            const bytes = await transfer.read(example.archive).finally(transfer.finish)
+            const file = new File([bytes], example.file + '.movara.zip')
+            return loadProject({ file, part: 'all' })
+        }
+    }
     if (!('part' in source)) return post<ProjectInfo>('projects', source)
     const { onStage, ...choice } = source
     if (local.demo) {

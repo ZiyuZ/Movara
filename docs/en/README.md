@@ -6,6 +6,8 @@ When the tour ends, traffic keeps moving. Click **Take Over** on the driving bar
 
 Use the project menu at the top left to switch examples. Explore mixed traffic in **Conflict Lab** or follow a vehicle around the central roundabout in **Xinjiekou Square**.
 
+The [Hasselt scene preview](./scenes/hasselt.md) follows a bus through Kolonel Dusartplein in Belgium. Explore seven routes and step inside the waiting room. Choose **Open in Movara** to watch the buses in the simulation, or pick a route to drive.
+
 The demo starts in **Quality** mode. If motion stutters, select **Smooth** in the top bar. The tour continues and your browser remembers the choice.
 
 To open a shared scene, choose **Open file or project** from the project menu and select the `.movara.zip` file (up to 256 MiB). The online demo reads it in your browser. You can import the full project, just the static scene, or just the traffic plans.
@@ -56,6 +58,10 @@ Choose **All plans** to compare the other scenarios. Export the results as CSV b
 In **Simulate**, open **Replay** and drag the timeline or click an event marker. Live traffic continues while you review earlier frames. Click **Return to live** to catch up.
 
 Use **Export recording** before resetting or switching sessions. The reset dialog shows the time range available in this window. Recording starts with the first frame received, which may be later than the start of the run. The project file stores roads and traffic plans.
+
+## Choose a language
+
+The home page, this guide and the Hasselt preview follow your browser’s language preferences. Use the globe in the top bar to select English or Simplified Chinese. The site remembers your choice. Select **Use browser language** to switch back to automatic selection. Pages available only in Chinese keep their original text.
 
 ## Run locally
 

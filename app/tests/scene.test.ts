@@ -30,6 +30,8 @@ test('large maps keep foliage detail stable while driving near a level boundary'
 test('striped bridge piers require an explicit opt-in from the scene', () => {
     const ground = { level: -0.1, cuts: [] }
     expect(sceneGround(ground)?.markPiers).toBe(false)
+    expect(sceneGround({ ...ground, customSidewalks: true })?.customSidewalks).toBe(true)
+    expect(sceneGround({ ...ground, customSidewalks: 'true' })?.customSidewalks).toBe(false)
     expect(sceneGround({ ...ground, markPiers: true })?.markPiers).toBe(true)
     const decks = ['road_A', '7@1']
     expect(sceneGround({ ...ground, customBridges: decks })?.customBridges).toEqual(decks)

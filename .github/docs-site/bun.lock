@@ -5,8 +5,11 @@
     "": {
       "name": "movara-docs",
       "devDependencies": {
+        "@vitejs/plugin-vue": "5.2.4",
         "@vueuse/core": "12.8.2",
+        "vite": "5.4.21",
         "vitepress": "1.6.4",
+        "vue": "3.5.44",
       },
     },
   },

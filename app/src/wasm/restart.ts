@@ -21,9 +21,9 @@ export function jumpToChapter(startChapter: TourChapter) {
 }
 
 export interface TourWorkspace {
-    harbor: string
-    revision: number
-    session: string
+    harbor?: string
+    revision?: number
+    session?: string
     workshop?: { id: string; revision: number; traffic: number; session?: string }
     conflict?: string
 }
@@ -33,26 +33,27 @@ export interface TourWorkspace {
 export async function rewind(cache: QueryClient, home: TourWorkspace, signal: AbortSignal) {
     const [projects, sessions] = await Promise.all([api.projects(), api.sessions()])
     signal.throwIfAborted()
-    const original = projects.find((p) => p.project_id === home.harbor)
+    let original = projects.find((p) => p.project_id === home.harbor)
     const session = sessions.find((s) => s.session_id === home.session)
     const unchanged =
-        original?.revision === home.revision &&
-        !(await api.getTrafficPlans(home.harbor)).version.traffic_revision
+        original && original.revision === home.revision &&
+        !(await api.getTrafficPlans(original.project_id)).version.traffic_revision
     signal.throwIfAborted()
-    if (!unchanged) {
+    if (!original || !unchanged) {
         const copy = await api.loadProject({ path: 'assets/maps/HarborAvenue.movara.json' })
         if (signal.aborted) {
             await api.deleteProject(copy.project_id)
             signal.throwIfAborted()
         }
         cache.setQueryData<ProjectInfo[]>(['projects'], (list) => [...(list ?? projects), copy])
+        original = copy
         home.harbor = copy.project_id
         home.revision = copy.revision
     }
     const frame =
         unchanged && session
-            ? await api.resetSession(home.session, session.run_id)
-            : await api.createSession({ project_id: home.harbor, mode: 'realtime', dt: 0.05 })
+            ? await api.resetSession(session.session_id, session.run_id)
+            : await api.createSession({ project_id: original.project_id, mode: 'realtime', dt: 0.05 })
     home.session = frame.session_id
     signal.throwIfAborted()
     const ui = useUI.getState()

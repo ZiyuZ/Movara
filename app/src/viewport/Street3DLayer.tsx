@@ -225,6 +225,7 @@ export default function Street3DLayer({
                         center={center}
                         layers={layers}
                         ground={scenery?.ground}
+                        country={scenery?.model?.userData.movaraSignals?.country}
                         aerial={aerial}
                         land={land}
                         scans={scans}

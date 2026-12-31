@@ -1,9 +1,25 @@
 import { expect, test } from 'bun:test'
 import { Vector3 } from 'three'
-import { compactStrip, surfaces } from '../src/viewport/surfaces'
+import { compactStrip, streetPaving, surfaces } from '../src/viewport/surfaces'
 import type { NetworkView, Vec3 } from '../src/generated'
 
 const straight = (y: number) => Array.from({ length: 33 }, (_, x) => ({ x, y, z: 0.02 * x }))
+
+test('scene floors may replace 3D walkways without removing the map or street', () => {
+    const road = {
+        key: { road_id: 'plaza', lane_id: -1 }, kind: 'driving',
+        inner_boundary: straight(0), outer_boundary: straight(-3), stations: straight(0).map(p => p.x),
+    }
+    const batch = (sidewalks: Vec3[][]) => surfaces({
+        sidewalks, sidewalk_widths: [2], road_surfaces: [road], pavement_marks: [], road_markings: [],
+    } as unknown as NetworkView, new Vector3())[0]
+    const map = batch([straight(2)])
+    const street = streetPaving(map, true)
+    expect(street).toEqual(streetPaving(batch([])))
+    expect(street.positions.length).toBeGreaterThan(0)
+    expect(map.positions.length).toBeGreaterThan(street.positions.length)
+    expect(streetPaving(map).positions).toBe(map.positions)
+})
 
 test('cycle symbols follow both grades and crossing dashes stay inside their lane', () => {
     for (const side of [-1, 1]) {

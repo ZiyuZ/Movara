@@ -1,7 +1,8 @@
 import type { ImportStage, PackageChoice } from '@/api/package'
-import type { Operation, Progress, Startup } from './transport'
+import type { Operation, Progress } from './transport'
 import { fileBody, projectBody } from '@/api/projectFile'
-import type { Frame, ProjectInfo, Request } from '@/generated'
+import { mapExamples, samplePath } from '@/lib/examples'
+import type { Request } from '@/generated'
 
 const base = new URL(import.meta.env.BASE_URL, self.location.origin)
 const size = Number(import.meta.env.VITE_WASM_SIZE)
@@ -42,12 +43,7 @@ async function download() {
 }
 
 async function sample(path: string) {
-    if (
-        !/^assets\/maps\/(HarborAvenue|ConflictLab|RoadLab|XinjiekouSquare)\.movara\.json$/.test(
-            path,
-        )
-    )
-        throw new Error('Unknown example')
+    if (!mapExamples.some(item => samplePath(item) === path)) throw new Error('Unknown example')
     const response = await fetch(new URL(path.slice('assets/'.length), base))
     if (!response.ok) throw new Error('Map HTTP ' + response.status)
     return response.text()
@@ -77,19 +73,7 @@ async function start() {
     } satisfies Progress)
     await bindings.default({ module_or_path: bytes })
     engine = new bindings.Engine()
-    postMessage({
-        stage: 'map',
-        loaded: bytes.byteLength,
-        total: bytes.byteLength,
-    } satisfies Progress)
-    const project: ProjectInfo = JSON.parse(
-        await loadProject({ path: 'assets/maps/HarborAvenue.movara.json' }),
-    )
-    const frame: Frame = JSON.parse(
-        call('sessions', 'POST', { project_id: project.project_id, mode: 'realtime', dt: 0.05 }),
-    )
-    const view = JSON.parse(call('projects/' + project.project_id + '/network-view'))
-    postMessage({ project, frame, view } satisfies Startup)
+    postMessage({ ready: true })
 }
 
 // Only the attached session owns a clock. Switching tabs within the workbench

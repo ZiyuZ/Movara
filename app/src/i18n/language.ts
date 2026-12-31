@@ -6,7 +6,11 @@ export function languagePreference() {
     return saved === 'zh' || saved === 'en' ? saved : 'auto'
 }
 
-export function currentLanguage() {
+export function currentLanguage(initial = false) {
+    if (initial) {
+        const requested = new URLSearchParams(location.search).get('lang')
+        if (requested === 'en' || requested === 'zh') return requested
+    }
     const preference = languagePreference()
     if (preference !== 'auto') return preference
     const primary = navigator.languages?.[0] || navigator.language

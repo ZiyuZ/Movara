@@ -8,6 +8,7 @@ on:
       - 'assets/maps/HarborAvenue.movara.json'
       - 'assets/maps/ConflictLab.movara.json'
       - 'assets/maps/XinjiekouSquare.movara.json'
+      - 'assets/maps/Hasselt.movara.zip'
       - 'assets/scenes/XinjiekouSquare.glb'
       - 'assets/maps/RoadLab.movara.json'
       - 'Cargo.toml'

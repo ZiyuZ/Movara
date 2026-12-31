@@ -179,7 +179,7 @@ export async function playTour(
         return frame
     }
     try {
-        await drive(harbor, startChapter === 3)
+        await drive(harbor, original, startChapter === 3)
         if (ui().sessionId !== original) await dissolve(() => ui().join(original, harbor))
         await afterViewChange()
         return frameBuffer.latest()?.run_id
@@ -494,7 +494,7 @@ export async function playTour(
         await wait(650)
     }
 
-    async function drive(harbor: string, safetyOnly: boolean) {
+    async function drive(harbor: string, original: string, safetyOnly: boolean) {
         const { plans, version, weather } = await api.getTrafficPlans(harbor)
         signal.throwIfAborted()
         if (!saveData()) usePreparation.setState({ preload: true })

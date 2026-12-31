@@ -3,13 +3,13 @@ import { BufferGeometry, Matrix4, PerspectiveCamera, Vector3 } from 'three'
 import { spatialIndex, streetTriangles } from '../src/viewport/streetTriangles'
 import { mirrorCamera, StreetVisibility } from '../src/viewport/streetVisibility'
 
-test('a welded road retains tile coordinates, lane attributes, hard edges and winding', () => {
+test('a welded road retains tile coordinates, color seams, hard edges and winding', () => {
     const positions = new Float32Array([
         0, 0, 0, 0, 0, 1, 1, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1,
     ])
-    const widths = new Float32Array(18)
+    const colors = new Float32Array(27)
     const paving = new Float32Array(27)
-    const input = { positions, widths, paving, colors: new Float32Array(27) }
+    const input = { positions, colors, paving }
     const { geometry } = streetTriangles(input)
     const { position, normal } = geometry.attributes
     expect(position.count).toBe(7)
@@ -21,13 +21,13 @@ test('a welded road retains tile coordinates, lane attributes, hard edges and wi
         expect(position.getY(indices[i])).toBe(positions[i * 3 + 1])
         expect(position.getZ(indices[i])).toBe(positions[i * 3 + 2])
     }
-    widths[7] = -4
+    colors[10] = 0.5
     paving[13] = 0.1
     const separate = streetTriangles(input).geometry
     expect(separate.attributes.position.count).toBe(9)
-    expect(separate.attributes.lane.getY(3)).toBe(-4)
+    expect(separate.attributes.color.getY(3)).toBe(0.5)
     expect(separate.attributes.paving.getY(4)).toBeCloseTo(0.1)
-    expect(geometry.attributes.lane.getY(3)).toBe(0)
+    expect(geometry.attributes.color.getY(3)).toBe(0)
 })
 
 test('visibility updates only the draw list and restores mirror and crossing triangles', () => {

@@ -13,7 +13,7 @@ await mkdir(target, { recursive: true });
 for (const source of sources) {
     await cp(resolve(root, source), resolve(target, source), {
         recursive: true,
-        filter: (file) => !['archive', '.local', 'notes', 'diagrams', 'TODO.md'].includes(basename(file))
+        filter: (file) => !['archive', 'workbench', '.local', 'notes', 'diagrams', 'TODO.md'].includes(basename(file))
             && !basename(file).endsWith('-task-prompt.md'),
     });
 }
@@ -24,7 +24,8 @@ for (const [file, page] of [['home.md', 'index.md'], ['home.en.md', 'en/index.md
     await writeFile(resolve(target, page),
         version ? home.replace('link: /demo/', `link: /demo/?v=${version}`) : home);
 }
-await mkdir(resolve(target, 'public'), { recursive: true });
+await mkdir(resolve(target, 'public/scenes'), { recursive: true });
+await copyFile(resolve(target, 'docs/assets/scenes/hasselt/preview.jpg'), resolve(target, 'public/scenes/hasselt.jpg'));
 await copyFile(resolve(root, 'docs/assets/movara.svg'), resolve(target, 'public/logo.svg'));
 await copyFile(resolve(root, 'LICENSE'), resolve(target, 'public/LICENSE.txt'));
 console.log('Documentation sources prepared in .local/docs-site/project/content');
