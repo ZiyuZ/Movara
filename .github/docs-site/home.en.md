@@ -17,8 +17,8 @@ next: Next image
 pause: Pause slideshow
 play: Play slideshow
 slides:
-  - image: harbor-avenue
-    alt: A car following a bend alongside a city bus
+  - image: avenue-dusk
+    alt: Traffic approaching a city square at dusk, with pedestrians and parked bikes along the sidewalk
   - image: dusk
     alt: A driver's view down a city avenue at sunset
   - image: night

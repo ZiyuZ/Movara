@@ -1,23 +1,39 @@
-# Movara
+<h1 align="center"><img src="docs/assets/movara.svg" width="92" alt=""><br>Movara</h1>
 
-Movara simulates road traffic and driving experiments. Design an intersection, watch how drivers, cyclists and pedestrians share it, or take the wheel and replay a close call.
+<p align="center"><strong>Design the roads. Simulate traffic. Take the wheel.</strong></p>
 
-[Online demo](https://ziyuz.github.io/Movara/demo/) · [User guide](https://ziyuz.github.io/Movara/docs/en/README.html) · [简体中文](README.zh-CN.md)
+<p align="center">
+  <a href="https://ziyuz.github.io/Movara/demo/"><strong>Open online demo</strong></a> &nbsp;·&nbsp;
+  <a href="https://ziyuz.github.io/Movara/docs/en/README.html">User guide</a> &nbsp;·&nbsp;
+  <a href="README.zh-CN.md">简体中文</a>
+</p>
 
-## Start at an intersection
+[![Traffic and pedestrians approaching the square at dusk](docs/assets/home/avenue-dusk.webp)](https://ziyuz.github.io/Movara/demo/)
 
-The demo opens on live traffic at Harbor Avenue. Double-click a car to see why it stopped, or switch to **Drive** and select **Take Over**. To compare signal timings, duplicate a traffic plan, change one intersection and run each plan.
+Movara brings road design, traffic simulation and driving experiments into one workspace. Change a junction, see how drivers, cyclists and pedestrians respond, then drive the same route yourself.
 
-The demo runs in your browser. Export your project before refreshing or leaving the page to keep your changes.
+## Explore a scenario
+
+| Open | Try this |
+| --- | --- |
+| **Harbor Avenue** | Double-click a stopped car to find out why it is waiting. Duplicate the traffic plan and change the signal timing at one junction. |
+| **Conflict Lab** | Run the sudden braking experiment. Compare how much time the following driver has to react and whether the cars make contact. |
+| **Xinjiekou Square** | Select a car, switch to **Drive** and choose **Take Over**. Follow the route past the monument from behind the wheel. |
+
+The [online demo](https://ziyuz.github.io/Movara/demo/) runs in your browser. Use the project menu at the top left to switch scenes. Export your project before leaving or reloading the page.
 
 ## Run locally
 
-Use the local workbench to share a simulation across windows or control experiments from the command line. On Linux, install stable Rust, a C linker, just, Bun, Node.js and curl. Run `just` from the repository root.
+For shared sessions across windows or command-line experiments, install stable Rust, a C linker, just, Bun, Node.js and curl on Linux. From the repository root, run
 
-Open the [local workbench](http://127.0.0.1:5173/) and choose a map from the project menu. Press Ctrl+C to stop the services. The [development guide](docs/zh/development.md) covers other ways to start Movara.
+```sh
+just
+```
 
-Keep your own scenes in [projects/](projects/README.md). The local workbench discovers each project folder automatically. Share a project as a `.movara.zip` file.
+Open the [local workbench](http://127.0.0.1:5173/). Press Ctrl+C to stop the services. Keep your own scenes in [projects/](projects/README.md), one folder per project, or share them as `.movara.zip` files.
+
+[Development guide](docs/zh/development.md) · [Command line](docs/zh/cli.md) · [Roadmap](docs/zh/ROADMAP.md) (in Chinese)
 
 ## License
 
-The code is licensed under [Apache License 2.0](LICENSE). See the credits for [CARLA characters and cars](app/public/assets/carla/CREDITS.md) and [CC0 models and textures](app/public/assets/cc0/CREDITS.md).
+Code is licensed under [Apache 2.0](LICENSE). See individual credits for [CARLA characters and cars](app/public/assets/carla/CREDITS.md) and [CC0 models and textures](app/public/assets/cc0/CREDITS.md).

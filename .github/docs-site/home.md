@@ -20,8 +20,8 @@ slides:
   - image: xinjiekou
     caption: 南京 · 新街口广场
     alt: 跟随一辆轿车驶向南京新街口环岛
-  - image: harbor-avenue
-    alt: 轿车与公交车并排行驶在弯道上
+  - image: avenue-dusk
+    alt: 黄昏时分，车流驶向广场，行人走过沿街商铺和停放的自行车
   - image: dusk
     alt: 从驾驶视角望向黄昏中的城市街道
   - image: night
