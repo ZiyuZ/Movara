@@ -22,7 +22,7 @@ import { siteTexture, twilight } from './streetscape'
 import { RoadNetworkMesh, type MapProps, type Layers } from './RoadNetworkMesh'
 import { TrafficSignals } from './TrafficSignals'
 import { DynamicActors } from './DynamicActors'
-import { SceneAtmosphere } from './SceneAtmosphere'
+import { SceneAtmosphere, useStreetSky } from './SceneAtmosphere'
 import { Guardrails } from './Guardrails'
 import { useScenery } from './useScenery'
 import { cameraBuildings } from './cameraBuildings'
@@ -53,13 +53,16 @@ export default function Street3DLayer({
     }) {
     const hiddenBody = useRef<Object3D | undefined>(undefined)
     const [stage, setStage] = useState(0)
-    useStreetWeather(active || stage === 6)
+    const street = useCamera((s) => s.street)
+    useStreetWeather(street || active || stage === 6)
     const gl = useThree((s) => s.gl)
     const quality = usePreferences((s) => s.lighting)
     const detailed = quality !== 'performance'
     const full = quality === 'high' || quality === 'ultra'
     const reflections = useMemo(wetLights, [])
     const scenery = useScenery({ view, center, layers }, projectModel, full, reflections)
+    const floor = (scenery?.ground?.level ?? view.bounds_min.z) - center.y - 0.06
+    const atmosphere = useStreetSky(camera, layers[0].positions, floor)
     const site = scenery?.layout?.site ?? scenery?.anchors?.site
     const land = useMemo(() => site && siteTexture(site), [site])
     useLayoutEffect(() => () => {
@@ -142,7 +145,6 @@ export default function Street3DLayer({
         setStage(7)
         onReady()
     }, [onReady])
-    const street = useCamera((s) => s.street)
     const switching = usePreparation((s) => s.switching)
     useLayoutEffect(() => {
         if (switching !== 'applying' || !street || !settled || !scenery || stage < 7) return
@@ -203,7 +205,6 @@ export default function Street3DLayer({
             const timeout = window.setTimeout(actorsPrepared, 2400)
             return () => clearTimeout(timeout)
         }
-        reportPreparation('Compiling 3D scene')
         const frame = requestAnimationFrame(() => setStage(stage + 1))
         return () => cancelAnimationFrame(frame)
     }, [stage, scenery, settled, gl, scans, trees, skies, kit, standby, actorsReady, actorsPrepared])
@@ -296,8 +297,8 @@ export default function Street3DLayer({
                     amount={amount}
                     camera={camera}
                     skies={skies}
-                    ground={layers[0].positions}
-                    floor={(scenery?.ground?.level ?? view.bounds_min.z) - center.y - 0.06}
+                    atmosphere={atmosphere}
+                    floor={floor}
                     land={land}
                     probes={detailed ? scenery?.probes : undefined}
                 />

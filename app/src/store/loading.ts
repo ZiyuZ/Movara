@@ -60,7 +60,7 @@ export type WeatherPhase =
     | 'Loading enhanced weather'
     | 'Preparing clouds'
     | 'Preparing sky lighting'
-    | 'Updating reflections and shadows'
+    | 'Compiling weather shaders'
     | 'Rendering first frame'
 export type EffectPhase = 'Preparing rain' | 'Preparing snow' | 'Preparing windshield'
 

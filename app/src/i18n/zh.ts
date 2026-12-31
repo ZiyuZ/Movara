@@ -772,7 +772,7 @@ export const zh = {
     '3D street': '三维街景',
     'Preparing clouds': '正在生成云层',
     'Preparing sky lighting': '正在准备天空光照',
-    'Updating reflections and shadows': '正在更新反射和阴影',
+    'Compiling weather shaders': '正在编译天气着色器',
     'Use standard weather': '改用普通天气',
     'Enhanced weather': '增强天气',
     '3D only · Volumetric clouds, shadows and precipitation': '仅三维视角 · 体积云、云影与雨雪',

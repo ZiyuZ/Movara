@@ -32,7 +32,7 @@ import { twilight } from './streetscape'
 import { usePreferences } from '@/store/preferences'
 import { grassPatch, bladePosition, sway, transmission } from './vegetation'
 import { useCamera } from '@/store/camera'
-import { sky, leafColor, snowCover } from './weather'
+import { sky, leafColor, snowCover, lampLens } from './weather'
 import type { cityLayout } from './cityLayout'
 import { crownGeometry, foliage, bark } from './foliage'
 import { distantTree, treeLevel } from './treeDistance'
@@ -44,6 +44,7 @@ import { canvas, sequence, tile } from './textures'
 const grassTint = mix(vec3(1), vec3(2.2, 2.1, 3.2), snowCover)
 const shrubPosition = sway('shrub')
 const plantPosition = { leaf: sway('leaf'), wood: sway('wood') }
+const lamp = lampLens(-0.5, 1, 0.12)
 const Standard = extend(MeshStandardNodeMaterial)
 function facade(curtain: boolean) {
     const ctx = canvas(1024),
@@ -350,7 +351,7 @@ function Block({
                 normalNode={windows?.normal}
                 ref={material}
                 map={surface}
-                positionNode={grass ? bladePosition : canopy ? shrubPosition : undefined}
+                positionNode={grass ? bladePosition : canopy ? shrubPosition : kind === 'light' ? lamp.positionNode : undefined}
                 side={canopy || grass ? DoubleSide : FrontSide}
                 alphaToCoverage={canopy}
                 alphaTest={canopy ? 0.2 : 0}
@@ -365,7 +366,7 @@ function Block({
                 transparent={kind === 'screen'}
                 opacity={kind === 'screen' ? 0.28 : 1}
                 depthWrite={kind !== 'screen'}
-                emissiveNode={canopy ? transmission : (signColor?.mul(0.39) ?? windows?.emission)}
+                emissiveNode={kind === 'light' ? lamp.emissiveNode : canopy ? transmission : (signColor?.mul(0.39) ?? windows?.emission)}
                 roughness={kind === 'screen' ? 0.18 : 0.84}
                 roughnessNode={windows?.roughness}
                 metalnessNode={windows?.metalness}

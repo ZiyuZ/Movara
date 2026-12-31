@@ -8,6 +8,14 @@ import { useFrame } from '@react-three/fiber'
 import { MathUtils, Mesh, MeshStandardMaterial, type Texture, type Group, type Vector3 } from 'three'
 import { MeshStandardNodeMaterial, type Node, type WebGPURenderer } from 'three/webgpu'
 import {
+    cameraPosition,
+    cameraProjectionMatrix,
+    materialEmissive,
+    modelWorldMatrix,
+    positionGeometry,
+    positionLocal,
+    screenSize,
+    varying,
     float,
     normalView,
     normalWorld,
@@ -199,6 +207,21 @@ function uplighting(beams: number[], center: Vector3) {
     return materialColor.rgb.mul(vec3(1, 0.78, 0.52)).mul(sum).mul(nightLight)
 }
 
+// Filter the luminous aperture before the bloom downsample. Keep its top
+// fixed to the housing and spread the same flux over a wider projected strip.
+export function lampLens(bottom: number, height: number, thickness: number) {
+    const eye = cameraPosition.sub(modelWorldMatrix.mul(vec4(positionLocal, 1)).xyz)
+    const focal = cameraProjectionMatrix.mul(vec4(0, 1, 0, 0)).y.abs()
+    const pixel = eye.length().mul(2).div(focal.mul(screenSize.y))
+    const apparent = eye.normalize().y.abs().mul(0.65).add(thickness)
+    const spread = pixel.mul(4).sub(apparent).clamp(0, 0.28).mul(nightLight)
+    const lower = positionGeometry.y.sub(bottom).div(height).oneMinus().saturate()
+    return {
+        positionNode: positionLocal.sub(vec3(0, spread.mul(lower), 0)),
+        emissiveNode: materialEmissive.mul(varying(apparent.div(apparent.add(spread)))),
+    }
+}
+
 // Imported plaza paving has its own PBR maps and lies above the procedural ground.
 export function weatherSurfaces(group: Group, reflections: import('./wetLights').WetLights, center: Vector3) {
     const converted = new Map<MeshStandardMaterial, MeshStandardNodeMaterial>()
@@ -247,9 +270,30 @@ export function weatherSurfaces(group: Group, reflections: import('./wetLights')
         next.normalScale.copy(m.normalScale)
         return next
     }
+    const lenses = new Map<string, MeshStandardNodeMaterial>()
     group.traverse((o) => {
-        if (o instanceof Mesh)
-            o.material = Array.isArray(o.material) ? o.material.map(surface) : surface(o.material)
+        if (!(o instanceof Mesh)) return
+        const m = o.material
+        if (m.name === 'Windows Lamp' || m.name === 'StreetLamp') {
+            // The same material also lights the much larger monument floodlights.
+            const g = o.geometry
+            if (!g.boundingBox) g.computeBoundingBox()
+            const { min, max } = g.boundingBox
+            const h = max.y - min.y
+            if (h > 0 && h < 0.15 && max.x - min.x < 2 && max.z - min.z < 2) {
+                const key = [m.uuid, min.y, h].join(':')
+                let lens = lenses.get(key)
+                if (!lens) {
+                    lens = new MeshStandardNodeMaterial()
+                    MeshStandardMaterial.prototype.copy.call(lens, m)
+                    Object.assign(lens, lampLens(min.y, h, h))
+                    lenses.set(key, lens)
+                }
+                o.material = lens
+                return
+            }
+        }
+        o.material = Array.isArray(m) ? m.map(surface) : surface(m)
     })
     for (const m of converted.keys()) m.dispose()
 }

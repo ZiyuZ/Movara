@@ -15,6 +15,9 @@ import {
     roughness,
     smoothstep,
     toneMapping,
+    screenSize,
+    vec3,
+    vec2,
     uniform,
     vec4,
 } from 'three/tsl'
@@ -83,7 +86,21 @@ export function streetPipeline(
         light = light.add(reflections.getTextureNode().rgb.mul(gloss).mul(contrastLeft))
     }
     const glow = bloom(safe, 0.29, 0.24, 2.1)
-    glow.smoothWidth.value = 0.16
+    // Bloom runs at half resolution. Extract highlights at the four source
+    // pixels before averaging so thin moving lamps cannot cross the threshold
+    // just because they straddle two downsample cells.
+    glow.highPassFn = ({ threshold }) => {
+        const half = vec2(0.25).div(screenSize)
+        function highlight(x: number, y: number) {
+            const color = hdr.sample(uv().add(half.mul(vec2(x, y)))).rgb
+            const value = luminance(color)
+            const weight = value.sub(threshold).div(value.max(0.001)).saturate()
+            return color.length().lessThan(65000).select(color.mul(weight), vec3(0))
+        }
+        const top = highlight(-1, -1).add(highlight(1, -1))
+        const bottom = highlight(-1, 1).add(highlight(1, 1))
+        return vec4(top.add(bottom).mul(0.25), 1)
+    }
     resources.push(glow)
     light = light.add(glow.rgb)
     // Apply filmic tone mapping exactly once, without altering the 2D renderer.

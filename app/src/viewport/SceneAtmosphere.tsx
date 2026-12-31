@@ -51,11 +51,18 @@ function fallback(error: unknown) {
     )
 }
 
-function useEnhancedWeather(
-    camera: PerspectiveCamera,
-    groundAt: ReturnType<typeof rainGround>,
-    atmosphere: ReturnType<typeof skyNodes>,
-) {
+function solarDirection(target: Vector3, alt = MathUtils.degToRad(sky.sun_elevation_deg ?? 56)) {
+    const az = MathUtils.degToRad(sky.sun_azimuth_deg ?? 35)
+    return target.set(Math.cos(alt) * Math.cos(az), Math.sin(alt), -Math.cos(alt) * Math.sin(az))
+}
+
+// Start the independent cloud field and sky passes alongside the project
+// download. The ground level may arrive later with the project model.
+export function useStreetSky(camera: PerspectiveCamera, ground: Float32Array, floor: number) {
+    const atmosphere = useMemo(skyNodes, [])
+    const groundAt = useMemo(() => rainGround(ground, floor), [ground, floor])
+    const sample = useRef(groundAt)
+    useLayoutEffect(() => { sample.current = groundAt }, [groundAt])
     const renderer = useThree((s) => s.gl)
     const clock = useThree((s) => s.clock)
     const enabled = usePreferences((s) => s.enhancedWeather)
@@ -83,18 +90,21 @@ function useEnhancedWeather(
                 instance = await makeWeather(
                     gpu,
                     camera,
-                    groundAt,
+                    (x, z) => sample.current(x, z),
                     signal,
                     report,
                     atmosphere.veil,
                     () => [
                         clock.elapsedTime,
                         usePreferences.getState().lighting,
-                        atmosphere.solar.value,
+                        solarDirection(atmosphere.solar.value),
                     ],
                 )
                 if (signal.aborted) instance.dispose()
-                else setWeather(instance)
+                else {
+                    if (usePreparation.getState().active) usePreparation.setState({ weather: undefined })
+                    setWeather(instance)
+                }
             } catch (error) {
                 if (!signal.aborted) fallback(error)
             }
@@ -106,8 +116,8 @@ function useEnhancedWeather(
             setWeather(undefined)
             instance?.dispose()
         }
-    }, [requested, renderer, camera, groundAt, clock, atmosphere])
-    return { weather: requested ? weather : undefined, pending: requested && !weather }
+    }, [requested, renderer, camera, clock, atmosphere])
+    return { uniforms: atmosphere, weather: requested ? weather : undefined, pending: requested && !weather }
 }
 
 const gold = new Color('#ffab5b'),
@@ -200,7 +210,7 @@ export function SceneAtmosphere({
     onPresented,
     camera: perspective,
     skies,
-    ground,
+    atmosphere,
     floor,
     land,
     probes,
@@ -213,7 +223,7 @@ export function SceneAtmosphere({
     amount: React.RefObject<number>
     active: boolean
     camera: PerspectiveCamera
-    ground: Float32Array
+    atmosphere: ReturnType<typeof useStreetSky>
     floor: number
     land?: SiteTexture
     skies?: Skies
@@ -223,9 +233,7 @@ export function SceneAtmosphere({
     const blade = useStreetAudio(active, center)
     useLayoutEffect(() => () => blend.dispose(), [blend])
     const quality = usePreferences((s) => s.lighting)
-    const groundAt = useMemo(() => rainGround(ground, floor), [ground, floor])
-    const uniforms = useMemo(skyNodes, [])
-    const { weather, pending } = useEnhancedWeather(perspective, groundAt, uniforms)
+    const { weather, pending, uniforms } = atmosphere
     const sun = useMemo(() => {
         const source = sunlight(quality)
         if (weather) Object.assign(source.light, { colorNode: weather.lightColor })
@@ -289,9 +297,9 @@ export function SceneAtmosphere({
                 pipeline.current?.bindForCompile()
                 const report = (fraction?: number) => {
                     if (cancelled) return
-                    if (!weather) return reportPreparation('Compiling 3D scene', fraction)
+                    if (preparing || !weather) return reportPreparation('Compiling 3D scene', fraction)
                     const progress = phasePercent(fraction)
-                    const phase = 'Updating reflections and shadows'
+                    const phase = 'Compiling weather shaders'
                     const previous = usePreparation.getState().weather
                     if (previous?.phase !== phase || previous.progress !== progress)
                         usePreparation.setState({ weather: { phase, progress } })
@@ -342,7 +350,6 @@ export function SceneAtmosphere({
         const light = sun.light
         const env = sky
         const alt = MathUtils.degToRad(env?.sun_elevation_deg ?? 56)
-        const az = MathUtils.degToRad(env?.sun_azimuth_deg ?? 35)
         const cloud = env?.cloud_cover ?? 0.15
         uniforms.cover.value = cloud
         const day = MathUtils.smoothstep(alt, -0.17, 0.2)
@@ -352,11 +359,7 @@ export function SceneAtmosphere({
         const range = overhead > 0.25 ? Math.max(0, camera.position.y / overhead) : 0
         target.position.copy(camera.position).addScaledVector(forward, range || 26)
         target.position.y = 0
-        uniforms.solar.value.set(
-            Math.cos(alt) * Math.cos(az),
-            Math.sin(alt),
-            -Math.cos(alt) * Math.sin(az),
-        )
+        solarDirection(uniforms.solar.value, alt)
         light.position.copy(uniforms.solar.value).multiplyScalar(210).add(target.position)
         light.color.copy(white).lerp(gold, warmth)
         light.intensity =
@@ -402,7 +405,7 @@ export function SceneAtmosphere({
         )
         scene.environmentIntensity = (skies ? 0.055 : 0.18) + day * (0.16 + noon * 0.12)
         reflections.update(alt, cloud, scene.environmentIntensity)
-        scene.environmentRotation.y = az
+        scene.environmentRotation.y = MathUtils.degToRad(env.sun_azimuth_deg ?? 35)
         uniforms.start.value = env?.fog_start_m ?? 0
         uniforms.visibility.value = hazeSpan(
             env?.fog_visibility_m ?? 2000,

@@ -773,7 +773,7 @@ export const en = {
     '3D street': '3D street',
     'Preparing clouds': 'Preparing clouds',
     'Preparing sky lighting': 'Preparing sky lighting',
-    'Updating reflections and shadows': 'Updating reflections and shadows',
+    'Compiling weather shaders': 'Compiling weather shaders',
     'Use standard weather': 'Use standard weather',
     'Enhanced weather': 'Enhanced weather',
     '3D only · Volumetric clouds, shadows and precipitation': '3D only · Volumetric clouds, shadows and precipitation',

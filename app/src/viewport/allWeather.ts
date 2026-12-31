@@ -51,32 +51,35 @@ function skyPasses(renderer: WebGPURenderer) {
         skyRenderer,
         async prepare(signal: AbortSignal, progress: (fraction: number) => void) {
             collecting = false
-            const previous = renderer.getRenderTarget()
-            const mrt = renderer.getMRT()
-            const depth = renderer.depth
-            const restore = () => {
-                renderer.depth = depth
-                renderer.setRenderTarget(previous)
-                renderer.setMRT(mrt)
+            // The map can still render between submissions. Never leave a
+            // private sky target bound across an await.
+            function onTarget<T>(target: ReturnType<WebGPURenderer['getRenderTarget']>, run: () => T) {
+                const previous = renderer.getRenderTarget()
+                const mrt = renderer.getMRT()
+                const depth = renderer.depth
+                try {
+                    renderer.setMRT(null)
+                    renderer.depth = target?.depthBuffer ?? depth
+                    renderer.setRenderTarget(target)
+                    return run()
+                } finally {
+                    renderer.depth = depth
+                    renderer.setRenderTarget(previous)
+                    renderer.setMRT(mrt)
+                }
             }
-            signal.addEventListener('abort', restore, { once: true })
             try {
-                renderer.setMRT(null)
                 for (const [i, { args, target }] of passes.entries()) {
                     signal.throwIfAborted()
                     // compileAsync uses renderer.depth, render uses the target's depth.
                     // Match them to avoid compiling a second pipeline on the first draw.
-                    renderer.depth = target?.depthBuffer ?? depth
-                    renderer.setRenderTarget(target)
-                    await renderer.compileAsync(...args)
+                    await onTarget(target, () => renderer.compileAsync(...args))
                     signal.throwIfAborted()
-                    renderer.render(...args)
+                    onTarget(target, () => renderer.render(...args))
                     await submitted(renderer)
                     progress((i + 1) / passes.length)
                 }
             } finally {
-                signal.removeEventListener('abort', restore)
-                if (!signal.aborted) restore()
                 passes.length = 0
             }
         },
