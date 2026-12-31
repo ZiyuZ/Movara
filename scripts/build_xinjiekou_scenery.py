@@ -622,6 +622,37 @@ def finish(batch, subdivide=False, bevel=0.0):
     return obj
 
 
+def spray(batch, base, angle, span, width, lift, mat, *, petal=False):
+    # Folded blade with a central vein and raised tips.
+    x, y, z = base
+    u, v = cos(angle), sin(angle)
+    # A cupped bloom has a short rounded rim. Pointed blades curl down.
+    last = [base] * 3
+    for f, w in (
+        [(0.55, 0.8), (0.87, 1.0), (1, 0.45)]
+        if petal
+        else [(0.44, 1.0), (0.84, 0.56), (1.0, 0)]
+    ):
+        section = []
+        for k in (-1, 0, 1):
+            lateral = k * width * w
+            z1 = lift * f + width * (
+                (-0.23 if petal else 0.32) * sin(f * pi)
+                + (0.22 if petal else -0.25) * w * abs(k)
+            )
+            section.append(
+                (
+                    x + f * span * u - v * lateral,
+                    y + f * span * v + u * lateral,
+                    z + z1,
+                )
+            )
+        for j in range(2):
+            q = [last[j], section[j], section[j + 1], last[j + 1]]
+            batch.face(list(dict.fromkeys(q)), mat)
+        last = section
+
+
 def monument():
     # Keep the height of the plinth and bronze independent of the planting radius.
     scale = (9 / 17.35, 9 / 17.35, 1)
@@ -650,37 +681,6 @@ def monument():
     ]
     greens = [material("Laurel", "4f712f"), material("Spring tips", "849949"), foliage]
     garden = random.Random(8432)
-
-    def spray(batch, base, angle, span, width, lift, mat):
-        # Folded blade with a central vein and raised tips.
-        x, y, z = base
-        u, v = cos(angle), sin(angle)
-        # A cupped bloom has a short rounded rim. Pointed blades curl down.
-        petal = batch is blossom and mat not in greens
-        last = [base] * 3
-        for f, w in (
-            [(0.55, 0.8), (0.87, 1.0), (1, 0.45)]
-            if petal
-            else [(0.44, 1.0), (0.84, 0.56), (1.0, 0)]
-        ):
-            section = []
-            for k in (-1, 0, 1):
-                lateral = k * width * w
-                z1 = lift * f + width * (
-                    (-0.23 if petal else 0.32) * sin(f * pi)
-                    + (0.22 if petal else -0.25) * w * abs(k)
-                )
-                section.append(
-                    (
-                        x + f * span * u - v * lateral,
-                        y + f * span * v + u * lateral,
-                        z + z1,
-                    )
-                )
-            for j in range(2):
-                q = [last[j], section[j], section[j + 1], last[j + 1]]
-                batch.face(list(dict.fromkeys(q)), mat)
-            last = section
 
     # Ground colour survives the petal LOD transition. Stamp the same
     # planting positions in radial coordinates onto the substrate.
@@ -730,6 +730,7 @@ def monument():
                         radius * 0.51,
                         garden.uniform(0.014, 0.03),
                         hue,
+                        petal=True,
                     )
                 blossom.rod(
                     (x, y, z), (x, y, z + 0.023), radius * 0.25, blooms[1][1], n=5
@@ -1661,6 +1662,48 @@ def street_entrance(b, p, arc, shelf, width, *, hotel):
                 shelf(t + 0.134 * j, 0.052, 0.31, 0.39, 0.32, 5.15, gold)
 
 
+def canopy_garden(polar, angle, radius):
+    """Repeat one planted trough along the hotel canopy, leaving the letters clear."""
+    rand = random.Random(629)
+    b = Batch("Jinling trailing vines")
+    greens = [material("Ivy", color) for color in ("1e3824", "375234", "536f43")]
+    b.box(0, 0, 0, 1.04, 0.59, 0.24, greens[0])
+    for i in range(30):
+        x = (i - 14.5) / 30
+        drop = rand.uniform(0.26, 0.83)
+        for j in range(10):
+            f = j / 9
+            base = (
+                x + 0.04 * sin(i + f * 4),
+                -0.36 * f,
+                0.24 + 0.15 * sin(pi * f) - f * f * drop,
+            )
+            spray(
+                b,
+                base,
+                rand.uniform(-pi, 0),
+                rand.uniform(0.13, 0.23),
+                0.065,
+                rand.uniform(-0.16, 0.17),
+                rand.choice(greens),
+            )
+    data = b.mesh()
+    for i in range(-14, 15):
+        t = i / (radius + 4.34)
+        x, y, z = polar(t, 4.34, 6.58)
+        place(
+            data,
+            x,
+            y,
+            angle + t,
+            (
+                1,
+                1,
+                rand.uniform(0.43, 0.58) if abs(i) < 4 else rand.uniform(0.82, 1.42),
+            ),
+        ).location.z = z
+
+
 def podium(site, h, wall, trim, suites):
     """Glazed street floor below a rounded, panelled podium."""
     x, y, r = site
@@ -1745,6 +1788,25 @@ def podium(site, h, wall, trim, suites):
                         *at((k + 0.5) * length / count, 0, 0)[:2],
                         yaw,
                         (length / count / (59 / 8), 1, 1),
+                    )
+            # Narrow illuminated cases on the piers between shop windows.
+            if cos(yaw - a) > 0:
+                for k in range(1, count, 3):
+                    t = k * length / count
+                    panel(t, 0.44, 1.38, 0.51, 0.26, 2.83, dark)
+                    u = ((i + k) % 4) * 0.25 + 0.004
+                    b.face(
+                        [
+                            at(t + dx, 0.45, z)
+                            for dx, z in [
+                                (-0.62, 0.51),
+                                (0.62, 0.51),
+                                (0.62, 3),
+                                (-0.62, 3),
+                            ]
+                        ],
+                        retail,
+                        [(u, 0.008), (u + 0.242, 0.008), (u + 0.242, 0.49), (u, 0.49)],
                     )
         elif not main_corner:
             depth = -0.42
@@ -1847,14 +1909,40 @@ def podium(site, h, wall, trim, suites):
         ribbon(22, 0.54, 8.18, 8.75, teal)
         ribbon(22, 0.60, 16.84, 0.18, gold)
         ribbon(22, 0.62, 8.18, 0.19, gold)
-        backlit = material("Windows Gilt lettering", "eabd72", 0.28, 0.51, 1.36)
-        lettering(b, "金陵饭店", cx, cy, 13.64, a, r + 0.78, 3.44, 3.48, backlit)
-        lettering(b, "JINLING HOTEL", cx, cy, 10.4, a, r + 0.76, 1.16, 0.99, opal)
-        # Stone-clad portal framing the revolving doors.
+        for i in range(-9, 10):
+            t = i * 0.071
+            b.rod(polar(t, 0.58, 8.34), polar(t, 0.58, 16.86), 0.055, silver, n=6)
+        ribbon(22, 0.62, 12.48, 0.22, silver)
+        # Face the stone piers toward the square, with the name on the entrance pier.
         for side in [-1, 1]:
             px, py, _ = polar(side * 0.44, 3, 0)
-            b.box(px, py, 0.16, 1.56, 1.56, 6.4, cream, 0.15)
-            b.box(px, py, 0.16, 1.7, 1.7, 0.5, dark, 0.15)
+            for half, top, finish in [(0.78, 6.56, cream), (0.85, 0.66, dark)]:
+                b.slab(
+                    [
+                        (
+                            px + half * (u * cos(a) + v * sin(a)),
+                            py + half * (u * sin(a) - v * cos(a)),
+                        )
+                        for u, v in [(-1, 1), (1, 1), (1, -1), (-1, -1)]
+                    ],
+                    0.16,
+                    top,
+                    finish,
+                )
+            if side == -1:
+                for j, ch in enumerate("金陵饭店"):
+                    lettering(
+                        b,
+                        ch,
+                        px + sin(a) * 0.81,
+                        py - cos(a) * 0.81,
+                        4.84 - j * 1.05,
+                        a,
+                        0,
+                        0.97,
+                        0,
+                        dark,
+                    )
             px, py, _ = polar(side * 0.133, -0.62, 0)
             b.rod((px, py, 0.2), (px, py, 4.48), 0.086, gold, n=12)
             for j in range(32):
@@ -1886,19 +1974,21 @@ def podium(site, h, wall, trim, suites):
                     ],
                     glass,
                 )
+        canopy_garden(polar, a, r)
         ribbon(23, 4.55, 5.85, 0.74, dark)
         ribbon(23, 4.57, 6.42, 0.08, strip)
+        lettering(b, "JINLING HOTEL", cx, cy, 6.15, a, r + 4.62, 0.52, 0.42, opal)
     elif central:
         arcade(b, polar, r, central_arcade)
         ribbon(37, 0.58, 8.1, 3.4, smoke)
         # A deep, square portal motif between the two inscriptions.
-        for z in (8.54, 10.93):
-            ribbon(2.58, 0.79, z, 0.26, opal)
-        for t in (-0.046, 0.046):
-            b.rod(polar(t, 0.77, 8.6), polar(t, 0.77, 11.02), 0.145, opal, n=8)
-        ribbon(1, 0.82, 8.96, 0.9, gold)
-        lettering(b, "中央商场", cx, cy, 9.77, a - 0.39, r + 0.81, 2.46, 2.62, opal)
-        lettering(b, "THE CENTRAL", cx, cy, 9.77, a + 0.375, r + 0.81, 1.85, 1.31, opal)
+        for z in (8.93, 10.46):
+            ribbon(1.72, 0.79, z, 0.18, opal)
+        for t in (-0.03, 0.03):
+            b.rod(polar(t, 0.77, 9.0), polar(t, 0.77, 10.54), 0.095, opal, n=8)
+        ribbon(0.66, 0.82, 9.24, 0.62, gold)
+        lettering(b, "中央商场", cx, cy, 9.77, a - 0.269, r + 0.81, 1.58, 1.99, opal)
+        lettering(b, "THE CENTRAL", cx, cy, 9.77, a + 0.278, r + 0.81, 1.25, 0.91, opal)
         ribbon(36, 0.54, 11.46, 16.92, charcoal)
         ribbon(35.3, 0.59, 11.83, 16.18, media_wall("River", False))
         for z in [11.34, 28.36]:
@@ -1907,13 +1997,11 @@ def podium(site, h, wall, trim, suites):
             b.rod(polar(t, 0.4, 0.18), polar(t, 0.4, h), 0.53, silver, n=12)
     else:
         ribbon(27, 0.52, 6.15, 4.55, charcoal)
-        lettering(b, "南京新百", cx, cy, 8.37, a, r + 0.7, 2.14, 2.6, opal)
+        lettering(b, "南京新百", cx, cy, 8.37, a, r + 0.7, 1.32, 1.62, opal)
         ribbon(29, 0.56, 12.5, 15.28, smoke)
         ribbon(28.28, 0.6, 12.88, 14.52, media_wall("Brocade", True))
-        ribbon(26, 0.47, 30.34, 6.1, smoke)
-        ribbon(26, 0.49, 30.28, 0.08, lavender)
-        lettering(b, "新百", cx, cy, 33.5, a - 0.33, r + 0.61, 3.62, 3.72, ruby)
-        lettering(b, "CENBEST", cx, cy, 33.45, a + 0.21, r + 0.62, 2.32, 1.69, ruby)
+        lettering(b, "新百", cx, cy, 34.2, a + 0.43, r + 0.61, 2.35, 2.34, ruby)
+        lettering(b, "CENBEST", cx, cy, 32.43, a + 0.43, r + 0.62, 0.86, 0.64, ruby)
     place(b.mesh())
 
 
@@ -2186,10 +2274,10 @@ def deji():
     place(art.mesh())
 
     lettering(
-        b, "德基广场", 55.5, 55.5, 12.98, -pi / 4, 16.08, 2.62, 2.38, lettering_mat
+        b, "德基广场", 55.5, 55.5, 12.98, -pi / 4, 16.08, 1.59, 1.63, lettering_mat
     )
     lettering(
-        b, "DEJI PLAZA", 55.5, 55.5, 11.28, -pi / 4, 16.06, 0.96, 0.68, lettering_mat
+        b, "DEJI PLAZA", 55.5, 55.5, 11.74, -pi / 4, 16.06, 0.66, 0.48, lettering_mat
     )
     place(b.mesh())
     return suites
