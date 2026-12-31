@@ -739,6 +739,174 @@ def spray(batch, base, angle, span, width, lift, mat, *, petal=False):
         last = section
 
 
+@cache
+def leaf_surface():
+    # Bake a tile of overlapping leaf pairs. The two sides of each folded
+    # blade differ slightly in value and meet at a raised midrib.
+    rand = random.Random(727)
+    size = 1024
+    shade = Image.new("L", (size, size), 76)
+    relief = Image.new("L", shade.size, 0)
+    paint, depth = ImageDraw.Draw(shade), ImageDraw.Draw(relief)
+    for _ in range(27000):
+        x, y = rand.randrange(size), rand.randrange(size)
+        angle = rand.random() * 2 * pi
+        a = rand.uniform(5, 14)
+        b = a * rand.uniform(0.3, 0.58)
+        u, v = cos(angle), sin(angle)
+        light = rand.randint(136, 238)
+        for dx in [0, size if x < 15 else -size] if x < 15 or x >= size - 15 else [0]:
+            for dy in (
+                [0, size if y < 15 else -size] if y < 15 or y >= size - 15 else [0]
+            ):
+
+                def point(t, w, x=x + dx, y=y + dy, a=a, b=b, u=u, v=v):
+                    return (
+                        x + a * t * u - b * w * v,
+                        y + a * t * v + b * w * u,
+                    )
+
+                for sign in (-1, 1):
+                    side = [
+                        point(-1, 0),
+                        point(-0.55, 0.75 * sign),
+                        point(0, sign),
+                        point(0.58, 0.56 * sign),
+                        point(1, 0),
+                    ]
+                    paint.polygon(side, light + sign * 15)
+                    depth.polygon(side, 130 + sign * 15)
+                depth.line([point(-0.8, 0), point(0.7, 0)], 183)
+    dy, dx = np.gradient(np.asarray(relief, dtype=float) / 210)
+    normals = np.stack([-dx, dy, np.ones_like(dx)], axis=2)
+    normals /= np.linalg.norm(normals, axis=2, keepdims=True)
+    path = CACHE / "Privet-normal.png"
+    Image.fromarray(((normals + 1) * 127.5).astype(np.uint8)).save(path)
+    normal = bpy.data.images.load(str(path))
+    normal.colorspace_settings.name = "Non-Color"
+    return shade.convert("RGB"), normal
+
+
+def hedge_material(name, tint):
+    shade, normal = leaf_surface()
+    m = material(name, "ffffff", 0.86, 0)
+    # Bake the tint into base colour so glTF viewers need no Blender mix node.
+    map_texture(
+        m,
+        ImageChops.multiply(shade, Image.new("RGB", shade.size, "#" + tint)),
+        "Base Color",
+    )
+    nodes = m.node_tree.nodes
+    link = m.node_tree.links.new
+    sample = nodes.new("ShaderNodeTexImage")
+    sample.image = normal
+    bump = nodes.new("ShaderNodeNormalMap")
+    link(sample.outputs[0], bump.inputs["Color"])
+    link(bump.outputs[0], nodes["Principled BSDF"].inputs["Normal"])
+    return m
+
+
+def channel_gardens():
+    beds = [
+        sh.Polygon(list(map(xy, area["planting"])))
+        for area in view.get("corner_plantings", [])
+        if str(area["junction_id"]) == square
+    ]
+    if len(beds) != 4:
+        raise ValueError("Recompile the square with all four channel islands")
+    garden = random.Random(2410)
+    palette = []
+    for name, base, tip in [
+        ("Loropetalum", "653948", "925564"),
+        ("Golden privet", "8bad39", "b3ca50"),
+        ("Red alternanthera", "ab383b", "d45345"),
+        ("Boxwood", "4e7028", "799943"),
+    ]:
+        mat = hedge_material(name, base)
+        shoots = Batch("Hedge shoots")
+        colors = [
+            material(name + " shade", base, 0.88, 0),
+            material(name + " tips", tip, 0.83, 0),
+        ]
+        for i in range(26):
+            a = i * 2.4
+            r = 0.14 * math.sqrt(i / 26)
+            spray(
+                shoots,
+                (r * cos(a), r * sin(a), -0.026),
+                a + garden.uniform(-0.9, 0.9),
+                0.054,
+                0.021,
+                garden.uniform(0.045, 0.095),
+                garden.choice(colors),
+            )
+        palette.append((mat, shoots.mesh()))
+
+    for bed in beds:
+        outline = bed.buffer(-0.055).segmentize(0.16)
+        sh.prepare(outline)
+        x0, y0, x1, y1 = outline.bounds
+        cx, cy = outline.centroid.coords[0]
+
+        def band(x, y, cx=cx, cy=cy):
+            u, v = abs(x) - abs(cx), abs(y) - abs(cy)
+            d = (u + v) * 0.707 + 0.65 * sin((u - v) * 0.42)
+            return 0 if d > 0.85 else 1 if d > -0.55 else 2 if d > -1.32 else 3
+
+        crown = Batch("Channel hedge")
+        loop = list(outline.exterior.coords)
+        points = {(x, y): 0.39 for x, y in loop}
+        for j in range(math.ceil((y1 - y0) / 0.155)):
+            for i in range(math.ceil((x1 - x0) / 0.155)):
+                x = x0 + 0.155 * i + garden.uniform(-0.062, 0.062)
+                y = y0 + 0.155 * j + garden.uniform(-0.062, 0.062)
+                if not sh.contains_xy(outline, x, y):
+                    continue
+                edge = outline.exterior.distance(sh.Point(x, y))
+                if edge < 0.055:
+                    continue
+                k = band(x, y)
+                z = 0.39 + min(edge / 0.25, 1) ** 0.55 * (
+                    (0.235, 0.17, 0.12, 0.15)[k]
+                    + 0.023 * sin(4 * x + 2 * y)
+                    + garden.uniform(-0.026, 0.026)
+                )
+                points[x, y] = z
+                if edge > 0.16 and garden.random() < 0.33:
+                    place(palette[k][1], x, y, garden.random() * 2 * pi).location.z = z
+        # One irregular continuous crown instead of rows of separate shrubs.
+        for tri in sh.delaunay_triangles(sh.MultiPoint(list(points))).geoms:
+            if not outline.covers(tri.centroid):
+                continue
+            ring = list(sh.orient_polygons(tri).exterior.coords)[:3]
+            k = band(*tri.centroid.coords[0])
+            crown.face(
+                [(x, y, points[x, y]) for x, y in ring],
+                palette[k][0],
+                [(x / 2, y / 2) for x, y in ring],
+            )
+        station = 0
+        for (x, y), (u, v) in pairwise(loop):
+            end = station + math.hypot(u - x, v - y) / 2
+            crown.face(
+                [(x, y, 0.16), (u, v, 0.16), (u, v, 0.39), (x, y, 0.39)],
+                palette[band(x, y)][0],
+                [(station, 0), (end, 0), (end, 0.115), (station, 0.115)],
+            )
+            station = end
+        import bmesh
+
+        data = crown.mesh()
+        surface = bmesh.new()
+        surface.from_mesh(data)
+        bmesh.ops.remove_doubles(surface, verts=list(surface.verts), dist=0.0001)
+        for face in surface.faces:
+            face.smooth = face.normal.z > 0.2
+        surface.to_mesh(data)
+        surface.free()
+        place(data)
+
+
 def monument():
     # Keep the height of the plinth and bronze independent of the planting radius.
     scale = (9 / 17.35, 9 / 17.35, 1)
@@ -760,7 +928,7 @@ def monument():
     blossom = Batch("Parterre")
     hedge = Batch("Boxwood hedge")
     leaves = Batch("Hedge shoots")
-    foliage = material("Boxwood", "38502b", 0.92, 0)
+    foliage = hedge_material("Boxwood", "557334")
     blooms = [
         [material("Carmine", "b61e39"), material("Coral", "ee4853")],
         [material("Ochre", "ee881b"), material("Buttercup", "ffd65a")],
@@ -3400,62 +3568,6 @@ def verify():
                 )
             checked += 1
     print(f"Checked {checked} footprints. No road or extension corridor intersections.")
-
-
-def channel_gardens():
-    # The road compiler owns the kerbs. Only dress the inset soil, leaving
-    # space for the full spread of each plant, including its outer shoots.
-    beds = [
-        sh.Polygon(list(map(xy, area["planting"])))
-        for area in view.get("corner_plantings", [])
-        if str(area["junction_id"]) == square
-    ]
-    if len(beds) != 4:
-        raise ValueError("Recompile the square with all four channel islands")
-    palette = []
-    garden = random.Random(2410)
-    for name, base, tip in [
-        ("Loropetalum", "552c38", "834756"),
-        ("Golden privet", "719035", "acca47"),
-        ("Red alternanthera", "973338", "d65343"),
-        ("Boxwood", "405827", "658635"),
-    ]:
-        dark_leaf = material(name, base, 0.89, 0)
-        sun_leaf = material(name + " tips", tip, 0.83, 0)
-        bush, leaves = Batch("Island planting"), Batch("Hedge shoots")
-        bush.orb(0, 0, 0.17, 0.205, 0.205, 0.195, dark_leaf, 10, 0.07)
-        for i in range(38):
-            a = i * 2.4
-            r = 0.185 * math.sqrt(i / 38)
-            spray(
-                leaves,
-                (r * cos(a), r * sin(a), 0.326 - 3 * r * r),
-                a + garden.uniform(-0.7, 0.7),
-                0.068,
-                0.028,
-                garden.uniform(0.05, 0.11),
-                garden.choice([sun_leaf, dark_leaf]),
-            )
-        palette.append((bush.mesh(), leaves.mesh()))
-    for bed in beds:
-        safe = bed.buffer(-0.26)
-        sh.prepare(safe)
-        x0, y0, x1, y1 = bed.bounds
-        cx, cy = bed.centroid.coords[0]
-        for j in range(math.ceil((y1 - y0) / 0.22)):
-            for i in range(math.ceil((x1 - x0) / 0.26)):
-                x = x0 + 0.26 * i + 0.13 * (j % 2) + garden.uniform(-0.04, 0.04)
-                y = y0 + 0.22 * j + garden.uniform(-0.04, 0.04)
-                if not sh.contains_xy(safe, x, y):
-                    continue
-                # Broad, curving colour bands alternate along the approach.
-                u, v = abs(x) - abs(cx), abs(y) - abs(cy)
-                band = (u + v) * 0.707 + 0.48 * sin((u - v) * 0.55)
-                k = 0 if band > 0.62 else 1 if band > -0.5 else 2 if band > -1.04 else 3
-                a = garden.random() * 2 * pi
-                height = garden.uniform(0.94, 1.1) * (1.16 if k == 0 else 1)
-                for mesh in palette[k]:
-                    place(mesh, x, y, a, (1, 1, height)).location.z = 0.17
 
 
 verify()
