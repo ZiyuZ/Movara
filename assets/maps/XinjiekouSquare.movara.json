@@ -3066,14 +3066,14 @@
                 "name": "中山南路",
                 "start": {
                   "key": {
-                    "road_id": "3@6",
+                    "road_id": "3@10",
                     "lane_id": 3,
                     "section_index": 0
                   },
                   "x": 8.125,
-                  "y": -75.0
+                  "y": -144.0
                 },
-                "speed_mps": 7.0,
+                "speed_mps": 4.5,
                 "exit": {
                   "road_id": "3",
                   "lane_id": 2,
@@ -3804,14 +3804,14 @@
                 "name": "中山南路",
                 "start": {
                   "key": {
-                    "road_id": "3@6",
+                    "road_id": "3@10",
                     "lane_id": 3,
                     "section_index": 0
                   },
                   "x": 8.125,
-                  "y": -75.0
+                  "y": -144.0
                 },
-                "speed_mps": 7.0,
+                "speed_mps": 4.5,
                 "exit": {
                   "road_id": "3",
                   "lane_id": 2,
@@ -4425,14 +4425,14 @@
                 "name": "中山南路",
                 "start": {
                   "key": {
-                    "road_id": "3@6",
+                    "road_id": "3@10",
                     "lane_id": 3,
                     "section_index": 0
                   },
                   "x": 8.125,
-                  "y": -75.0
+                  "y": -144.0
                 },
-                "speed_mps": 7.0,
+                "speed_mps": 4.5,
                 "exit": {
                   "road_id": "3",
                   "lane_id": 2,

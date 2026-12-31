@@ -114,7 +114,7 @@ export function SceneDetail({
                 let detail = prepared.get(model)
                 if (!detail) {
                     if (model.userData.upAxis === 'Z') model.rotation.x = -Math.PI / 2
-                    weatherSurfaces(model, reflections)
+                    weatherSurfaces(model, reflections, center)
                     parent.updateWorldMatrix(true, false)
                     detail = tileDetail(model)
                     prepared.set(model, detail)

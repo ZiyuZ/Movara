@@ -1,13 +1,17 @@
+import { twilight } from './streetscape'
 import { reduceMotion } from '@/lib/reveal'
 import { useEffect, useRef } from 'react'
 import { useCamera } from '@/store/camera'
 import { usePreparation, type EffectPhase } from '@/store/loading'
 import { submitted } from './transition'
 import { useFrame } from '@react-three/fiber'
-import { MathUtils, Mesh, MeshStandardMaterial, type Texture, type Group } from 'three'
-import { MeshStandardNodeMaterial, type WebGPURenderer } from 'three/webgpu'
+import { MathUtils, Mesh, MeshStandardMaterial, type Texture, type Group, type Vector3 } from 'three'
+import { MeshStandardNodeMaterial, type Node, type WebGPURenderer } from 'three/webgpu'
 import {
+    float,
     normalView,
+    normalWorld,
+    smoothstep,
     positionViewDirection,
     materialColor,
     materialRoughness,
@@ -64,6 +68,7 @@ function needsLights(sun: number, visibility: number, rain: number) {
     return sun < 10 || visibility < 180 || rain >= 0.5
 }
 const defaults = { ...sky }
+const nightLight = uniform(0)
 export const snowCover = uniform(0),
     sandCover = uniform(0),
     surfaceWetness = uniform(0),
@@ -144,6 +149,7 @@ export function useStreetWeather(active: boolean) {
             sky.dust,
             amounts && 'Sandstorm' in amounts ? amounts.Sandstorm.intensity : 0,
         )
+        nightLight.value = twilight(sky.sun_elevation_deg)
         snowCover.value = sky.snow_cover
         sandCover.value = sky.sand_cover
         surfaceWetness.value = sky.road_wetness
@@ -175,18 +181,43 @@ export function leafColor(map: Texture) {
     )
 }
 
+// Fixed accents are evaluated only on their authored receivers. Coordinates
+// are in the original Y-up scene, before the viewport recenters the project.
+function uplighting(beams: number[], center: Vector3) {
+    const p = positionWorld.add(vec3(center))
+    let sum: Node<'float'> = float(0)
+    for (let i = 0; i < beams.length; i += 7) {
+        const [x, y, z, aim, outer, inner, power] = beams.slice(i, i + 7)
+        const toLamp = vec3(x, y, z).sub(p)
+        const direction = toLamp.normalize()
+        const axis = vec3(x, y - aim, z).normalize()
+        const cone = smoothstep(outer, inner, direction.dot(axis))
+        const incidence = normalWorld.dot(direction).saturate()
+        const attenuation = toLamp.dot(toLamp).mul(0.008).add(1)
+        sum = sum.add(incidence.mul(cone).mul(power).div(attenuation))
+    }
+    return materialColor.rgb.mul(vec3(1, 0.78, 0.52)).mul(sum).mul(nightLight)
+}
+
 // Imported plaza paving has its own PBR maps and lies above the procedural ground.
-export function weatherSurfaces(group: Group, reflections: import('./wetLights').WetLights) {
+export function weatherSurfaces(group: Group, reflections: import('./wetLights').WetLights, center: Vector3) {
     const converted = new Map<MeshStandardMaterial, MeshStandardNodeMaterial>()
     function surface(m: MeshStandardMaterial) {
         const paved = /^(?:Windows )?(Paving|Walk granite)([ .]|$)/i.test(m.name)
         const glass = /^Low iron glass([ .]|$)/i.test(m.name) && m.transparent
-        if (!glass && !paved && !/^(?:Windows )?(Loam|Lawn|Clipped hedge|Boxwood)(\.|$)/i.test(m.name)) return m
+        const beams = m.userData.movaraUplights
+        const lit = Array.isArray(beams) && beams.length > 0 && beams.length <= 56 &&
+            beams.length % 7 === 0 && beams.every(Number.isFinite)
+        if (!lit && !glass && !paved && !/^(?:Windows )?(Loam|Lawn|Clipped hedge|Boxwood)(\.|$)/i.test(m.name)) return m
         const previous = converted.get(m)
         if (previous) return previous
         const next = new MeshStandardNodeMaterial()
         MeshStandardMaterial.prototype.copy.call(next, m)
         converted.set(m, next)
+        if (lit) {
+            next.emissiveNode = uplighting(beams, center)
+            return next
+        }
         if (glass) {
             const grazing = normalView.dot(positionViewDirection).abs().saturate().oneMinus().pow(5)
             // Keep the display visible face on and pick up the street at

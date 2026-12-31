@@ -53,12 +53,6 @@ for name in ("HarborAvenue", "RoadLab", "ConflictLab", "XinjiekouSquare"):
         project["traffic"] = {
             "current": {"active": 0, "plans": [plan, crossing, rear]}, "undo": [], "redo": []
         }
-    elif name == "XinjiekouSquare":
-        # Leave the first approach visible through the camera descent. Stay
-        # downstream of the southern lights, on the same through movement.
-        ego = project["traffic"]["current"]["plans"][0]["population"]["vehicles"][0]
-        ego["start"]["key"]["road_id"] = "3@10"
-        ego["start"]["y"] = -140.0
     elif name == "ConflictLab":
         current = project["traffic"]["current"]
         # Keep both cycling studies on the same mixed fleet. Scripted trials

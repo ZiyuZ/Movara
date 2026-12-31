@@ -194,7 +194,7 @@ export function useScenery(
                         // Blender's default glTF export already maps Z up to Y up.
                         if (model.userData.upAxis === 'Z') model.rotation.x = -Math.PI / 2
                         model.position.copy(center).negate()
-                        weatherSurfaces(model, reflections)
+                        weatherSurfaces(model, reflections, center)
                         model.traverse((o) => {
                             if (!(o instanceof Mesh)) return
                             const materials = Array.isArray(o.material) ? o.material : [o.material]

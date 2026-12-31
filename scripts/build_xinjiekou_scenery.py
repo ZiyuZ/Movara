@@ -1171,6 +1171,47 @@ def monument():
             )
             b.rod((x, y, 1.37), (x, y, 1.42), 0.15, dark)
     place(b.mesh(), scale=scale)
+    # Twin optics in the outer bed, outside the circular walk. Each beam
+    # affects only its receiver material, never the traffic lanes or drivers.
+    b = Batch("Recessed monument floodlights")
+    sculpture, pedestal = [], []
+    for x, y, key in [
+        (-3.7, -5.65, 1.0),
+        (3.7, -5.65, 0.58),
+        (-3.7, 5.65, 0.68),
+        (3.7, 5.65, 0.82),
+    ]:
+        b.rod((x, y, 0.48), (x, y, 1.04), 0.058, charcoal)
+        for side, beams, target, spread, power in [
+            (-1, sculpture, 9.25, 19, 3.6),
+            (1, pedestal, 3.2, 34, 0.29),
+        ]:
+            u, v = x + side * 0.116, y
+            dz = target - 1.04
+            distance = math.sqrt(u * u + v * v + dz * dz)
+
+            def point(t, u=u, v=v, dz=dz, distance=distance):
+                return (
+                    u - u * t / distance,
+                    v - v * t / distance,
+                    1.04 + dz * t / distance,
+                )
+
+            b.rod(point(-0.14), point(0.16), 0.102, charcoal, n=12)
+            b.rod(point(0.16), point(0.166), 0.082, lamp, n=12)
+            # glTF Y-up source position, aim height, cone falloff and gain.
+            beams.extend(
+                [
+                    u,
+                    1.04,
+                    -v,
+                    target,
+                    cos(math.radians(spread)),
+                    cos(math.radians(spread * 0.40)),
+                    power * key,
+                ]
+            )
+    place(b.mesh())
     # Stepped pale granite pier with a projecting vertical inscription panel.
     b = Batch("Memorial steps")
     stone = pbr(material("Memorial granite", "d1c2ac", 0.68), strength=0.26)
@@ -1221,6 +1262,7 @@ def monument():
     for z in (2.31, 3.15, 3.99):
         b.box(0, 0, z, 3.354, 3.354, 0.012, roof, 0.035)
     b.box(0, -1.7, 1.47, 2.22, 0.17, 3.36, stone, 0.025)
+    stone["movaraUplights"] = pedestal
     finish(b, bevel=0.016)
     b = Batch("Dedication")
     img = Image.new("RGB", (512, 1024), "#d1c2ac")
@@ -1241,6 +1283,7 @@ def monument():
         anchor="mm",
     )
     label = material("Inscription", "ffffff", 0.68)
+    label["movaraUplights"] = pedestal
     map_texture(label, img, "Base Color")
     b.face(
         [
@@ -1573,6 +1616,12 @@ def monument():
     for v in obj.data.vertices:
         v.co.z = 5.37 + (v.co.z - low) * 5.75 / (high - low)
 
+    # The same alloys are used in storefronts. Keep the beam receivers local.
+    for i, original in enumerate(obj.data.materials):
+        receiver = original.copy()
+        receiver.name = "Monument " + original.name
+        receiver["movaraUplights"] = sculpture
+        obj.data.materials[i] = receiver
     # Bake both representations from the final sculpt, including its UVs.
     coarse = place(obj.data.copy())
     coarse.name = "Monument street silhouette"
