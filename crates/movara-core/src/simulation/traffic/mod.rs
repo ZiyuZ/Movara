@@ -33,6 +33,7 @@ use crate::environment::RoadHazard;
 use crate::error::{CoreError, ensure_finite};
 use crate::math::{DeterministicRng, Pose3, Vec3, normalize_angle};
 use crate::network::conflict_graph::{ConflictKind, ConflictZone};
+use crate::network::geometry::TURN_MIN_ANGLE_RAD as TURN_SIGNAL_ANGLE;
 use crate::road_layout::parameter_error;
 use crate::signal::SignalColor;
 use crate::signal::{
@@ -108,7 +109,6 @@ pub(super) const FOLLOW_CLEARANCE_M: f64 = 0.35;
 const CONFLICT_STOP_MARGIN: f64 = 0.35;
 pub(super) const SAFETY_MARGIN_M: f64 = 0.15;
 pub(super) const MAX_ACCEL_JERK: f64 = 2.4;
-const TURN_SIGNAL_ANGLE: f64 = 0.25;
 const YIELD_RECOVERY_DELAY: f64 = 4.0;
 const YIELD_RECOVERY_SPEED: f64 = 0.8;
 
@@ -313,65 +313,53 @@ fn lookahead_turn(network: &RoadNetwork, vehicle: &Vehicle) -> Result<f64, CoreE
         DriverStyle::Standard | DriverStyle::SlowReaction => 2.2,
     };
     let mut distance = (vehicle.speed * lead_time).clamp(20.0, 38.0);
-    let (mut index, mut station) = (vehicle.lane_index, vehicle.s_along_lane);
-    let is_cyclist = vehicle.is_cyclist();
-    let heading = if is_cyclist {
-        network.sample_lane_pose(index, station)?.yaw
-    } else {
-        vehicle.pose.yaw
-    };
+    let lanes = &network.driving_lanes;
+    let mut lane = &lanes[vehicle.lane_index];
+    let mut remaining = lane.length - vehicle.s_along_lane;
+    // The trip cursor advances after motion, so this step may already have
+    // crossed a lane boundary. Align the route with the actual current lane.
+    let route = vehicle
+        .motor_trip()
+        .map(|t| t.remaining())
+        .unwrap_or_default();
+    let mut path = route.iter().skip_while(|&&i| i != lane.index).skip(1);
+    let mut tm = vehicle.carla_tm_route();
     let mut approach = vehicle.approach;
-    for _ in 0..network.driving_lanes.len() {
-        let lane = &network.driving_lanes[index];
-        let remaining = lane.length - station;
-        let ahead = network.sample_lane_pose(index, (station + distance).min(lane.length))?;
-        let turn = normalize_angle(ahead.yaw - heading);
-        let successors = network.usable_successors(lane, is_cyclist, approach);
-        if turn.abs() > TURN_SIGNAL_ANGLE
-            || remaining > distance
-            || successors.clone().next().is_none()
-        {
-            return Ok(turn);
-        }
-        distance -= remaining;
-        if let Some(next) = vehicle
-            .planned_successor
-            .filter(|next| successors.clone().any(|candidate| candidate == *next))
-            .or_else(|| {
-                (successors.clone().count() == 1)
-                    .then(|| successors.clone().next())
-                    .flatten()
-            })
-        {
-            // Sample enough of the bend to recognize it at the approach horizon.
-            let probe =
-                network.sample_lane_pose(next, 5.0_f64.min(network.driving_lanes[next].length))?;
-            let turn = normalize_angle(probe.yaw - heading);
-            if turn.abs() > TURN_SIGNAL_ANGLE {
-                return Ok(turn);
+    for hop in 0..lanes.len() {
+        if !lane.is_junction_lane {
+            if remaining > distance {
+                break;
             }
-            approach = network.next_approach(approach, index, next);
-            (index, station) = (next, 0.0);
-            continue;
+            distance -= remaining;
         }
-        // At an unresolved fork, signal only a direction shared by all choices.
-        let (mut least, mut greatest) = (f64::INFINITY, f64::NEG_INFINITY);
-        for next in successors {
-            let probe = network.sample_lane_pose(
-                next,
-                distance.max(5.0).min(network.driving_lanes[next].length),
-            )?;
-            let turn = normalize_angle(probe.yaw - heading);
-            least = least.min(turn);
-            greatest = greatest.max(turn);
-        }
-        return Ok(if least > TURN_SIGNAL_ANGLE {
-            least
-        } else if greatest < -TURN_SIGNAL_ANGLE {
-            greatest
+        let mut options = network.usable_successors(lane, vehicle.is_cyclist(), approach);
+        let selected = path.next().copied().or_else(|| tm.next());
+        let selected = if hop == 0 {
+            vehicle.planned_successor.or(selected)
         } else {
-            0.0
-        });
+            selected
+        };
+        let next = match selected {
+            Some(index) => options.find(|&i| i == index),
+            None => options.next().filter(|_| options.next().is_none()),
+        };
+        let Some(next) = next else {
+            // A shared fork has no known intent until the route is chosen.
+            break;
+        };
+        let exit = &lanes[next];
+        // Only compare road tangents at the two ends of a movement. A
+        // connector can sweep around an island and still lead straight on.
+        let fork = !lane.is_junction_lane && lane.successors.len() > 1;
+        if !exit.is_junction_lane && (approach.is_some() || fork) {
+            let entry = &lanes[approach.unwrap_or(lane.index)];
+            let incoming = network.sample_lane_pose(entry.index, entry.length)?;
+            let outgoing = network.sample_lane_pose(next, 0.)?;
+            return Ok(normalize_angle(outgoing.yaw - incoming.yaw));
+        }
+        remaining = exit.length;
+        approach = network.junction_entry(approach, lane.index, next);
+        lane = exit;
     }
     Ok(0.0)
 }

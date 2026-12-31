@@ -73,9 +73,22 @@ impl RoadNetwork {
         Ok(())
     }
 
-    /// Carry the original incoming lane through the junction without copying lanes.
+    /// Route search can merge paths when no exit depends on the entry.
     pub fn next_approach(&self, current: Option<usize>, from: usize, to: usize) -> Option<usize> {
-        if self.restricted_turns.is_empty() || !self.driving_lanes[to].is_junction_lane {
+        if self.restricted_turns.is_empty() {
+            return None;
+        }
+        self.junction_entry(current, from, to)
+    }
+
+    /// A moving vehicle keeps its entry for signalling even on unrestricted maps.
+    pub(crate) fn junction_entry(
+        &self,
+        current: Option<usize>,
+        from: usize,
+        to: usize,
+    ) -> Option<usize> {
+        if !self.driving_lanes[to].is_junction_lane {
             None
         } else if self.driving_lanes[from].is_junction_lane {
             current

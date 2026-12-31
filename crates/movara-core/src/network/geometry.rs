@@ -31,7 +31,7 @@ const COMFORT_LATERAL_ACCEL: f64 = 2.4;
 const CURVE_APPROACH_DECEL: f64 = 1.5;
 pub(crate) const CURVE_LOOKAHEAD_M: f64 = 60.0;
 const MIN_EXIT_WIDTH_M: f64 = 2.0;
-pub(super) const TURN_MIN_ANGLE_RAD: f64 = 25.0 * PI / 180.0;
+pub(crate) const TURN_MIN_ANGLE_RAD: f64 = 25.0 * PI / 180.0;
 
 impl RoadNetwork {
     /// Build a runtime [`RoadNetwork`] from a parametric [`RoadLayout`].

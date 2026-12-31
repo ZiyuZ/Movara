@@ -351,7 +351,7 @@ impl World {
                 ego.approach = self
                     .map
                     .network
-                    .next_approach(ego.approach, ego.lane_index, lane);
+                    .junction_entry(ego.approach, ego.lane_index, lane);
             }
             ego.lane_index = lane;
             ego.lateral = rejoin;

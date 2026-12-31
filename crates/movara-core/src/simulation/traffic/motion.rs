@@ -400,7 +400,7 @@ impl World {
                 vehicle.approach =
                     self.map
                         .network
-                        .next_approach(vehicle.approach, vehicle.lane_index, next);
+                        .junction_entry(vehicle.approach, vehicle.lane_index, next);
                 vehicle.lane_index = next;
                 vehicle.planned_successor = vehicle
                     .trip

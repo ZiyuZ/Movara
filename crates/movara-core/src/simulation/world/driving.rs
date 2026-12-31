@@ -186,7 +186,7 @@ impl World {
         {
             car.approach =
                 self.network()
-                    .next_approach(before.approach, before.lane_index, car.lane_index);
+                    .junction_entry(before.approach, before.lane_index, car.lane_index);
             if let Some(trip) = &mut state.itinerary {
                 MotorTrip::follow_manual(trip, car.lane_index);
             }
