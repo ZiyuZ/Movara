@@ -1,5 +1,5 @@
 import type { WetLights } from './wetLights'
-import { sandCover } from './weather'
+import { sandCover, surfaceWetness as wet, snowCover as frost, puddleCover as water } from './weather'
 import type { Scans } from './streetAssets'
 import type { Texture } from 'three'
 import type { Node } from 'three/webgpu'
@@ -119,9 +119,6 @@ export function groundNodes(
 ) {
     const rain = uniform(0),
         seconds = uniform(0)
-    const wet = uniform(0),
-        water = uniform(0),
-        frost = uniform(0)
     const p = positionWorld.xz
     const grass = detail(scans?.grass ?? lawn, scans ? 4.6 : 5.6)
     const tint = fbm(p.div(38))
@@ -206,12 +203,6 @@ export function groundNodes(
             paint.r.greaterThan(0.24).select(base.g.sub(0.5).mul(1.45), grain.r.sub(0.5).mul(1.18)),
         )
         .mul(near)
-    const coords = attribute('lane', 'vec2')
-    const tracks = smoothstep(0.055, 0.37, coords.x.abs().sub(0.76).abs()).oneMinus()
-    const braking = smoothstep(1, 16, coords.y)
-        .oneMinus()
-        .mul(smoothstep(0.2, 1.2, coords.y))
-    const wear = tracks.mul(braking.mul(0.16).add(0.08)).mul(near)
     const scan = scans && detail(scans.asphalt, 4.8)
     const slabScan = scans && texture(scans.paving, stoneUv)
     const scanned = scan && slabScan && asphalt.select(scan.base, slabScan)
@@ -225,7 +216,7 @@ export function groundNodes(
     const field = fbm(p.div(21))
     const aging = patina && texture(patina, rotate(p, 17).div(16).add(tint.mul(0.075)))
     const cracks = aging ? aging.r.mul(smoothstep(-0.26, 0.28, tint)).mul(near) : float(0)
-    const dirt = aging ? aging.g.mul(tracks.mul(-0.5).add(1)).mul(near) : float(0)
+    const dirt = aging ? aging.g.mul(near) : float(0)
     const litter = patina
         ? texture(patina, rotate(p, -26).div(9))
               .b.mul(walk.select(smoothstep(0.09, 0.55, tile.y).oneMinus(), 0))
@@ -233,18 +224,22 @@ export function groundNodes(
         : float(0)
     // Soft wet fringe outside each pool. Filter the shoreline over a pixel at grazing angles.
     const edge = poolEdge(p, water, field)
-    const w = fwidth(edge).max(0.06)
+    const w = fwidth(edge).max(0.095)
     const coverage = asphalt.select(smoothstep(0, 0.24, water), 0)
     const pool = smoothstep(w.negate(), w, edge).mul(coverage)
     const damp = smoothstep(-0.24, 0.08, edge).mul(coverage)
     const compact = grain.b.sub(0.5).mul(near)
     const snow = frost.mul(field.mul(0.58).add(0.88)).mul(asphalt.select(0.78, 1)).saturate()
-    const shade = wet.mul(0.42).add(damp.mul(0.12)).add(pool.mul(0.16)).oneMinus()
+    // Local aggregate and the broad drainage field break up the sheen
+    // between puddles. Reuse existing samples and fade fine variation at range.
+    const micro = scan && slabScan ? asphalt.select(scan.grain.b, slabScan.b) : grain.b
+    const pores = micro.sub(0.58).mul(near)
+    const film = wet.mul(field.mul(-0.56).add(0.88).sub(pores.mul(0.32))).saturate()
+    const shade = film.mul(0.43).add(damp.mul(0.1)).add(pool.mul(0.12)).oneMinus()
     const road = walk
         .select(slab, paint)
         .mul(grit.add(1))
         .mul(mix(1, grainTone, near.mul(walk.select(0.15, 1))))
-        .mul(wear.oneMinus())
         .mul(asphalt.select(cracks.mul(0.56).add(dirt.mul(0.21)).oneMinus(), 1))
         .mul(shade)
         .mul(asphalt.select(field.mul(0.29).add(1), 1))
@@ -260,16 +255,15 @@ export function groundNodes(
         vec3(0.61, 0.68, 0.76).mul(compact.mul(0.3).add(1)),
         snow,
     )
-    const micro = scanned?.b ?? grain.b
-    const stoneRoughness = wet
-        .mul(-0.56)
-        .add(0.94)
+    const stoneRoughness = film
+        .mul(-0.55)
+        .add(0.86)
+        .sub(damp.mul(0.065))
         .add(compact.mul(0.23))
-        .add(micro.sub(0.55).mul(near).mul(0.42))
-        .sub(wear)
+        .add(pores.mul(0.32))
         .sub(asphalt.select(dirt.mul(0.17), 0))
     const roughnessNode = mix(
-        mix(stoneRoughness, 0.085, pool),
+        mix(stoneRoughness, 0.115, pool),
         field.mul(0.17).add(0.87),
         snow,
     ).clamp(0.08, 1)
@@ -322,24 +316,28 @@ export function groundNodes(
     const darkness = uniform(0)
     const radiance = land
         ? texture(land.illumination, p.div(land.span).add(0.5))
-              .a.mul(smoothstep(1, 5, positionWorld.y.abs()).oneMinus())
+              .r.mul(smoothstep(1, 5, positionWorld.y.abs()).oneMinus())
               .mul(darkness)
-              .mul(vec3(1.24, 0.87, 0.47))
+              .mul(vec3(0.91, 0.66, 0.39))
         : vec3(0)
     const lampLight = reflections?.highlight(
         normalNode,
         asphalt.select(wet.mul(0.18).add(pool.mul(0.66)).mul(snow.oneMinus()).mul(near), 0),
     )
+    const grassRough = scans ? mix(0.94, grass.base.b, lawnAmount) : float(0.94)
     return {
-        wet,
         rain,
         seconds,
-        water,
-        frost,
         darkness,
         terrain,
         lawnNormal: scans ? groundNormal(grass.base, lawnAmount.mul(0.5)) : undefined,
-        lawnRough: scans ? mix(0.94, grass.base.b, lawnAmount) : undefined,
+        lawnRough: paving
+            ? mix(
+                  grassRough,
+                  wet.mul(-0.5).add(0.86).add(tint.mul(0.13)),
+                  paving.paved.mul(frost.oneMinus()),
+              )
+            : grassRough,
         paint: paint.mul(wornInk()),
         radiance,
         lawnLight: radiance.mul(terrain),

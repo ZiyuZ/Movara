@@ -4,4 +4,12 @@ import type { MovementRule } from "./MovementRule";
 /**
  * Cubic control distances from the source and destination along the lane tangents.
  */
-export type MovementCurve = { link: MovementRule, handles: [number, number], };
+export type MovementCurve = { link: MovementRule, handles: [number, number],
+/**
+ * Signed lateral displacement at the midpoint, positive to the left.
+ */
+mid_offset?: number,
+/**
+ * Short broken centre marking within a broad cycle turn.
+ */
+cycle_divider?: boolean, };

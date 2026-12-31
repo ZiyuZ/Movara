@@ -80,7 +80,9 @@ export function SceneDetail({
     center,
     active,
     radius,
+    reflections,
 }: {
+    reflections: import('./wetLights').WetLights
     views: StreetVisibility
     tiles: SceneTile[]
     center: Vector3
@@ -112,7 +114,7 @@ export function SceneDetail({
                 let detail = prepared.get(model)
                 if (!detail) {
                     if (model.userData.upAxis === 'Z') model.rotation.x = -Math.PI / 2
-                    weatherSurfaces(model)
+                    weatherSurfaces(model, reflections)
                     parent.updateWorldMatrix(true, false)
                     detail = tileDetail(model)
                     prepared.set(model, detail)
@@ -135,7 +137,7 @@ export function SceneDetail({
             pool.current = undefined
             live.dispose()
         }
-    }, [tiles, center, views])
+    }, [tiles, center, views, reflections])
     useEffect(() => {
         if (!active) pool.current?.suspend()
         due.current = 0

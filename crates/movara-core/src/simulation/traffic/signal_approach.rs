@@ -79,7 +79,7 @@ pub(super) fn aspect(
 ) -> Option<SignalColor> {
     lane.signal_junction_id
         .zip(lane.signal_group)
-        .map(|(id, group)| signals.lane_color(id, group, lane))
+        .map(|(id, group)| signals.entry_color(id, group, lane))
 }
 
 pub(in crate::simulation) fn red_or_yellow(
@@ -280,6 +280,13 @@ impl World {
             approach_stop(lane, 0.)
         };
 
+        if lane.left_wait_entry
+            && stop_line.is_none()
+            && let [next] = lane.successors.as_slice()
+        {
+            let turn = &self.map.network.driving_lanes[*next];
+            stop_line = approach_stop(turn, lane.length);
+        }
         // Only react to a downstream signal observed by this driver.
         if view.is_some() && stop_line.is_none() {
             stop_line = self

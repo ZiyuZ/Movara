@@ -4,6 +4,9 @@ use super::*;
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct WalkingPolicy {
+    /// Upper bound for extra time spent at a plaza turnaround.
+    #[serde(default)]
+    pub plaza_pause_s: f64,
     pub hurry_fraction: f64,
     pub walk_speed_mps: f64,
     pub run_speed_mps: f64,
@@ -12,6 +15,7 @@ pub struct WalkingPolicy {
 impl Default for WalkingPolicy {
     fn default() -> Self {
         Self {
+            plaza_pause_s: 0.,
             hurry_fraction: 1.,
             walk_speed_mps: 1.325,
             run_speed_mps: 3.05,
@@ -22,6 +26,7 @@ impl Default for WalkingPolicy {
 impl WalkingPolicy {
     pub fn validate(&self) -> Result<(), CoreError> {
         for (field, value, lo, hi) in [
+            ("plaza_pause_s", self.plaza_pause_s, 0., 60.),
             ("hurry_fraction", self.hurry_fraction, 0., 1.),
             ("walk_speed_mps", self.walk_speed_mps, 0.6, 1.9),
             ("run_speed_mps", self.run_speed_mps, 2.1, 5.),

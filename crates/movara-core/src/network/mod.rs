@@ -94,6 +94,9 @@ pub struct DirectedLane {
     pub approach_direction: Option<ApproachDirection>,
     #[serde(default)]
     pub left_turn_only: bool,
+    /// This dedicated approach leads to a separately signalled waiting line.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) left_wait_entry: bool,
     #[serde(default)]
     pub right_turn_only: bool,
     /// Static restrictions include entry into connectors without a legal exit.

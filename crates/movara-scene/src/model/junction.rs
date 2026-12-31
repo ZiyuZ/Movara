@@ -39,6 +39,10 @@ pub enum JunctionControl {
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct JunctionGeometry {
+    /// Second stop line on dedicated near-side left turns, measured from the cut.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub left_wait_m: Option<f64>,
     /// Draw the through divider around a centre island on this approach.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
@@ -62,6 +66,7 @@ pub struct JunctionGeometry {
 impl Default for JunctionGeometry {
     fn default() -> Self {
         Self {
+            left_wait_m: None,
             through_guide: None,
             corner_plantings: None,
             island_radius: None,
@@ -74,6 +79,9 @@ impl Default for JunctionGeometry {
 
 impl JunctionGeometry {
     pub(crate) fn validate(self) -> Result<(), CoreError> {
+        if self.left_wait_m.is_some_and(|s| !(8.0..=25.).contains(&s)) {
+            return Err(invalid("Use an 8–25 m left-turn waiting area"));
+        }
         if !(2.0..=60.).contains(&self.clearance)
             || !(0.0..=20.).contains(&self.crossing_offset)
             || !(0.5..=20.).contains(&self.stop_gap)
@@ -117,6 +125,14 @@ pub struct MovementRule {
 pub struct MovementCurve {
     pub link: MovementRule,
     pub handles: [f64; 2],
+    /// Signed lateral displacement at the midpoint, positive to the left.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub mid_offset: Option<f64>,
+    /// Short broken centre marking within a broad cycle turn.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts-export", ts(as = "Option<bool>", optional))]
+    pub cycle_divider: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

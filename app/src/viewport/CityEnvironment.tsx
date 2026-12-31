@@ -24,9 +24,7 @@ import { extend, useFrame } from '@react-three/fiber'
 import {
     InstancedBufferAttribute,
     InstancedMesh,
-    PointLight,
     Vector3,
-    MathUtils,
     DoubleSide,
     FrontSide,
 } from 'three'
@@ -578,50 +576,15 @@ export function CityEnvironment({
     const glass = useRef<MeshStandardNodeMaterial>(null)
     const stone = useRef<MeshStandardNodeMaterial>(null)
     const light = useRef<MeshStandardNodeMaterial>(null)
-    // Baked road illumination covers the entire city. A small, fixed pool
-    // also lights moving cars and tree crowns immediately around the camera.
-    const posts = useMemo(
-        () =>
-            Array.from({ length: batches.light.length }, (_, i) =>
-                new Vector3().fromArray(batches.light.matrices, i * 16 + 12),
-            ),
-        [batches],
-    )
-    const nearby = useMemo(
-        () => [new PointLight(0xffdaa0, 0, 17), new PointLight(0xffdaa0, 0, 17)],
-        [],
-    )
-    const focus = useMemo(() => new Vector3(), [])
     const materials: Partial<Record<keyof Batches, Ref<MeshStandardNodeMaterial>>> = {
         skyline: horizon,
         glass,
         stone,
         light,
     }
-    useFrame(({ camera }) => {
+    useFrame(() => {
         if (!active) return
-        const elevation = sky.sun_elevation_deg ?? 42
-        const darkness = twilight(elevation)
-        camera.getWorldDirection(focus).multiplyScalar(7).add(camera.position)
-        let first = Infinity,
-            second = Infinity
-        const [a, b] = nearby
-        if (darkness > 0)
-            for (const post of posts) {
-                const d = focus.distanceToSquared(post)
-                if (d >= second) continue
-                if (d < first) {
-                    second = first
-                    b.position.copy(a.position)
-                    first = d
-                    a.position.copy(post)
-                } else {
-                    second = d
-                    b.position.copy(post)
-                }
-            }
-        a.intensity = darkness * 65 * (1 - MathUtils.smoothstep(first, 60, 280))
-        b.intensity = darkness * 65 * (1 - MathUtils.smoothstep(second, 60, 280))
+        const darkness = twilight(sky.sun_elevation_deg)
         const windows = usePreferences.getState().windows
         const lit = windows === 'auto' ? darkness : Number(windows === 'on')
         if (horizon.current) horizon.current.emissiveIntensity = lit * 0.36
@@ -631,9 +594,6 @@ export function CityEnvironment({
     })
     return (
         <>
-            {nearby.map((lamp) => (
-                <primitive key={lamp.uuid} object={lamp} />
-            ))}
             {stage >= 3 && trees && <Trees trees={trees} sites={layout.trees} />}
             {(Object.keys(batches) as (keyof Batches)[]).map((kind) => {
                 const items = batches[kind]

@@ -89,8 +89,9 @@ export function streetPipeline(
     // Apply filmic tone mapping exactly once, without altering the 2D renderer.
     const exposure = uniform(1.3)
     const film = toneMapping(AgXToneMapping, exposure, vec4(light.rgb, 1))
-    const contrast = film.rgb.pow(1.23).mul(1.2)
-    const graded = mix(luminance(contrast), contrast, 1.15).saturate()
+    // Preserve the black point and white shoulder while lifting dark details.
+    const contrast = film.rgb.mul(film.rgb.oneMinus().mul(film.rgb.sub(0.34)).mul(0.38).add(1))
+    const graded = mix(luminance(contrast), contrast, 1.09).saturate()
     const aa = ultra || quality === 'high' ? smaa(vec4(graded.rgb, 1)) : null
     if (aa) resources.push(aa)
     const glass = aa ? windshield(aa.getTextureNode()) : undefined

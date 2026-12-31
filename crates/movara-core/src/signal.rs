@@ -1177,6 +1177,31 @@ impl JunctionSignalController {
         }
     }
 
+    // Permission to enter the waiting area does not change the visible left arrow.
+    pub(crate) fn entry_color(
+        &self,
+        id: u64,
+        group: SignalGroup,
+        lane: &crate::DirectedLane,
+    ) -> SignalColor {
+        let color = self.lane_color(id, group, lane);
+        if lane.left_wait_entry
+            && color == SignalColor::Red
+            && let Some(state) = self.junctions.get(&id)
+            && state.timing.phasing_scheme == PhasingScheme::Custom
+            && state.override_mode == JunctionSignalOverride::Auto
+            && self.group_override(group).is_none()
+            && let Some(a) = lane.approach_direction
+            && let Some(stage) = state.stage()
+            && !stage.held_lanes.contains(&lane.key)
+            && state.timing.stages[(state.stage_index + 1) % state.timing.stages.len()].left
+                [a.index()]
+        {
+            return state.stage_lamps(false)[a.index()];
+        }
+        color
+    }
+
     pub(crate) fn lane_color(
         &self,
         junction_id: u64,
@@ -1255,7 +1280,7 @@ impl JunctionSignalController {
             )
             || state.override_mode != JunctionSignalOverride::Auto
             || self.group_override(group).is_some()
-            || self.lane_color(id, group, lane) != SignalColor::Green
+            || self.entry_color(id, group, lane) != SignalColor::Green
         {
             return None;
         }

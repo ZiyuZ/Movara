@@ -9,7 +9,6 @@ import {
     positionWorld,
     smoothstep,
     texture,
-    uniform,
     uv,
     varying,
     vec2,
@@ -17,8 +16,7 @@ import {
 } from 'three/tsl'
 import type { StreetKit } from './streetAssets'
 import { poolEdge } from './terrain'
-import { sky } from './weather'
-import { useCamera } from '@/store/camera'
+import { surfaceWetness as wet, snowCover as frost, puddleCover as water } from './weather'
 import { toThree } from '@/lib/coords'
 import type { MapProps } from './RoadNetworkMesh'
 import { canvas, tile, sequence } from './textures'
@@ -155,10 +153,7 @@ function Details({
 }
 const Surface = extend(MeshStandardNodeMaterial)
 function Repairs({ kit, items }: { kit: StreetKit; items: Matrix4[] }) {
-    const { wet, water, frost, nodes } = useMemo(() => {
-        const wet = uniform(0),
-            water = uniform(0),
-            frost = uniform(0)
+    const nodes = useMemo(() => {
         const row = instanceIndex.mod(4).toFloat()
         const at = varying(vec2(uv().x, row.add(uv().y.mul(0.96).add(0.02)).mul(0.25)))
         const albedo = texture(kit.color, at)
@@ -167,20 +162,13 @@ function Repairs({ kit, items }: { kit: StreetKit; items: Matrix4[] }) {
         const pool = smoothstep(-0.12, 0.06, poolEdge(positionWorld.xz, water)).mul(
             smoothstep(0, 0.24, water),
         )
-        const nodes = {
+        return {
             colorNode: albedo.rgb.mul(0.34).mul(wet.mul(-0.48).add(1)),
             normalNode: normalMap(vec3(surface.xy, 1), vec2(0.74)),
             roughnessNode: mix(surface.b, 0.31, wet),
             opacityNode: albedo.a.mul(pool.oneMinus()).mul(smoothstep(0, 0.55, frost).oneMinus()),
         }
-        return { wet, water, frost, nodes }
     }, [kit])
-    useFrame(() => {
-        if (!useCamera.getState().street) return
-        wet.value = sky.road_wetness
-        water.value = sky.puddle_cover
-        frost.value = sky.snow_cover
-    })
     return (
         <Details kind="repair" items={items}>
             <Surface

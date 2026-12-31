@@ -107,7 +107,6 @@ fn fork_mark(
         .outline(&OutlineStyle::new(-0.075))
         .into_iter()
         .find(|p| p.len() == 1 && clearance(&p[0], point(kerb[0])) < 0.01)?;
-    let inset = pad.outline(&OutlineStyle::new(-0.15));
     let surround = |r| std::slice::from_ref(kerb).outline(&OutlineStyle::new(r));
     let tips = pad.overlay(&surround(0.23), OverlayRule::Difference, FillRule::NonZero);
     let mut contours: Vec<Vec<Vec3>> = Vec::new();
@@ -129,21 +128,44 @@ fn fork_mark(
         let &[x, y] = ring
             .iter()
             .min_by(|a, b| distance(a).total_cmp(&distance(b)))?;
-        let &[u, v] = ring
+        // The opening between the two traffic ribbons can extend far
+        // upstream. Measure the painted triangle from the rounded kerb
+        // instead, using the chord across its nose as the base.
+        let arc: Vec<_> = ring
             .iter()
-            .max_by(|a, b| distance(a).total_cmp(&distance(b)))?;
-        let length = (v - y).hypot(u - x);
-        // Aim down the middle of the taper, not at one corner of its base.
-        let (dx, dy) = ring
+            .copied()
+            .filter(|&p| clearance(kerb, point(p)) < 0.24)
+            .collect();
+        let span = |([a, b], [c, d]): ([f64; 2], [f64; 2])| (c - a).hypot(d - b);
+        let Some((a, b)) = arc
             .iter()
-            .filter(|p| (p[0] - x).hypot(p[1] - y) > length * 0.6)
-            .fold((0., 0.), |(a, b), p| (a + p[0] - x, b + p[1] - y));
-        let (sin, cos) = dy.atan2(dx).sin_cos();
-        let world = |[s, t]: [f64; 2]| [x + s * cos - t * sin, y + s * sin + t * cos];
-        let mut strokes = tip.overlay(&inset, OverlayRule::Difference, FillRule::NonZero);
-        strokes.extend(tip.overlay(&surround(0.38), OverlayRule::Intersect, FillRule::NonZero));
-        for i in 0..(length / 1.22).ceil() as usize {
-            let a = i as f64 * 1.22;
+            .enumerate()
+            .flat_map(|(i, &a)| arc[..i].iter().map(move |&b| (a, b)))
+            .max_by(|&a, &b| span(a).total_cmp(&span(b)))
+        else {
+            continue;
+        };
+        let u = (a[0] + b[0]) * 0.5;
+        let v = (a[1] + b[1]) * 0.5;
+        let length = (v - y).hypot(u - x).min(3.6);
+        let (sin, cos) = (v - y).atan2(u - x).sin_cos();
+        let world = |[s, t]: [f64; 2]| {
+            [
+                u + (s - length) * cos - t * sin,
+                v + (s - length) * sin + t * cos,
+            ]
+        };
+        let half = span((a, b)) * 0.5;
+        let triangle = vec![
+            world([0., 0.]),
+            world([length, -half]),
+            world([length, half]),
+        ];
+        let inset = triangle.outline(&OutlineStyle::new(-0.15));
+        let paint = tip.overlay(&triangle, OverlayRule::Intersect, FillRule::NonZero);
+        let mut strokes = paint.overlay(&inset, OverlayRule::Difference, FillRule::NonZero);
+        strokes.extend(paint.overlay(&surround(0.38), OverlayRule::Intersect, FillRule::NonZero));
+        for a in [length - 2.65, length - 1.55] {
             let chevron = [
                 [a, 0.],
                 [a + 2., -3.],
@@ -153,7 +175,7 @@ fn fork_mark(
                 [a + 2., 3.],
             ]
             .map(world);
-            strokes.extend(tip.overlay(
+            strokes.extend(paint.overlay(
                 &chevron.to_vec(),
                 OverlayRule::Intersect,
                 FillRule::NonZero,
@@ -195,6 +217,44 @@ fn fork_mark(
     })
 }
 
+// Round the corner facing the centre of the square separately from the
+// two painted noses. Intersect with the original footprint to retain clearance.
+fn round_corner(ring: &Ring, center: Vec3) -> Ring {
+    let dist = |p: &[f64; 2]| (p[0] - center.x).hypot(p[1] - center.y);
+    let Some((i, &p)) = ring
+        .iter()
+        .enumerate()
+        .min_by(|(_, a), (_, b)| dist(a).total_cmp(&dist(b)))
+    else {
+        return ring.clone();
+    };
+    let mut path = ring.clone();
+    path.rotate_left(i);
+    let outside = |q: &[f64; 2]| (q[0] - p[0]).hypot(q[1] - p[1]) >= 5.;
+    let (Some(first), Some(last)) = (
+        path.iter().position(outside),
+        path.iter().rposition(outside),
+    ) else {
+        return path;
+    };
+    if last <= first + 2 {
+        return path;
+    }
+    let (a, b) = (path[last], path[first]);
+    let mut clipped = path[first..=last].to_vec();
+    for step in 1..16 {
+        let t = step as f64 / 16.;
+        clipped.push(
+            [0, 1].map(|k| (1. - t) * (1. - t) * a[k] + 2. * t * (1. - t) * p[k] + t * t * b[k]),
+        );
+    }
+    ring.overlay(&clipped, OverlayRule::Intersect, FillRule::NonZero)
+        .into_iter()
+        .filter(|s| s.len() == 1)
+        .max_by(|a, b| a.area().total_cmp(&b.area()))
+        .map_or(path, |mut s| s.remove(0))
+}
+
 fn planters(
     marks: &mut Vec<PavementMark>,
     blocked: &mut Vec<Ring>,
@@ -202,7 +262,7 @@ fn planters(
     center: Vec3,
     island: Option<f64>,
     surfaces: &[&RoadSurface],
-) -> Vec<CornerPlanting> {
+) -> (Vec<CornerPlanting>, Vec<CornerPlanting>) {
     let offset = |r| OutlineStyle::new(r).line_join(LineJoin::Round(0.18));
     let lift = |ring: &Ring| {
         ring.iter()
@@ -210,6 +270,7 @@ fn planters(
             .collect()
     };
     let mut result = vec![];
+    let mut separators = vec![];
     for walk in surfaces.iter().filter(|s| s.kind == "sidewalk") {
         let curb = &walk.inner_boundary;
         // Both ends must match the same turning movement, even on skew approaches.
@@ -270,19 +331,26 @@ fn planters(
             })
         {
             let band = ribbon(&edge.outer_boundary, &cycle.inner_boundary);
-            let split = band
-                .overlay(blocked, OverlayRule::Difference, FillRule::NonZero)
-                .outline(&offset(-0.34))
-                .outline(&offset(0.19));
+            let opening = band.overlay(blocked, OverlayRule::Difference, FillRule::NonZero);
+            let split = opening.outline(&offset(-0.84)).outline(&offset(0.60));
             if let Some(divider) = split
                 .iter()
                 .filter(|p| p.len() == 1 && p.area() > 3.)
                 .max_by(|a, b| a.area().total_cmp(&b.area()))
             {
-                result.push(CornerPlanting {
+                let inset = divider.outline(&offset(-0.18));
+                let Some(inner) = inset
+                    .iter()
+                    .filter(|p| p.len() == 1)
+                    .max_by(|a, b| a.area().total_cmp(&b.area()))
+                else {
+                    continue;
+                };
+                marks.extend(fork_mark(id, cycle, &opening, &divider[0], center.z));
+                separators.push(CornerPlanting {
                     junction_id: id,
                     perimeter: lift(&divider[0]),
-                    planting: vec![],
+                    planting: lift(&inner[0]),
                 });
                 blocked.push(divider[0].clone());
             }
@@ -312,7 +380,14 @@ fn planters(
             }
             for shape in core.outline(&offset(0.64)) {
                 let [outer] = shape.as_slice() else { continue };
-                let inset = shape.outline(&offset(-0.18));
+                let rounded;
+                let outer = if island.is_some() {
+                    rounded = round_corner(outer, center);
+                    &rounded
+                } else {
+                    outer
+                };
+                let inset = std::slice::from_ref(outer).outline(&offset(-0.18));
                 let [inner] = inset.as_slice() else { continue };
                 if inner.len() != 1 {
                     continue;
@@ -329,7 +404,7 @@ fn planters(
             }
         }
     }
-    result
+    (result, separators)
 }
 
 pub(crate) fn build(
@@ -385,7 +460,7 @@ pub(crate) fn build(
         });
         let start = view.corner_plantings.len();
         if enabled.contains(&id) {
-            let generated = planters(
+            let (generated, separators) = planters(
                 &mut view.pavement_marks,
                 &mut blocked,
                 id,
@@ -436,6 +511,7 @@ pub(crate) fn build(
                 }
             }
             view.corner_plantings.extend(generated);
+            view.corner_plantings.extend(separators);
         }
         report.insert(
             id,

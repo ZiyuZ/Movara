@@ -101,7 +101,14 @@ function LiveWalking({ data, frame }: { data: WorkspaceData; frame: Frame }) {
             }
         }
     }
-    return <WalkingFields policy={policy} patch={patch} note={t('Session policy note')} />
+    return (
+        <WalkingFields
+            hasPlaza={!!data.network.data?.plaza_walks?.length}
+            policy={policy}
+            patch={patch}
+            note={t('Session policy note')}
+        />
+    )
 }
 
 // The inspector samples snapshots at low frequency. Keep the last write visible until

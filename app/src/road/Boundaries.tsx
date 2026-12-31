@@ -373,6 +373,17 @@ export function JunctionLayout({ j, editor }: { j: JunctionSummary; editor: Road
                                 />
                             </label>
                         )}
+                        {geometry.left_wait_m != null && (
+                            <Numeric
+                                label={t('Left-turn waiting area')}
+                                value={geometry.left_wait_m}
+                                min={8}
+                                max={25}
+                                step={0.5}
+                                unit="m"
+                                set={(left_wait_m) => apply({ ...geometry, left_wait_m })}
+                            />
+                        )}
                         <label>
                             <span>{t('Approach crossing')}</span>
                             <Switch

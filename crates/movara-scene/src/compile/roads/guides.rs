@@ -50,11 +50,79 @@ pub(super) fn edge(road: &mut AuthoredRoad, inner: bool, color: &str) {
     }
 }
 
+pub(super) fn waiting_area(
+    road: &mut AuthoredRoad,
+    end: f64,
+    outer: bool,
+) -> Result<(), movara_core::CoreError> {
+    use movara_core::road_layout::{PavementKind, RoadObjectSpec};
+    let width = road.eval_lane_center(0, -1, end)?.width;
+    for (kind, name, s, hdg, length, w) in [
+        (
+            PavementKind::StopLine,
+            movara_core::road_layout::LEFT_WAIT_LINE,
+            end,
+            std::f64::consts::FRAC_PI_2,
+            width,
+            0.4,
+        ),
+        (
+            PavementKind::ArrowLeft,
+            "Direction arrow",
+            end - 4.,
+            0.,
+            4.,
+            1.,
+        ),
+    ] {
+        road.spec.objects.push(RoadObjectSpec {
+            id: format!("{}:{name}", road.spec.id),
+            name: name.into(),
+            object_type: "roadMark".into(),
+            pavement: Some(kind),
+            s,
+            t: 0.,
+            hdg,
+            length,
+            width: w,
+            height: 0.,
+            z_offset: 0.,
+            temporary: false,
+            invalidated: false,
+            radius: None,
+            crossing_owner: None,
+            outlines: vec![],
+            details: Default::default(),
+        });
+    }
+    let section = &mut road.lane_sections[0];
+    // Every bay has a short left boundary. Only the far right edge
+    // continues beyond the second stop bar into the receiving road.
+    section
+        .center
+        .get_or_insert_with(|| lane(0, true))
+        .road_marks = broken(end, "white");
+    if outer {
+        edge(road, false, "white");
+    }
+    Ok(())
+}
+
 fn signal(from: &AuthoredRoad, source: i32) -> bool {
     let facing = if source < 0 { "+" } else { "-" };
     from.signals
         .iter()
         .any(|s| s.dynamic && s.orientation == facing)
+}
+
+pub(super) fn cycle_divider(link: &mut AuthoredRoad, width: f64) {
+    let mut marks = broken(link.length, "white");
+    let line = &mut marks[1].lines[0];
+    line.t_offset = width * 0.5;
+    line.length = 1.;
+    line.space = 1.;
+    line.width = 0.1;
+    link.lane_sections[0].right[0].road_marks = marks;
 }
 
 pub(super) fn bicycle(from: &AuthoredRoad, source: i32, link: &mut AuthoredRoad) {

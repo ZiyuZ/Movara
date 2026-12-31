@@ -122,38 +122,6 @@ class Batch {
         this.strip(a, seam, asphalt)
         this.strip(seam, b, '#747d82')
     }
-    driving(s: RoadSurface, stops: PavementMark[]) {
-        const [a, b] = compactStrip(s.inner_boundary, s.outer_boundary)
-        if (!a.length || !b.length) return
-        if (a.length !== b.length) return this.strip(a, b, asphalt)
-        const end = s.key.lane_id < 0 ? a.length - 1 : 0
-        const stop = stops.find((m) => {
-            const x = (a[end].x + b[end].x) * 0.5 - m.center.x,
-                y = (a[end].y + b[end].y) * 0.5 - m.center.y
-            const cos = Math.cos(m.heading),
-                sin = Math.sin(m.heading)
-            return Math.abs(x * cos + y * sin) < m.length / 2 && Math.abs(y * cos - x * sin) < 16
-        })
-        const start = this.positions.length / 3
-        this.strip(a, b, asphalt)
-        while (this.widths.length < start * 2) this.widths.push(20, 100)
-        const sides = a.map((p, i) => Math.hypot(p.x - b[i].x, p.y - b[i].y) * 0.5)
-        const distances = a.map((p, i) =>
-            stop
-                ? Math.abs(
-                      ((p.x + b[i].x) * 0.5 - stop.center.x) * Math.sin(stop.heading) -
-                          ((p.y + b[i].y) * 0.5 - stop.center.y) * Math.cos(stop.heading),
-                  )
-                : 100,
-        )
-        for (let i = 1; i < a.length; i++) {
-            const l = sides[i - 1],
-                r = sides[i],
-                d = distances[i - 1],
-                e = distances[i]
-            this.widths.push(-l, d, -r, e, l, d, l, d, -r, e, r, e)
-        }
-    }
     walk(inner: Vec3[], outer: Vec3[]) {
         const [a, b] = compactStrip(inner, outer)
         if (a.length < 2 || a.length !== b.length) return
@@ -387,8 +355,6 @@ class Batch {
         }
     }
     arrays() {
-        while (!this.isPaint && this.widths.length < (this.positions.length / 3) * 2)
-            this.widths.push(20, 100)
         if (!this.isPaint)
             while (this.paving.length < this.positions.length) this.paving.push(0, 0, 0)
         return {
@@ -430,7 +396,6 @@ export function sidewalkStrips(view: NetworkView, visit: (a: Vec3[], b: Vec3[]) 
 export function surfaces(view: NetworkView, center: Vector3) {
     const ground = new Batch(center),
         markings = new Batch(center, true)
-    const stops = view.pavement_marks.filter((m) => m.kind === 'stop_line')
     const cycleCrossings = new Set<string>()
     const laneKey = (k: RoadSurface['key']) => JSON.stringify([k.road_id, k.section_index, k.lane_id])
     for (const s of view.road_surfaces) {
@@ -445,11 +410,8 @@ export function surfaces(view: NetworkView, center: Vector3) {
             }
             cycleCrossings.add(laneKey(s.key))
         }
-        if (s.kind === 'driving' && !s.is_junction_lane) ground.driving(s, stops)
-        else {
-            const [a, b] = compactStrip(s.inner_boundary, s.outer_boundary)
-            ground.strip(a, b, materials[s.kind] ?? asphalt)
-        }
+        const [a, b] = compactStrip(s.inner_boundary, s.outer_boundary)
+        ground.strip(a, b, materials[s.kind] ?? asphalt)
     }
     sidewalkStrips(view, (a, b) => ground.walk(a, b))
     for (const patch of junctionPatches(view.road_surfaces)) ground.polygon(patch, asphalt)

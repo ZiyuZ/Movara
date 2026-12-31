@@ -1,5 +1,6 @@
 import type { en } from './en'
 export const zh = {
+    'Open in driving view': '直接进入驾驶视角',
     'Square detail': '南京新街口 · 场景精细度',
     'Scene download hint': '进入三维视图后可以调节画质，无需重新下载场景。大小不含共用资源。',
     'Compact scenery': '轻量版',
@@ -188,6 +189,7 @@ export const zh = {
     'Equal handles': '等长手柄',
     'Geometry scope': '作用范围',
     'Junction defaults': '整个路口',
+    'Left-turn waiting area': '左转待驶区长度',
     'Through guide': '直行引导线',
     'Approach crossing': '进口横道',
     'Crosswalk width': '横道宽度',
@@ -723,7 +725,8 @@ export const zh = {
     'Number unchanged': '{{label}}未更改。',
     'Marking length required': '终点桩号须比起点桩号至少大 0.05 m。',
     'Drag to adjust': '左右拖动调整 · Shift 微调 · 单击输入',
-    'Crossing behavior': '过街行为',
+    'Walking behavior': '行人行为',
+    'Plaza pause limit': '广场折返最长停留',
     'Hurry on late green': '赶灯比例',
     'Hurry explanation':
         '绿灯即将结束或过街途中变红时，会跑步通过的行人比例。遇到来车危险时，所有人都可加速避让。',
@@ -1222,7 +1225,8 @@ export const zh = {
     'Example projects': '示例工程',
     'Urban grid': '城市路网',
     'Lane transitions': '车道渐变',
-    'Nanjing signalized square': '南京新街口广场',
+    'Nanjing night drive': '南京新街口 · 夜间驾驶',
+    'Xinjiekou at night': '新街口夜驾',
     'Camera views': '机位',
     'Camera sequences': '演示脚本',
     'Previous shot': '上一个镜头',

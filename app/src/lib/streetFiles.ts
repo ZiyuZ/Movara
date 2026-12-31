@@ -2,7 +2,7 @@
 // Keep this module free of renderer imports so it can run before the first street view.
 import type { VehicleBody, VehicleModel } from '@/generated'
 
-export const species = ['Ash Medium', 'Oak Medium', 'Aspen Medium'] as const
+export const species = ['Ash Medium', 'Oak Medium', 'Aspen Medium', 'London Plane', 'Camphor'] as const
 const root = 'assets/cc0/'
 const channels = (name: string) =>
     ['nor_gl', 'Rough', 'Diffuse'].map((c) => root + name + '_' + c + '.webp')

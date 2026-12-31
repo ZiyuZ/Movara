@@ -1,3 +1,4 @@
+import { readVisibility } from './skyVisibility'
 import { sceneLod } from './sceneLod'
 import { sceneGround, type SceneGround } from './sceneGround'
 import type { ProjectModel } from '@/api/modelFiles'
@@ -94,7 +95,10 @@ function attachments(model: Group) {
         } = marker
         const { x, z } = position
         if (movara === 'lamp') {
-            lamps.push({ x, z, a: yaw, radius: radius ?? 16, intensity })
+            lamps.push({
+                x, z, a: yaw, radius: radius ?? 16, intensity,
+                storefront: marker.circuit === 'windows',
+            })
         } else if (species[index] && radius > 0 && height > 0) {
             // Bound each batch separately so off-camera streets can be culled.
             const key = Math.floor(x / span) + ',' + Math.floor(z / span)
@@ -130,6 +134,7 @@ export function useScenery(
     { view, center, layers }: MapProps & Layers,
     project: ProjectModel | undefined,
     full: boolean,
+    reflections: import('./wetLights').WetLights,
 ) {
     const city = usePreferences((s) => s.city)
     const source = usePreferences((s) => s.scenery)
@@ -189,7 +194,7 @@ export function useScenery(
                         // Blender's default glTF export already maps Z up to Y up.
                         if (model.userData.upAxis === 'Z') model.rotation.x = -Math.PI / 2
                         model.position.copy(center).negate()
-                        weatherSurfaces(model)
+                        weatherSurfaces(model, reflections)
                         model.traverse((o) => {
                             if (!(o instanceof Mesh)) return
                             const materials = Array.isArray(o.material) ? o.material : [o.material]
@@ -206,6 +211,9 @@ export function useScenery(
                                     if (map?.generateMipmaps) map.anisotropy = 4
                             }
                         })
+                        const probes = await readVisibility(model.userData.movaraSky, model.position)
+                        delete model.userData.movaraSky
+                        if (signal.aborted) return
                         const anchors = attachments(model)
                         // Exported tree and lamp markers have been baked into
                         // instance buffers. Keep animated nodes and markers
@@ -238,7 +246,7 @@ export function useScenery(
                             instances,
                             lod: sceneLod(model),
                         }
-                        if (!anchors.buildings.length) set(project)
+                        if (probes || !anchors.buildings.length) set({ ...project, probes })
                         else {
                             const task = startWorker(project)
                             task.postMessage({
@@ -284,6 +292,6 @@ export function useScenery(
             timeline?.dispose()
             if (model) release(model)
         }
-    }, [layoutView, center, layoutLayers, asset, city, fullLayout])
+    }, [layoutView, center, layoutLayers, asset, city, fullLayout, reflections])
     return result?.asset === asset ? result?.scene : undefined
 }

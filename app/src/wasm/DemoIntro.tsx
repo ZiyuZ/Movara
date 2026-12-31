@@ -8,7 +8,7 @@ import {
     CircleGauge,
     FlaskConical,
     Footprints,
-    Map,
+    Moon,
     RotateCcw,
     Route,
     X,
@@ -154,8 +154,8 @@ export function DemoHandoff({
                     variant="ghost"
                     onClick={() => openScene('XinjiekouSquare', 'drive')}
                 >
-                    <Map />
-                    Xinjiekou Square
+                    <Moon />
+                    {t('Xinjiekou at night')}
                 </Button>
                 <Button
                     size="xs"

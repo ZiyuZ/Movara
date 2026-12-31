@@ -258,7 +258,7 @@ pub(super) fn parse(node: Node<'_, '_>) -> Result<RoadObjectSpec, CoreError> {
         "Gore" if node.attribute("type") == Some("roadMark") && !outlines.is_empty() => {
             Some(PavementKind::Gore)
         }
-        "StopLine" => Some(PavementKind::StopLine),
+        "StopLine" | crate::road_layout::LEFT_WAIT_LINE => Some(PavementKind::StopLine),
         "Stencil_STOP" => Some(PavementKind::StopText),
         "Stencil_ArrowUTurn" => Some(PavementKind::ArrowUturn),
         "Stencil_ArrowThroughUTurn" => Some(PavementKind::ArrowThroughUturn),

@@ -122,7 +122,7 @@ export function Workbench() {
             </div>
             <Status data={data} />
             <Palette data={data} />
-            {data.chooseScene && <SceneChoice choose={data.chooseScene} cancel={data.cancelScene} />}
+            {data.chooseScene && <SceneChoice {...data.chooseScene} cancel={data.cancelScene} />}
             {data.pack && <PackageDialog data={data} pack={data.pack} />}
             <Shortcuts />
             <Dialog open={!!data.leaveDraft} onOpenChange={data.cancelLeave}>

@@ -385,7 +385,7 @@ pub(super) fn connect(
     let mut links = settings.map(|s| s.links.clone()).unwrap_or_default();
     let mut curves = std::collections::BTreeMap::new();
     for c in settings.into_iter().flat_map(|s| &s.curves) {
-        if curves.insert(&c.link, c.handles).is_some() {
+        if curves.insert(&c.link, c).is_some() {
             return Err(invalid("Use one curve per lane connection"));
         }
     }
@@ -440,7 +440,7 @@ pub(super) fn connect(
                 dst.id,
                 straight_path(a, b, from, src.id, to, dst.id)?,
             )
-        } else if let Some(handles) = curves.remove(&movement(a, src.id, b, dst.id)) {
+        } else if let Some(curve) = curves.remove(&movement(a, src.id, b, dst.id)) {
             // The corner walk and the adjacent turn need independent radii
             // when a planted verge occupies the space between them.
             connection_road(
@@ -449,7 +449,7 @@ pub(super) fn connect(
                 src.id,
                 to,
                 dst.id,
-                connectors::guided_path(from, src.id, to, dst.id, handles)?,
+                connectors::guided_path(from, src.id, to, dst.id, curve)?,
             )
         } else {
             connector(&junction.id, from, src.id, to, dst.id)?
@@ -573,8 +573,8 @@ pub(super) fn connect(
                         )?;
                         let link = connection_road(&junction.id, from, src, to, dst, path);
                         record_connection(junction, out, from, src, link);
-                    } else if let Some(handles) = key.as_ref().and_then(|k| curves.remove(k)) {
-                        let geometry = connectors::guided_path(from, src, to, dst, handles)?;
+                    } else if let Some(curve) = key.as_ref().and_then(|k| curves.remove(k)) {
+                        let geometry = connectors::guided_path(from, src, to, dst, curve)?;
                         if let Some((center, r)) = junction.central_island {
                             let half = from
                                 .eval_lane_center(0, src, if src > 0 { 0. } else { from.length })?
@@ -720,11 +720,13 @@ pub(super) fn connect(
                 let start =
                     from.eval_lane_center(0, src, if src > 0 { 0. } else { from.length })?;
                 let end = to.eval_lane_center(0, dst, if dst > 0 { to.length } else { 0. })?;
+                let mut divider = false;
                 let path = if explicit {
-                    let Some(handles) = curves.remove(&movement(a, src, b, dst)) else {
+                    let Some(curve) = curves.remove(&movement(a, src, b, dst)) else {
                         continue;
                     };
-                    connectors::guided_path(from, src, to, dst, handles)?
+                    divider = curve.cycle_divider;
+                    connectors::guided_path(from, src, to, dst, curve)?
                 } else if same_axis(a, b) {
                     if let Some((center, r)) = junction.central_island {
                         around_island(0., center, r, from, src, to, dst)?
@@ -739,17 +741,34 @@ pub(super) fn connect(
                 link.elevations = profile::blend(link.length, z, z, 0., 0.);
                 link.lane_sections[0].right[0].lane_type = "biking".into();
                 connector_width(&mut link, start.width, end.width)?;
-                if island.is_none() && same_axis(a, b) {
+                if divider
+                    && start.width >= 3.
+                    && (start.width - end.width).abs() < 1e-5
+                    && link.length > 10.
+                {
+                    guides::cycle_divider(&mut link, start.width);
+                } else if island.is_none() && same_axis(a, b) {
                     guides::bicycle(from, src, &mut link);
                 }
                 record_connection(junction, out, from, src, link);
             }
         }
-        // A direct turn stays on the near side of the monument. Its
-        // divider follows the shared border of the two turning lanes.
-        for pair in direct_left.windows(2) {
-            if pair[0].0 + 1 == pair[1].0 && pair[0].1 + 1 == pair[1].1 {
-                guides::edge(&mut out[pair[1].2], true, "white");
+        // Waiting bays carry their own outer guide.
+        if let Some(end) = approach_layout(settings, &a.source.id, a.visit, a.inbound)
+            .and_then(|arm| arm.geometry.left_wait_m)
+        {
+            for (i, &(_, _, index)) in direct_left.iter().enumerate() {
+                let road = &mut out[index];
+                if end > road.length * 0.35 {
+                    return Err(invalid("Shorten the left-turn waiting area"));
+                }
+                guides::waiting_area(road, end, i + 1 == direct_left.len())?;
+            }
+        } else {
+            for pair in direct_left.windows(2) {
+                if pair[0].0 + 1 == pair[1].0 && pair[0].1 + 1 == pair[1].1 {
+                    guides::edge(&mut out[pair[1].2], true, "white");
+                }
             }
         }
         // One guide between the outermost adjacent through lanes. Never

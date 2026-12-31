@@ -7,7 +7,10 @@ import { useFrame } from '@react-three/fiber'
 import { MathUtils, Mesh, MeshStandardMaterial, type Texture, type Group } from 'three'
 import { MeshStandardNodeMaterial, type WebGPURenderer } from 'three/webgpu'
 import {
+    normalView,
+    positionViewDirection,
     materialColor,
+    materialRoughness,
     mix,
     mx_noise_float,
     positionWorld,
@@ -62,7 +65,9 @@ function needsLights(sun: number, visibility: number, rain: number) {
 }
 const defaults = { ...sky }
 export const snowCover = uniform(0),
-    sandCover = uniform(0)
+    sandCover = uniform(0),
+    surfaceWetness = uniform(0),
+    puddleCover = uniform(0)
 let run: string | undefined
 export function precipitationMask() {
     return Number(sky.rain > 0.001) + 2 * Number(sky.snow > 0.001)
@@ -141,6 +146,8 @@ export function useStreetWeather(active: boolean) {
         )
         snowCover.value = sky.snow_cover
         sandCover.value = sky.sand_cover
+        surfaceWetness.value = sky.road_wetness
+        puddleCover.value = sky.puddle_cover
     }, -2)
 }
 
@@ -169,21 +176,44 @@ export function leafColor(map: Texture) {
 }
 
 // Imported plaza paving has its own PBR maps and lies above the procedural ground.
-export function weatherSurfaces(group: Group) {
+export function weatherSurfaces(group: Group, reflections: import('./wetLights').WetLights) {
     const converted = new Map<MeshStandardMaterial, MeshStandardNodeMaterial>()
     function surface(m: MeshStandardMaterial) {
-        if (!/^(?:Windows )?(Paving|Loam|Lawn|Clipped hedge|Boxwood)(\.|$)/i.test(m.name)) return m
+        const paved = /^(?:Windows )?(Paving|Walk granite)([ .]|$)/i.test(m.name)
+        const glass = /^Low iron glass([ .]|$)/i.test(m.name) && m.transparent
+        if (!glass && !paved && !/^(?:Windows )?(Loam|Lawn|Clipped hedge|Boxwood)(\.|$)/i.test(m.name)) return m
         const previous = converted.get(m)
         if (previous) return previous
         const next = new MeshStandardNodeMaterial()
         MeshStandardMaterial.prototype.copy.call(next, m)
+        converted.set(m, next)
+        if (glass) {
+            const grazing = normalView.dot(positionViewDirection).abs().saturate().oneMinus().pow(5)
+            // Keep the display visible face on and pick up the street at
+            // oblique angles.
+            next.opacityNode = grazing.mul(0.49).add(0.19)
+            next.roughnessNode = materialRoughness.add(surfaceWetness.mul(0.055))
+            next.emissiveNode = reflections.highlight(normalView, grazing.mul(0.42).add(0.31), true)
+            return next
+        }
+        // Stone holds a broken film. Leave the joints rougher and restore
+        // diffuse scattering when covered with snow or dust.
+        const film = surfaceWetness.mul(patch).saturate()
+        const base = paved ? materialColor.rgb.mul(film.mul(-0.35).add(1)) : materialColor.rgb
+        if (paved) {
+            const wet = materialRoughness.mul(0.28).add(0.095)
+            next.roughnessNode = mix(
+                mix(materialRoughness, wet, film),
+                0.9,
+                snowCover.max(sandCover).mul(patch).saturate(),
+            )
+        }
         next.colorNode = mix(
-            mix(materialColor.rgb, vec3(0.48, 0.34, 0.17), sandCover.mul(patch).saturate()),
+            mix(base, vec3(0.48, 0.34, 0.17), sandCover.mul(patch).saturate()),
             vec3(0.72, 0.78, 0.84),
             snowCover.mul(patch).saturate(),
         )
         next.normalScale.copy(m.normalScale)
-        converted.set(m, next)
         return next
     }
     group.traverse((o) => {

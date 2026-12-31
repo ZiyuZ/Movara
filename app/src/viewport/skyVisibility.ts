@@ -3,8 +3,8 @@
 // Relight this field at draw time, including when the sun or clouds move.
 export type Building = { x: number; z: number; a: number; w: number; d: number; height: number; base?: number }
 export type Visibility = ReturnType<typeof bakeVisibility>
-export const levels = 4
-export const spacing = 10
+const levels = 4
+const spacing = 10
 
 export function bakeVisibility(buildings: Building[], ground: number) {
     const radius = buildings.reduce((r, b) => Math.max(r, Math.abs(b.x), Math.abs(b.z)), 0)
@@ -64,23 +64,81 @@ export function bakeVisibility(buildings: Building[], ground: number) {
                 }
             }
     }
-    return { data, size, ground, span }
+    return { data, size, ground, span, levels, spacing, x: 0, z: 0 }
 }
 
-// Meter a few metres ahead of the eye to anticipate emerging from shade.
-// This reads the CPU bake, never the framebuffer.
+// Sample the same volume as the shader, without a GPU readback. Blending
+// the eye and the road ahead keeps the exposure continuous across cells.
+function cell(v: Visibility, x: number, z: number, h: number) {
+    const i = ((h * v.size + z) * v.size + x) * 4
+    const d = v.data
+    return (d[i] + d[i + 1] + d[i + 2] + d[i + 3]) / 1020
+}
+
+function shadeAt(v: Visibility, px: number, py: number, pz: number) {
+    const u = ((px - v.x) / v.span + 0.5) * v.size - 0.5
+    const w = ((pz - v.z) / v.span + 0.5) * v.size - 0.5
+    const height = Math.max(0, (py - v.ground - 1.5) / v.spacing)
+    const margin = Math.min(u, w, v.size - 1 - u, v.size - 1 - w)
+    if (margin <= 0 || height >= v.levels) return 0
+    const x = Math.floor(u), z = Math.floor(w), h = Math.floor(height)
+    let shade = 0
+    for (let k = h; k <= Math.min(h + 1, v.levels - 1); k++) {
+        const a = cell(v, x, z, k) * (1 - (u - x)) + cell(v, x + 1, z, k) * (u - x)
+        const b = cell(v, x, z + 1, k) * (1 - (u - x)) + cell(v, x + 1, z + 1, k) * (u - x)
+        shade += (a + (b - a) * (w - z)) * (1 - Math.abs(k - height))
+    }
+    return shade * Math.min(1, margin / 4)
+}
+
 export function enclosure(
     probes: Visibility | undefined,
     eye: { x: number; y: number; z: number },
     forward: { x: number; z: number },
 ) {
     if (!probes) return 0
-    const { size, span, data, ground } = probes
-    const x = Math.floor(((eye.x + forward.x * 7) / span + 0.5) * size)
-    const z = Math.floor(((eye.z + forward.z * 7) / span + 0.5) * size)
-    if (x < 0 || x >= size || z < 0 || z >= size) return 0
-    const h = Math.max(0, Math.round((eye.y - ground - 1.5) / spacing))
-    if (h >= levels) return 0
-    const i = ((h * size + z) * size + x) * 4
-    return (data[i] + data[i + 1] + data[i + 2] + data[i + 3]) / 1020
+    return 0.4 * shadeAt(probes, eye.x, eye.y, eye.z)
+        + 0.6 * shadeAt(probes, eye.x + forward.x * 8, eye.y, eye.z + forward.z * 8)
+}
+
+// Optional glTF scene extras from scripts/bake_sky_visibility.py. Limit both
+// the compressed input and the inflated size for user-supplied projects.
+export async function readVisibility(
+    value: unknown,
+    origin: { x: number; y: number; z: number },
+): Promise<Visibility | undefined> {
+    if (!value || typeof value !== 'object') return
+    const { size, span, levels, spacing, ground, deflate } = value as Record<string, unknown>
+    if (
+        typeof size !== 'number' || !Number.isInteger(size) || size < 8 || size > 256 ||
+        typeof levels !== 'number' || !Number.isInteger(levels) || levels < 2 || levels > 16 ||
+        typeof span !== 'number' || !Number.isFinite(span) || span <= 0 ||
+        typeof spacing !== 'number' || !Number.isFinite(spacing) || spacing <= 0 ||
+        typeof ground !== 'number' || !Number.isFinite(ground) ||
+        typeof deflate !== 'string' || deflate.length > size * size * levels * 6
+    ) return
+    try {
+        const raw = atob(deflate)
+        const bytes = new Uint8Array(raw.length)
+        for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i)
+        const reader = new Blob([bytes]).stream()
+            .pipeThrough(new DecompressionStream('deflate')).getReader()
+        const data = new Uint8Array(size * size * levels * 4)
+        let offset = 0
+        for (;;) {
+            const part = await reader.read()
+            if (part.done) break
+            if (part.value.length > data.length - offset) {
+                await reader.cancel()
+                return
+            }
+            data.set(part.value, offset)
+            offset += part.value.length
+        }
+        if (offset === data.length)
+            return { size, span, levels, spacing, data, ground: ground + origin.y, x: origin.x, z: origin.z }
+    } catch {
+        // Missing decoder or corrupt optional data: use the normal layout worker.
+        return
+    }
 }

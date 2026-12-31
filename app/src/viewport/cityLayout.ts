@@ -266,6 +266,10 @@ export function cityLayout({ view, center, layers }: LayoutInput, detailed: bool
             // Individual recessed storefront bays, canopy and entrance frames.
             const trim = details() < 0.5 ? '#43515b' : '#675748'
             const canopy = details() < 0.4 ? '#58676b' : '#776453'
+            const [doorX, doorZ] = front(0, 1.8)
+            site.lamps.push({
+                x: doorX, z: doorZ, a, radius: 10, intensity: 0.62, storefront: true,
+            })
             const bays = w / 3
             for (let i = 0; i <= bays; i++)
                 add(solid, trim, ...front(i * 3 - w / 2, 0.56), 1.7, 0.19, 0.19, 3.4, a)
@@ -415,13 +419,13 @@ export function cityLayout({ view, center, layers }: LayoutInput, detailed: bool
         const { species, rnd } = tree
         const size = 0.77 + 0.23 * rnd()
         if (!grid.reserve(x, z, 6 * size, 6 * size)) return
-        const h = [8.7, 7.8, 10.2][species] * size * (0.94 + 0.13 * rnd())
+        const h = [8.7, 7.8, 10.2, 9.4, 8.2][species] * size * (0.94 + 0.13 * rnd())
         const r = (species === 2 ? 1.98 : 2.92) * size
         const angle = rnd() * Math.PI * 2
         // A full specimen and the economical crown share the same planting station.
         add(trees[species], rnd() < 0.5 ? '#ced19d' : '#b1c7ac', x, z, 0.09, r, r, h, angle)
         add(wood, '#867467', x, z, h * 0.31, 0.28, 0.28, 0.62 * h)
-        const tint = ['#678549', '#66804a', '#719756'][species]
+        const tint = ['#678549', '#66804a', '#719756', '#74924a', '#426a46'][species]
         for (const side of [-1, 1])
             add(
                 batches.crown,

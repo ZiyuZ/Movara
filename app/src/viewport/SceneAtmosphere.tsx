@@ -25,6 +25,7 @@ import {
 } from 'three/tsl'
 import { streetPipeline } from './streetPipeline'
 import { enclosure } from './skyVisibility'
+import { twilight, type SiteTexture } from './streetscape'
 import { streetLight, environmentLight } from './streetLight'
 import { hazeSpan, sunlight } from './daylight'
 import { useBackend, usePreferences } from '@/store/preferences'
@@ -110,7 +111,9 @@ function useEnhancedWeather(
 }
 
 const gold = new Color('#ffab5b'),
-    white = new Color('#fff9ed'),
+    white = new Color('#fff6e7'),
+    skyFill = new Color('#c9defa'),
+    diffuse = new Color('#edf1f5'),
     moon = new Color('#a3bcec'),
     evening = new Color('#ffab70'),
     night = new Color('#202b42'),
@@ -199,6 +202,7 @@ export function SceneAtmosphere({
     skies,
     ground,
     floor,
+    land,
     probes,
 }: {
     hiddenBody: React.RefObject<Object3D | undefined>
@@ -211,6 +215,7 @@ export function SceneAtmosphere({
     camera: PerspectiveCamera
     ground: Float32Array
     floor: number
+    land?: SiteTexture
     skies?: Skies
     probes?: import('./skyVisibility').Visibility
 }) {
@@ -231,7 +236,7 @@ export function SceneAtmosphere({
     const mirror = useRef<ReturnType<typeof rearMirror> | null>(null)
     const rain = useRef<ReturnType<typeof rainPipeline> | null>(null)
     const pipeline = useRef<ReturnType<typeof streetPipeline> | null>(null)
-    const fill = useMemo(() => streetLight(probes), [probes])
+    const fill = useMemo(() => streetLight(probes, land), [probes, land])
     const fillColor = useMemo(() => new Color(), [])
     const reflections = useMemo(
         () => environmentLight(uniforms.reflection, skies, weather),
@@ -379,9 +384,12 @@ export function SceneAtmosphere({
         sun.update(perspective, cloud)
         fillColor
             .copy(moon)
-            .lerp(horizon, day)
-            .lerp(evening, day * warmth * 0.35)
-        const ambient = 0.36 + day * (0.08 + noon * 0.23 + cloud * 1.18)
+            .lerp(skyFill, day)
+            .lerp(evening, day * warmth * 0.26)
+            .lerp(diffuse, cloud * day)
+        const ambient = 0.26 + day * (0.36 + noon * 0.42 + cloud * 1.05)
+        const windows = usePreferences.getState().windows
+        const darkness = twilight(sky.sun_elevation_deg)
         fill.update(
             fillColor,
             ambient,
@@ -389,6 +397,8 @@ export function SceneAtmosphere({
             light.color,
             light.intensity,
             sky.road_wetness,
+            darkness,
+            windows === 'auto' ? darkness : Number(windows === 'on'),
         )
         scene.environmentIntensity = (skies ? 0.055 : 0.18) + day * (0.16 + noon * 0.12)
         reflections.update(alt, cloud, scene.environmentIntensity)
@@ -419,10 +429,10 @@ export function SceneAtmosphere({
             const shade = enclosure(probes, camera.position, forward)
             const glare = Math.max(0, forward.dot(uniforms.solar.value)) ** 9 * day * (1 - cloud)
             const desired =
-                (1.04 + (1 - noon) * 0.53 + cloud * 0.18) * (1 + shade * 0.34 - glare * 0.16)
+                (1.06 + (1 - noon) * 0.55 + cloud * day * 0.12) * (1 + shade * day * 0.38 - glare * 0.16)
             const ev = pipeline.current.exposure
             ev.value = adapted.current
-                ? MathUtils.damp(ev.value, desired, desired > ev.value ? 2.1 : 4.8, delta)
+                ? Math.exp(MathUtils.damp(Math.log(ev.value), Math.log(desired), desired > ev.value ? 1.8 : 4.2, Math.min(delta, 0.1)))
                 : desired
             adapted.current = true
         }

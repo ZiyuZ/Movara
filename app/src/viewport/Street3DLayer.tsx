@@ -18,7 +18,7 @@ import { useLayoutEffect, useCallback, useRef, useState, useMemo } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import { Mesh, type Object3D, type PerspectiveCamera, Vector3 } from 'three'
 import { sky, useStreetWeather } from './weather'
-import { twilight } from './streetscape'
+import { siteTexture, twilight } from './streetscape'
 import { RoadNetworkMesh, type MapProps, type Layers } from './RoadNetworkMesh'
 import { TrafficSignals } from './TrafficSignals'
 import { DynamicActors } from './DynamicActors'
@@ -58,8 +58,14 @@ export default function Street3DLayer({
     const quality = usePreferences((s) => s.lighting)
     const detailed = quality !== 'performance'
     const full = quality === 'high' || quality === 'ultra'
-    const reflections = useMemo(() => (full ? wetLights() : undefined), [full])
-    const scenery = useScenery({ view, center, layers }, projectModel, full)
+    const reflections = useMemo(wetLights, [])
+    const scenery = useScenery({ view, center, layers }, projectModel, full, reflections)
+    const site = scenery?.layout?.site ?? scenery?.anchors?.site
+    const land = useMemo(() => site && siteTexture(site), [site])
+    useLayoutEffect(() => () => {
+        land?.map?.dispose()
+        land?.illumination.dispose()
+    }, [land])
     const buildings = scenery?.anchors?.buildings ?? scenery?.layout?.site.plots
     const skyline = scenery?.layout?.batches.skyline.matrices
     const ground = scenery?.model?.position.y ?? view.bounds_min.z - center.y
@@ -213,13 +219,13 @@ export default function Street3DLayer({
                 {stage >= 1 && (
                     <RoadNetworkMesh
                         views={views}
-                        reflections={reflections}
+                        reflections={full ? reflections : undefined}
                         view={view}
                         center={center}
                         layers={layers}
                         ground={scenery?.ground}
                         aerial={aerial}
-                        site={scenery?.layout?.site ?? scenery?.anchors?.site}
+                        land={land}
                         scans={scans}
                     />
                 )}
@@ -236,6 +242,7 @@ export default function Street3DLayer({
                 {stage >= 2 && scenery?.model && <primitive object={scenery.model} />}
                 {stage >= 2 && !!scenery?.tiles?.length && (
                     <SceneDetail
+                        reflections={reflections}
                         views={views}
                         tiles={scenery.tiles}
                         center={center}
@@ -271,7 +278,7 @@ export default function Street3DLayer({
                     parking={parking}
                     views={views}
                     hiddenBody={hiddenBody}
-                    reflections={reflections}
+                    reflections={full || scenery?.model || scenery?.tiles ? reflections : undefined}
                     center={center}
                     active={active}
                     preparing={stage < 7}
@@ -291,6 +298,7 @@ export default function Street3DLayer({
                     skies={skies}
                     ground={layers[0].positions}
                     floor={(scenery?.ground?.level ?? view.bounds_min.z) - center.y - 0.06}
+                    land={land}
                     probes={detailed ? scenery?.probes : undefined}
                 />
             )}

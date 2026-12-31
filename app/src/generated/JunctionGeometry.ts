@@ -5,6 +5,10 @@
  */
 export type JunctionGeometry = {
 /**
+ * Second stop line on dedicated near-side left turns, measured from the cut.
+ */
+left_wait_m?: number,
+/**
  * Draw the through divider around a centre island on this approach.
  */
 through_guide?: boolean,

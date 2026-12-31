@@ -21,7 +21,7 @@ fn unit(a: Point) -> Point {
     [a[0] / n, a[1] / n]
 }
 
-fn split([a, b, c, d]: Cubic, t: f64) -> [Cubic; 2] {
+pub(super) fn split([a, b, c, d]: Cubic, t: f64) -> [Cubic; 2] {
     let x = lerp(a, b, t);
     let y = lerp(b, c, t);
     let z = lerp(c, d, t);

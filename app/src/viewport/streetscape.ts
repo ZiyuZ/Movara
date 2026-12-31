@@ -5,7 +5,14 @@ type Lot = { x: number; z: number; a: number; w: number; d: number }
 export type SitePlan = {
     plots: (import('./skyVisibility').Building & { frontage: number })[]
     project?: boolean
-    lamps: { x: number; z: number; a: number; radius?: number; intensity?: number }[]
+    lamps: {
+        x: number
+        z: number
+        a: number
+        radius?: number
+        intensity?: number
+        storefront?: boolean
+    }[]
     outlets: Lot[]
     beds: Lot[]
     shadows: Lot[]
@@ -90,23 +97,36 @@ export function siteTexture({ project, plots, beds, shadows, lamps, outlets }: S
     return { map, span, illumination: lightMap(lamps, span, Math.min(size, 1024)) }
 }
 
+export type SiteTexture = ReturnType<typeof siteTexture>
+
+// Linear additive masks. Red is the direct beam, green is the wider street
+// fill and blue follows the shop-window switch independently of the lamps.
+const streetSpill = [
+    [-0.37, 0, 0.83, 0.62, 0.72, '255,0,0'],
+    [0.37, 0, 0.83, 0.62, 0.72, '255,0,0'],
+    [0, 0.18, 0.44, 0.38, 0.5, '255,0,0'],
+    [0, 0, 1.36, 1.04, 0.69, '0,255,0'],
+] as const
+const windowSpill = [
+    [0, 0, 0.65, 1, 0.84, '0,0,255'],
+    // Broad, faint return from the apron keeps pedestrians visible beyond the canopy.
+    [0, 0, 1.1, 1.92, 0.15, '0,0,255'],
+] as const
+
 function lightMap(lamps: SitePlan['lamps'], span: number, res: number) {
     const lit = canvas(res)
+    lit.fillStyle = 'black'
+    lit.fillRect(0, 0, res, res)
     lit.translate(res / 2, res / 2)
     lit.scale(res / span, res / span)
     lit.globalCompositeOperation = 'lighter'
-    for (const { x, z, a, radius = 18, intensity = 1 } of lamps) {
+    for (const { x, z, a, radius = 18, intensity = 1, storefront } of lamps) {
         lit.save()
         lit.translate(x, z)
         lit.rotate(-a)
-        // Twin longitudinal lobes put more light between posts and retain
-        // a tighter pool on the footpath immediately under the luminaire.
         lit.scale(radius, radius)
-        for (const [offset, lateral, width, depth, peak] of [
-            [-0.37, 0, 0.83, 0.62, 0.72],
-            [0.37, 0, 0.83, 0.62, 0.72],
-            [0, 0.18, 0.44, 0.38, 0.5],
-        ]) {
+        const lobes = storefront ? windowSpill : streetSpill
+        for (const [offset, lateral, width, depth, peak, rgb] of lobes) {
             lit.save()
             lit.translate(offset, lateral)
             lit.scale(width, depth)
@@ -119,7 +139,7 @@ function lightMap(lamps: SitePlan['lamps'], span: number, res: number) {
             ])
                 falloff.addColorStop(
                     r,
-                    'rgba(255,255,255,' + MathUtils.clamp(power * peak * intensity, 0, 1) + ')',
+                    'rgba(' + rgb + ',' + MathUtils.clamp(power * peak * intensity, 0, 1) + ')',
                 )
             lit.fillStyle = falloff
             lit.fillRect(-1, -1, 2, 2)

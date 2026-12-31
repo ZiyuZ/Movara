@@ -381,6 +381,9 @@ pub enum PavementKind {
     OtherStencil,
 }
 
+/// OpenDRIVE roadMark name for the second stop line of a left-turn bay.
+pub const LEFT_WAIT_LINE: &str = "Left turn waiting line";
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum OutlinePoint {
     /// A local analytic segment, retained separately from point-based outlines.

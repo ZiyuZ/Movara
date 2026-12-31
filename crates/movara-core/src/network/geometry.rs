@@ -263,6 +263,7 @@ impl RoadNetwork {
                                 signal_junction_id: None,
                                 approach_direction: None,
                                 left_turn_only: false,
+                                left_wait_entry: false,
                                 right_turn_only: false,
                                 closed_motor: false,
                                 closed_cycle: false,
@@ -804,6 +805,48 @@ impl RoadNetwork {
                     surface.travel_path = Some(lane.polyline.clone());
                 }
             }
+        }
+        // Keep the original left indication on the connector. Only the
+        // entrance to its waiting area can follow a preceding through phase.
+        for road in map.roads.iter().filter(|r| {
+            r.junction_id.is_some()
+                && r.objects.iter().any(|o| {
+                    !o.invalidated
+                        && o.name == crate::road_layout::LEFT_WAIT_LINE
+                        && o.pavement == Some(crate::road_layout::PavementKind::StopLine)
+                })
+        }) {
+            let Some(link) = network
+                .driving_lanes
+                .iter()
+                .find(|l| l.key.road_id == road.id && l.is_junction_lane)
+            else {
+                continue;
+            };
+            let [source] = link.predecessors.as_slice() else {
+                continue;
+            };
+            let (src, dst) = (*source, link.index);
+            let entry = &network.driving_lanes[src];
+            if !entry.left_turn_only
+                || entry.successors != [dst]
+                || entry.signal_junction_id.is_none()
+            {
+                continue;
+            }
+            let binding = (
+                entry.signal_junction_id,
+                entry.signal_group,
+                entry.approach_direction,
+            );
+            network.driving_lanes[src].left_wait_entry = true;
+            let turn = &mut network.driving_lanes[dst];
+            (
+                turn.signal_junction_id,
+                turn.signal_group,
+                turn.approach_direction,
+            ) = binding;
+            turn.left_turn_only = true;
         }
         network.compile_corners(map)?;
         network.view.place_signal_masts();

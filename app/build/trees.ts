@@ -6,7 +6,9 @@ import {
     Vector3,
     type BufferGeometry,
 } from 'three'
-import { MeshoptSimplifier } from 'meshoptimizer'
+import { planeBark, sprayMap } from './avenue'
+import { EXTMeshoptCompression } from '@gltf-transform/extensions'
+import { MeshoptEncoder, MeshoptSimplifier } from 'meshoptimizer'
 import { Document, NodeIO } from '@gltf-transform/core'
 import { species } from '../src/lib/streetFiles'
 
@@ -20,7 +22,7 @@ export async function bakeTrees() {
         return map
     }
     try {
-        await MeshoptSimplifier.ready
+        await Promise.all([MeshoptSimplifier.ready, MeshoptEncoder.ready])
         const library = await import('@dgreenheck/ez-tree')
         return await Promise.all(species.map((name) => growTree(library, name)))
     } finally {
@@ -33,7 +35,9 @@ async function growTree(
     name: (typeof species)[number],
 ) {
     const tree = new Tree()
-    Object.assign(tree.options, structuredClone(TreePreset[name]))
+    const plane = name === 'London Plane'
+    const avenue = plane || name === 'Camphor'
+    Object.assign(tree.options, structuredClone(TreePreset[avenue ? 'Oak Medium' : name]))
     const { branch, leaves } = tree.options
     branch.start[1] = Math.max(0.365, branch.start[1])
     if (name === 'Aspen Medium') branch.radius[0] *= 1.52
@@ -44,6 +48,19 @@ async function growTree(
     leaves.count = 18
     leaves.size *= 1.72
     leaves.sizeVariance = 0.38
+    if (avenue) {
+        tree.options.seed = plane ? 7265 : 1837
+        branch.start[1] = plane ? 0.34 : 0.38
+        branch.radius[0] = plane ? 1.68 : 1.49
+        Object.assign(branch.children, { 0: plane ? 7 : 10, 1: 5, 2: 3 })
+        Object.assign(branch.length, plane
+            ? { 0: 29, 1: 17, 2: 11, 3: 6 }
+            : { 0: 31, 1: 14, 2: 10, 3: 5 })
+        Object.assign(branch.angle, plane ? { 1: 49, 2: 50 } : { 1: 66, 2: 47 })
+        leaves.size = plane ? 5.8 : 5.1
+        leaves.count = plane ? 14 : 11
+        leaves.sizeVariance = 0.26
+    }
     tree.generate()
     const box = new Box3().setFromObject(tree, true)
     const h = box.max.y - box.min.y
@@ -101,6 +118,13 @@ async function growTree(
     }
     const wood = extract(tree.branchesMesh),
         leaf = extract(tree.leavesMesh)
+    if (avenue) {
+        leaf.map.userData.src = 'data:image/png;base64,' + (await sprayMap(plane)).toString('base64')
+        if (plane) {
+            wood.map.userData.src = 'data:image/jpeg;base64,' + (await planeBark()).toString('base64')
+            wood.map.repeat.set(1, 6)
+        }
+    }
     // Retain a distributed subset of the same sprays at distance. Expand
     // each card around its centre to preserve projected canopy density.
     const far = leaf.geometry.clone()
@@ -113,7 +137,9 @@ async function growTree(
         mid.fromBufferAttribute(pos, i).lerp(point.fromBufferAttribute(pos, i + 2), 0.5)
         for (let j = i; j < i + 4; j++) {
             point.fromBufferAttribute(pos, j).lerp(mid, -1.45)
-            pos.setXYZ(j, point.x, point.y, point.z)
+            // Keep distant foliage inside the same clearance envelope as the full tree.
+            const extent = Math.max(1, Math.hypot(point.x, point.z))
+            pos.setXYZ(j, point.x / extent, Math.max(0.32, Math.min(1, point.y)), point.z / extent)
         }
         const first = i / stride
         indices.push(first, first + 1, first + 2, first, first + 2, first + 3)
@@ -187,5 +213,7 @@ async function growTree(
     scene.addChild(doc.createNode('trunk').setMesh(doc.createMesh().addPrimitive(proxy)))
     add('leaf', leaf.geometry, leaf.map)
     add('far', far)
-    return new NodeIO().writeBinary(doc)
+    doc.createExtension(EXTMeshoptCompression).setRequired(true)
+    return new NodeIO().registerExtensions([EXTMeshoptCompression])
+        .registerDependencies({ 'meshopt.encoder': MeshoptEncoder }).writeBinary(doc)
 }

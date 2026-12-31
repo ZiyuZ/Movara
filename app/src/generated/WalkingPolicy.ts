@@ -3,4 +3,8 @@
 /**
  * Behaviour of autonomous walkers. Explicit scenario instructions take precedence.
  */
-export type WalkingPolicy = { hurry_fraction: number, walk_speed_mps: number, run_speed_mps: number, };
+export type WalkingPolicy = {
+/**
+ * Upper bound for extra time spent at a plaza turnaround.
+ */
+plaza_pause_s: number, hurry_fraction: number, walk_speed_mps: number, run_speed_mps: number, };

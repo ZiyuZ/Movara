@@ -152,8 +152,9 @@ pub(super) fn guided_path(
     src: i32,
     to: &AuthoredRoad,
     dst: i32,
-    handles: [f64; 2],
+    curve: &crate::model::MovementCurve,
 ) -> Result<Vec<PlanGeometry>, CoreError> {
+    let handles = curve.handles;
     let a = from.eval_lane_center(0, src, if src < 0 { from.length } else { 0. })?;
     let b = to.eval_lane_center(0, dst, if dst < 0 { 0. } else { to.length })?;
     if !handles.iter().all(|d| (0.1..=150.).contains(d)) {
@@ -166,16 +167,33 @@ pub(super) fn guided_path(
         ]
     };
     let mut geometry = Vec::new();
-    crate::compile::bezier::compile(
-        [
-            offset(&a, 0.),
-            offset(&a, handles[0]),
-            offset(&b, -handles[1]),
-            offset(&b, 0.),
-        ],
-        &mut geometry,
-        &mut 0.,
-    )?;
+    let cubic = [
+        offset(&a, 0.),
+        offset(&a, handles[0]),
+        offset(&b, -handles[1]),
+        offset(&b, 0.),
+    ];
+    let mut station = 0.;
+    if let Some(distance) = curve.mid_offset {
+        // Move the shared anchor and its tangent handles together. This
+        // keeps both end bearings and the derivative across the middle.
+        let [mut first, mut last] = crate::compile::bezier::split(cubic, 0.5);
+        let dx = last[1][0] - first[2][0];
+        let dy = last[1][1] - first[2][1];
+        let norm = dx.hypot(dy);
+        if norm < 1e-6 || !distance.is_finite() || distance.abs() > norm * 0.5 {
+            return Err(invalid("Reduce the lateral offset of the connector"));
+        }
+        for p in first[2..].iter_mut().chain(&mut last[..2]) {
+            p[0] -= distance * dy / norm;
+            p[1] += distance * dx / norm;
+        }
+        for part in [first, last] {
+            crate::compile::bezier::compile(part, &mut geometry, &mut station)?;
+        }
+    } else {
+        crate::compile::bezier::compile(cubic, &mut geometry, &mut station)?;
+    }
     let half = a.width.max(b.width) * 0.5;
     if geometry
         .iter()

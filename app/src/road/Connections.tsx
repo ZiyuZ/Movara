@@ -56,6 +56,8 @@ export function changeCurve(j: JunctionSummary, m: TurnOption, handles?: Lengths
                 visits: [m.visit, m.target_visit],
             },
             handles,
+            mid_offset: discard?.mid_offset,
+            cycle_divider: discard?.cycle_divider,
         })
     return { kind: 'junction_curves' as const, id: j.id, curves }
 }
@@ -164,6 +166,14 @@ export function ConnectorOverlay({ editor, center }: { editor: RoadEditor; cente
     const path = draft
         ? new CubicBezierCurve3(ends[0], handles[0], handles[1], ends[1]).getPoints(60)
         : m.path.map((p) => toThree(p).sub(center))
+    if (draft && g.curve?.mid_offset) {
+        const tangent = path[31].clone().sub(path[29]).normalize()
+        const normal = new Vector3(tangent.z, 0, -tangent.x)
+        path.forEach((point, i) => {
+            const t = Math.min(i, 60 - i) / 30
+            point.addScaledVector(normal, (g.curve?.mid_offset ?? 0) * t * t * (3 - 2 * t))
+        })
+    }
     return (
         <>
             <DraftLine points={path} color={draft ? '#ffbf33' : '#0bdcfb'} width={3} />

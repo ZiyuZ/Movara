@@ -146,6 +146,14 @@ pub(super) fn signal_samples(network: &super::RoadNetwork) -> Result<Vec<Vec<Vec
             points[index].push(point);
         }
     }
+    // Drivers in the bay still watch the same overhead and island heads.
+    for lane in &network.driving_lanes {
+        if lane.left_wait_entry
+            && let [turn] = lane.successors.as_slice()
+        {
+            points[*turn] = points[lane.index].clone();
+        }
+    }
     for lane in &network.driving_lanes {
         if lane.signal_junction_id.is_some() && points[lane.index].is_empty() {
             let mut point = network.sample_lane_pose(lane.index, lane.length)?.position;

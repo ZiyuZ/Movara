@@ -185,7 +185,7 @@ pub(in crate::project) fn replace<const N: usize>(
             .map(|c| {
                 Ok(MovementCurve {
                     link: remap(&c.link)?,
-                    handles: c.handles,
+                    ..c.clone()
                 })
             })
             .collect::<Result<_, CoreError>>()?;

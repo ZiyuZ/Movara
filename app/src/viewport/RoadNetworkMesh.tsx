@@ -3,7 +3,7 @@ import type { WetLights } from './wetLights'
 import { sampleForRender } from './pose'
 import type { Scans } from './streetAssets'
 import { MeshStandardNodeMaterial } from 'three/webgpu'
-import { siteTexture, twilight, type SitePlan } from './streetscape'
+import { twilight, type SiteTexture } from './streetscape'
 import { Crossings } from './Crossings'
 import { groundNodes, type GroundImage } from './terrain'
 import { aerialFrame, type ProjectMap } from '@/lib/orthophoto'
@@ -56,26 +56,18 @@ export function RoadNetworkMesh({
     view,
     center,
     layers,
-    site,
+    land,
     ground,
     aerial,
     scans,
     reflections,
-}: MapProps & Layers & { views: StreetVisibility; ground?: SceneGround; aerial?: ProjectMap; site?: SitePlan; scans?: Scans; reflections?: WetLights }) {
+}: MapProps & Layers & { views: StreetVisibility; ground?: SceneGround; aerial?: ProjectMap; land?: SiteTexture; scans?: Scans; reflections?: WetLights }) {
     const overview = useGroundImage(aerial, center)
-    const batches = useMemo(() => layers.map(({ positions, colors, widths, paving }, i) =>
-        i === 0 ? { positions, colors, widths, paving } : { positions, colors }), [layers])
+    const batches = useMemo(() => layers.map(({ positions, colors, paving }, i) =>
+        i === 0 ? { positions, colors, paving } : { positions, colors }), [layers])
     const plane = useMemo(() => groundPlane(center, ground), [center, ground])
     const daylight = useMemo(() => (ground?.tint ? new Color(ground.tint) : day), [ground?.tint])
     useEffect(() => () => plane.dispose(), [plane])
-    const land = useMemo(() => (site ? siteTexture(site) : undefined), [site])
-    useEffect(
-        () => () => {
-            land?.map?.dispose()
-            land?.illumination.dispose()
-        },
-        [land],
-    )
     const { lawn, stone } = useMemo(streetTextures, [])
     useEffect(
         () => () => {
@@ -95,11 +87,8 @@ export function RoadNetworkMesh({
         lawnRough,
         paint,
         paintLight,
-        wet,
         rain,
         seconds,
-        water,
-        frost,
         terrain: grass,
         road,
     } = useMemo(
@@ -114,9 +103,6 @@ export function RoadNetworkMesh({
         const frame = sampleForRender()
         seconds.value = frame?.time ?? clock.elapsedTime
         rain.value = env.rain
-        wet.value = env?.road_wetness ?? 0
-        water.value = env?.puddle_cover ?? 0
-        frost.value = env?.snow_cover ?? 0
         terrain.current?.color.lerpColors(
             dark ? landscape : daylight,
             dark ? map : paper,

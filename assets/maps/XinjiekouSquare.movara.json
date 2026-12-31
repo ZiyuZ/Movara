@@ -1,7 +1,7 @@
 {
   "version": 3,
   "project_id": "b5294657-a032-400a-80a0-d575977320ff",
-  "revision": 13,
+  "revision": 15,
   "cloned_from": null,
   "layout": {
     "name": "Xinjiekou Square",
@@ -1056,7 +1056,7 @@
                     "widths": [
                       {
                         "s0": 0.0,
-                        "a": 2.0,
+                        "a": 3.5,
                         "b": 0.0,
                         "c": 0.0,
                         "d": 0.0
@@ -1089,7 +1089,7 @@
                     "widths": [
                       {
                         "s0": 0.0,
-                        "a": 4.0,
+                        "a": 2.5,
                         "b": 0.0,
                         "c": 0.0,
                         "d": -0.0
@@ -1253,7 +1253,7 @@
                     "widths": [
                       {
                         "s0": 0.0,
-                        "a": 2.0,
+                        "a": 3.5,
                         "b": 0.0,
                         "c": 0.0,
                         "d": 0.0
@@ -1286,7 +1286,7 @@
                     "widths": [
                       {
                         "s0": 0.0,
-                        "a": 4.0,
+                        "a": 2.5,
                         "b": 0.0,
                         "c": 0.0,
                         "d": -0.0
@@ -1557,7 +1557,7 @@
                     "widths": [
                       {
                         "s0": 0.0,
-                        "a": 2.0,
+                        "a": 3.5,
                         "b": 0.0,
                         "c": 0.0,
                         "d": 0.0
@@ -1590,7 +1590,7 @@
                     "widths": [
                       {
                         "s0": 0.0,
-                        "a": 4.0,
+                        "a": 2.5,
                         "b": 0.0,
                         "c": 0.0,
                         "d": -0.0
@@ -1799,7 +1799,7 @@
                     "widths": [
                       {
                         "s0": 0.0,
-                        "a": 2.0,
+                        "a": 3.5,
                         "b": 0.0,
                         "c": 0.0,
                         "d": 0.0
@@ -1832,7 +1832,7 @@
                     "widths": [
                       {
                         "s0": 0.0,
-                        "a": 4.0,
+                        "a": 2.5,
                         "b": 0.0,
                         "c": 0.0,
                         "d": -0.0
@@ -3194,6 +3194,118 @@
                   "start_s": 6,
                   "count": null
                 }
+              },
+              {
+                "name": "德基广场进场",
+                "start": {
+                  "key": {
+                    "road_id": "plaza",
+                    "section_index": 21,
+                    "lane_id": 0
+                  },
+                  "x": 26,
+                  "y": 30
+                },
+                "destination": {
+                  "key": {
+                    "road_id": "plaza",
+                    "section_index": 21,
+                    "lane_id": 0
+                  },
+                  "x": 42,
+                  "y": 42
+                },
+                "pace": "Walk",
+                "speed_mps": null,
+                "schedule": {
+                  "rate": 360,
+                  "start_s": 0,
+                  "count": null
+                }
+              },
+              {
+                "name": "德基广场离场",
+                "start": {
+                  "key": {
+                    "road_id": "plaza",
+                    "section_index": 21,
+                    "lane_id": 0
+                  },
+                  "x": 42,
+                  "y": 42
+                },
+                "destination": {
+                  "key": {
+                    "road_id": "plaza",
+                    "section_index": 21,
+                    "lane_id": 0
+                  },
+                  "x": 26,
+                  "y": 30
+                },
+                "pace": "Walk",
+                "speed_mps": null,
+                "schedule": {
+                  "rate": 300,
+                  "start_s": 3,
+                  "count": null
+                }
+              },
+              {
+                "name": "南京新百离场",
+                "start": {
+                  "key": {
+                    "road_id": "plaza",
+                    "section_index": 24,
+                    "lane_id": 0
+                  },
+                  "x": 44,
+                  "y": -44
+                },
+                "destination": {
+                  "key": {
+                    "road_id": "plaza",
+                    "section_index": 24,
+                    "lane_id": 0
+                  },
+                  "x": 26,
+                  "y": -30
+                },
+                "pace": "Walk",
+                "speed_mps": null,
+                "schedule": {
+                  "rate": 240,
+                  "start_s": 1,
+                  "count": null
+                }
+              },
+              {
+                "name": "中央商场进场",
+                "start": {
+                  "key": {
+                    "road_id": "plaza",
+                    "section_index": 30,
+                    "lane_id": 0
+                  },
+                  "x": -26,
+                  "y": -30
+                },
+                "destination": {
+                  "key": {
+                    "road_id": "plaza",
+                    "section_index": 30,
+                    "lane_id": 0
+                  },
+                  "x": -45,
+                  "y": -45
+                },
+                "pace": "Walk",
+                "speed_mps": null,
+                "schedule": {
+                  "rate": 240,
+                  "start_s": 5,
+                  "count": null
+                }
               }
             ],
             "fleet": [
@@ -3233,19 +3345,30 @@
             "wind_intensity": 0.0,
             "puddle_cover": 0.0,
             "fog_start_m": 0.0,
-            "sun_elevation_deg": 27.0,
-            "sun_azimuth_deg": 241.0,
+            "sun_elevation_deg": -12.0,
+            "sun_azimuth_deg": 160.0,
             "precipitation": "None",
-            "fog_visibility_m": 2000.0,
-            "cloud_cover": 0.15,
+            "fog_visibility_m": 1200.0,
+            "cloud_cover": 0.25,
             "road_wetness": 0.0,
             "snow_cover": 0.0,
             "sand_cover": 0.0,
             "global_friction_scale": 1.0
           },
           "name": "Weekday Peak",
+          "cycling_policy": {
+            "shared": 0.22,
+            "electric": 0.38,
+            "delivery": 0.24
+          },
           "cars": 42,
           "pedestrians": 72,
+          "walking_policy": {
+            "hurry_fraction": 1.0,
+            "walk_speed_mps": 1.325,
+            "run_speed_mps": 3.05,
+            "plaza_pause_s": 14
+          },
           "plaza_pedestrians": 64,
           "seed": 1912,
           "model": "MovaraNative",
@@ -3861,6 +3984,12 @@
           "name": "Midday Flow",
           "cars": 26,
           "pedestrians": 52,
+          "walking_policy": {
+            "hurry_fraction": 1.0,
+            "walk_speed_mps": 1.325,
+            "run_speed_mps": 3.05,
+            "plaza_pause_s": 22
+          },
           "plaza_pedestrians": 48,
           "seed": 1913,
           "model": "MovaraNative",
@@ -4480,6 +4609,12 @@
           "name": "Rainy Evening",
           "cars": 40,
           "pedestrians": 68,
+          "walking_policy": {
+            "hurry_fraction": 1.0,
+            "walk_speed_mps": 1.325,
+            "run_speed_mps": 3.05,
+            "plaza_pause_s": 5
+          },
           "plaza_pedestrians": 30,
           "seed": 1914,
           "model": "MovaraNative",
@@ -4975,7 +5110,8 @@
           "geometry": {
             "clearance": 34.0,
             "crossing_offset": 0.5,
-            "stop_gap": 2.5
+            "stop_gap": 2.5,
+            "left_wait_m": 15.0
           },
           "crossing": null
         },
@@ -4985,7 +5121,8 @@
           "geometry": {
             "clearance": 34.0,
             "crossing_offset": 0.5,
-            "stop_gap": 1.0
+            "stop_gap": 1.0,
+            "left_wait_m": 15.0
           },
           "crossing": null
         }
@@ -5075,9 +5212,10 @@
             "target": 3
           },
           "handles": [
-            20.5,
-            20.5
-          ]
+            17.85,
+            17.85
+          ],
+          "mid_offset": -1.6
         },
         {
           "link": {
@@ -5091,9 +5229,10 @@
             "target": 5
           },
           "handles": [
-            14.7,
-            14.7
-          ]
+            12.2,
+            12.2
+          ],
+          "mid_offset": -4.3
         },
         {
           "link": {
@@ -5107,9 +5246,10 @@
             "target": -3
           },
           "handles": [
-            20.5,
-            20.5
-          ]
+            17.85,
+            17.85
+          ],
+          "mid_offset": -1.6
         },
         {
           "link": {
@@ -5123,9 +5263,10 @@
             "target": -5
           },
           "handles": [
-            14.7,
-            14.7
-          ]
+            12.2,
+            12.2
+          ],
+          "mid_offset": -4.3
         },
         {
           "link": {
@@ -5139,9 +5280,10 @@
             "target": -3
           },
           "handles": [
-            20.5,
-            20.5
-          ]
+            17.85,
+            17.85
+          ],
+          "mid_offset": -1.6
         },
         {
           "link": {
@@ -5155,9 +5297,10 @@
             "target": -5
           },
           "handles": [
-            14.7,
-            14.7
-          ]
+            12.2,
+            12.2
+          ],
+          "mid_offset": -4.3
         },
         {
           "link": {
@@ -5171,9 +5314,10 @@
             "target": 3
           },
           "handles": [
-            20.5,
-            20.5
-          ]
+            17.85,
+            17.85
+          ],
+          "mid_offset": -1.6
         },
         {
           "link": {
@@ -5187,9 +5331,10 @@
             "target": 5
           },
           "handles": [
-            14.7,
-            14.7
-          ]
+            12.2,
+            12.2
+          ],
+          "mid_offset": -4.3
         },
         {
           "link": {
@@ -5203,9 +5348,10 @@
             "target": 4
           },
           "handles": [
-            17.3,
-            17.3
-          ]
+            15.2,
+            15.2
+          ],
+          "mid_offset": -4.68
         },
         {
           "link": {
@@ -5219,9 +5365,10 @@
             "target": -4
           },
           "handles": [
-            17.3,
-            17.3
-          ]
+            15.2,
+            15.2
+          ],
+          "mid_offset": -4.68
         },
         {
           "link": {
@@ -5235,9 +5382,11 @@
             "target": -4
           },
           "handles": [
-            17.3,
-            17.3
-          ]
+            15.2,
+            15.2
+          ],
+          "mid_offset": -4.68,
+          "cycle_divider": true
         },
         {
           "link": {
@@ -5251,9 +5400,11 @@
             "target": 4
           },
           "handles": [
-            17.3,
-            17.3
-          ]
+            15.2,
+            15.2
+          ],
+          "mid_offset": -4.68,
+          "cycle_divider": true
         },
         {
           "link": {
@@ -5267,8 +5418,8 @@
             "target": -1
           },
           "handles": [
-            35.3,
-            35.3
+            33.32,
+            33.32
           ]
         },
         {
@@ -5283,8 +5434,8 @@
             "target": -2
           },
           "handles": [
-            37.93,
-            37.93
+            35.95,
+            35.95
           ]
         },
         {
@@ -5299,8 +5450,8 @@
             "target": 1
           },
           "handles": [
-            35.3,
-            35.3
+            33.32,
+            33.32
           ]
         },
         {
@@ -5315,8 +5466,8 @@
             "target": 2
           },
           "handles": [
-            37.93,
-            37.93
+            35.95,
+            35.95
           ]
         }
       ]

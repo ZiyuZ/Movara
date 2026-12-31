@@ -13,7 +13,7 @@ import {
     type Texture,
 } from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
-import { release } from './models'
+import { load as loadModel, release } from './models'
 import { startLoading } from '@/store/loading'
 import { downloads } from '@/store/downloads'
 import { scanFiles, propFiles, skyFiles, treeFiles, surfaces } from '@/lib/streetFiles'
@@ -145,12 +145,12 @@ async function streetKit(load: Load, read: Read) {
 }
 export type StreetKit = Awaited<ReturnType<typeof streetKit>>
 
-async function grove(load: Load, read: Read) {
+async function grove(load: Load, read: Read, signal: AbortSignal) {
     const trees = []
     for (const path of treeFiles) {
         trees.push(
             await load(async () => {
-                const { scene } = await new GLTFLoader().parseAsync(await read(path), '')
+                const { scene } = await loadModel(path, signal, await read(path))
                 const part = (name: string) => {
                     const mesh = scene.getObjectByName(name)
                     if (!(mesh instanceof Mesh)) throw Error('Missing tree part: ' + name)

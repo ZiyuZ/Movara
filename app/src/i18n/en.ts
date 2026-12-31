@@ -1,4 +1,5 @@
 export const en = {
+    'Open in driving view': 'Open in driving view',
     'Square detail': 'Xinjiekou Square · 3D detail',
     'Scene download hint': 'Adjust graphics later without downloading the scene again. Sizes exclude shared assets.',
     'Compact scenery': 'Compact',
@@ -187,6 +188,7 @@ export const en = {
     'Equal handles': 'Equal handles',
     'Geometry scope': 'Geometry scope',
     'Junction defaults': 'Junction defaults',
+    'Left-turn waiting area': 'Left-turn waiting area',
     'Through guide': 'Through guide line',
     'Approach crossing': 'Approach crossing',
     'Crosswalk width': 'Crosswalk width',
@@ -722,7 +724,8 @@ export const en = {
     'Number unchanged': '{{label}} unchanged.',
     'Marking length required': 'The end station must be at least 0.05 m past the start.',
     'Drag to adjust': 'Drag sideways to adjust · Shift for fine control · Click to type',
-    'Crossing behavior': 'Crossing behavior',
+    'Walking behavior': 'Walking behavior',
+    'Plaza pause limit': 'Max plaza pause',
     'Hurry on late green': 'Hurry at light change',
     'Hurry explanation':
         'Share of walkers who run when a signal is about to change or has turned red. Anyone may run to avoid a vehicle.',
@@ -1224,7 +1227,8 @@ export const en = {
     'Example projects': 'Example projects',
     'Urban grid': 'Urban grid',
     'Lane transitions': 'Lane transitions',
-    'Nanjing signalized square': 'Nanjing signalized square',
+    'Nanjing night drive': 'Nanjing · Night drive',
+    'Xinjiekou at night': 'Xinjiekou at night',
     'Camera views': 'Camera views',
     'Camera sequences': 'Camera sequences',
     'Previous shot': 'Previous shot',

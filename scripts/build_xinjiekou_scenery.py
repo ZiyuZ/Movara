@@ -23,7 +23,9 @@ ROOT = Path(__file__).resolve().parents[1]
 CACHE = ROOT / ".cache/xinjiekou"
 CACHE.mkdir(parents=True, exist_ok=True)
 sys.path.append(str(CACHE / "lib"))
+sys.path.insert(0, str(ROOT / "scripts"))
 import shapely as sh
+from bake_sky_visibility import bake_sky_visibility
 from PIL import Image, ImageDraw, ImageFont
 
 OPT = argparse.ArgumentParser()
@@ -172,6 +174,8 @@ def map_texture(m, img, channel):
     img.save(path)
     node = m.node_tree.nodes.new("ShaderNodeTexImage")
     node.image = bpy.data.images.load(str(path))
+    if channel == "Roughness":
+        node.image.colorspace_settings.name = "Non-Color"
     bsdf = m.node_tree.nodes["Principled BSDF"]
     m.node_tree.links.new(node.outputs["Color"], bsdf.inputs[channel])
 
@@ -179,6 +183,10 @@ def map_texture(m, img, channel):
 def curtain(name, frame, tint, band):
     m = material("Windows " + name, "ffffff", 0.23, 0.32, 0.84)
     img = Image.new("RGB", (512, 512), "#" + frame)
+    # Bake finish into the same window atlas. The spandrels on Jinling
+    # are painted masonry, those on the curtain towers are anodised panels.
+    finish = Image.new("L", img.size, 186 if name == "Jinling" else 104)
+    polish = ImageDraw.Draw(finish)
     office = random.Random(name)
     night = Image.new("RGB", img.size)
     d, glow = ImageDraw.Draw(img), ImageDraw.Draw(night)
@@ -187,6 +195,10 @@ def curtain(name, frame, tint, band):
             shade = rng.uniform(0.8, 1.13)
             glass = tuple(int(c * shade) for c in bytes.fromhex(tint))
             pane = (x + 1, y + band, x + 30, y + 60)
+            gloss = round(47 + (shade - 1) * 49)
+            polish.rectangle(pane, fill=gloss, outline=78)
+            polish.line((x + 16, y + band, x + 16, y + 60), fill=97)
+            polish.line((x + 1, y + 59, x + 30, y + 59), fill=86)
             # Reflected sky above a darker sill, partial sunshades and interior
             # partitions. The same shade cuts the emissive pass after dark.
             for row in range(y + band, y + 61):
@@ -226,14 +238,15 @@ def curtain(name, frame, tint, band):
                 )
     map_texture(m, img, "Base Color")
     map_texture(m, night, "Emission Color")
+    map_texture(m, finish, "Roughness")
     return m
 
 
-silver = material("Aluminium", "c9ced0", 0.29, 0.48)
+silver = material("Aluminium", "c9ced0", 0.32, 0.78)
 cream = material("Limestone", "ddd0bb")
 white = material("Porcelain", "f3f2ed")
 charcoal = material("Basalt", "343c47")
-gold = material("Brass", "d3a167", 0.28, 0.66)
+gold = material("Brass", "d3a167", 0.25, 0.81)
 strip = material("Windows Lightline", "ffcf8a", 0.32, 0.05, 1.25)
 lit = material("Windows Canopy", "ffebc1", 0.3, 0.1, 1.2)
 jade = curtain("Jinling", "ecebe7", "31726d", 18)
@@ -241,7 +254,7 @@ sky = curtain("Sky", "8195a3", "6591ae", 6)
 steel = curtain("Steel", "5a6a77", "465f74", 11)
 aqua = curtain("Crystal", "a7bac2", "83a5b5", 3)
 shops = curtain("Arcade", "928978", "505563", 8)
-dark = material("Polished granite", "443532", 0.24, 0.23)
+dark = material("Polished granite", "443532", 0.24, 0.025)
 bronze = material("Bronze", "69513a", 0.42, 0.55)
 patina = material("Patina", "453f31", 0.54, 0.4)
 lawn = material("Clipped hedge", "48632b")
@@ -307,15 +320,26 @@ def glass_material():
 glass = glass_material()
 lamp = material("Windows Lamp", "fff2d2", 0.25, 0.08, 8)
 soil = pbr(material("Loam", "403027"), "grass_ground", strength=1)
-pbr(cream)
-pbr(white, strength=0.14)
+# Preserve the scan's variation while matching each surface finish.
+# The 8-bit roughness scan varies by less than one level RMS. Expand
+# its range and pick up the larger pores before lossy WebP encoding.
+wall_grain = ImageChops.add(
+    scan("concrete_wall_004", "Rough")
+    .convert("L")
+    .point(lambda x: 128 + (x - 197) * 14),
+    scan("concrete_wall_004", "Diffuse")
+    .convert("L")
+    .point(lambda x: 128 + (119 - x) * 4),
+    offset=-60,
+)
+pbr(cream, strength=0.29, roughness=wall_grain.point(lambda x: 114 + x * 0.33))
+pbr(white, strength=0.12, roughness=wall_grain.point(lambda x: 54 + x * 0.24))
+pbr(charcoal, strength=0.21, roughness=wall_grain.point(lambda x: 92 + x * 0.31))
 pbr(lawn, "grass_ground", scan("grass_ground", "Diffuse"), 0.85)
 pbr(
     dark,
     strength=0.13,
-    roughness=scan("concrete_wall_004", "Rough")
-    .convert("L")
-    .point(lambda x: x * 0.25 + 12),
+    roughness=wall_grain.point(lambda x: x * 0.25 + 12),
 )
 noise = np.random.default_rng(1912)
 
@@ -570,14 +594,32 @@ def storefront_paving():
     axis = (np.arange(2048, dtype=np.float32) + 0.5) / 1024 - 1
     x, y = np.meshgrid(axis * light_extent, -axis * light_extent)
     energy = np.zeros_like(x)
-    for site, count in [(central_site, 5), (xinbai_site, 5), (hotel_site, 3)]:
+    for site, count in [
+        (central_site, 5),
+        (xinbai_site, 5),
+        (hotel_site, 3),
+        ((85, 85, 16), 4),
+    ]:
         cx, cy, a = corner(*site)
         r = site[2]
         for j in range(count):
             angle = a + ((j + 0.5) / count - 0.5) * pi / 2
             along = (x - cx) * sin(angle) - (y - cy) * cos(angle) - r
             across = (x - cx) * cos(angle) + (y - cy) * sin(angle)
-            energy += np.exp(-((along / 5.7) ** 2 + (across / 4.3) ** 2))
+            # A broad pool across the entrance and a narrower streak cast
+            # through the glazed door. Anchor the spill at the same bay.
+            anchor(
+                "lamp",
+                cx + (r + 1) * sin(angle),
+                cy - (r + 1) * cos(angle),
+                4.6,
+                radius=15,
+                yaw=angle,
+                intensity=0.82,
+                circuit="windows",
+            )
+            energy += np.exp(-((along / 8.8) ** 2 + (across / 4.3) ** 2))
+            energy += 0.65 * np.exp(-((along / 10.8) ** 2 + (across / 1.22) ** 2))
             energy += 0.55 * np.exp(-((along / 2.4) ** 2 + (across / 2.3) ** 2))
     window_light(energy, x, y)
     # Station portals and transom light falling across the long galleries.
@@ -591,11 +633,36 @@ def storefront_paving():
     energy += 1.65 * np.exp(
         -(((np.abs(x) - 31) / 3.6) ** 2 + ((np.abs(y) - 60) / 4.4) ** 2)
     )
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            for j in range(9):
+                t = 57 + 8 * j
+                for px, py, yaw in [(38 * sx, t * sy, pi / 2), (t * sx, 38 * sy, 0)]:
+                    anchor(
+                        "lamp",
+                        px,
+                        py,
+                        4,
+                        radius=11,
+                        yaw=yaw,
+                        intensity=0.7,
+                        circuit="windows",
+                    )
+            anchor(
+                "lamp",
+                31 * sx,
+                65 * sy,
+                3,
+                radius=9,
+                yaw=pi / 2,
+                intensity=0.7,
+                circuit="windows",
+            )
     # Preserve the stone joints through the light wash.
     value = np.asarray(tiles)[
         (-y * 2048 / 6).astype(int) % 2048, (x * 2048 / 6).astype(int) % 2048, 0
     ]
-    rgb = energy[..., None] ** 0.5 * (value[..., None] / 220) ** 0.6 * [98, 73, 49]
+    rgb = energy[..., None] ** 0.5 * (value[..., None] / 220) ** 0.6 * [126, 102, 78]
     ground = plaza.copy()
     ground.name = "Windows Paving"
     map_texture(
@@ -812,8 +879,10 @@ def channel_gardens():
         for area in view.get("corner_plantings", [])
         if str(area["junction_id"]) == square and area["planting"]
     ]
-    if len(beds) != 4:
-        raise ValueError("Recompile the square with all four channel islands")
+    if len(beds) != 8:
+        raise ValueError(
+            "Recompile the square with four channel islands and four cycle separators"
+        )
     garden = random.Random(2410)
     palette = []
     for name, base, tip in [
@@ -840,6 +909,25 @@ def channel_gardens():
                 garden.uniform(0.045, 0.095),
                 garden.choice(colors),
             )
+        if name == "Red alternanthera":
+            # Raised clusters keep the red border legible at eye height.
+            reds = [material("Salvia", c, 0.78) for c in ("bc3022", "ef4933", "96232a")]
+            for j in range(4):
+                angle = j * 2.4
+                x, y = 0.073 * cos(angle), 0.073 * sin(angle)
+                h = 0.088 + 0.042 * sin(j)
+                shoots.rod((x, y, -0.035), (x, y, h), 0.004, colors[0], n=4)
+                for k in range(6):
+                    spray(
+                        shoots,
+                        (x, y, h - 0.044 + k * 0.01),
+                        k * 2.4,
+                        0.03,
+                        0.012,
+                        0.036,
+                        reds[k % 3],
+                        petal=True,
+                    )
         palette.append((mat, shoots.mesh()))
 
     for bed in beds:
@@ -848,10 +936,18 @@ def channel_gardens():
         x0, y0, x1, y1 = outline.bounds
         cx, cy = outline.centroid.coords[0]
 
-        def band(x, y, cx=cx, cy=cy):
+        divider = bed.area < 65
+
+        def band(x, y, cx=cx, cy=cy, divider=divider):
+            if divider:
+                return 3 if abs(x - cx) < 6 else 1
             u, v = abs(x) - abs(cx), abs(y) - abs(cy)
-            d = (u + v) * 0.707 + 0.65 * sin((u - v) * 0.42)
-            return 0 if d > 0.85 else 1 if d > -0.55 else 2 if d > -1.32 else 3
+            # Dark clipped hedges near the two signal posts and a curved
+            # flowering centre, as seen from the approaches.
+            if abs(u - v) > 13 or (abs(u - v) > 7 and u + v > 0):
+                return 0
+            d = (u + v) * 0.707 + 0.85 * sin((u - v) * 0.32)
+            return 0 if d > 1.45 else 1 if d > -0.7 else 2 if d > -2.2 else 3
 
         crown = Batch("Channel hedge")
         loop = list(outline.exterior.coords)
@@ -872,7 +968,7 @@ def channel_gardens():
                     + garden.uniform(-0.026, 0.026)
                 )
                 points[x, y] = z
-                if edge > 0.16 and garden.random() < 0.33:
+                if edge > 0.16 and garden.random() < (0.48 if k == 2 else 0.22):
                     place(palette[k][1], x, y, garden.random() * 2 * pi).location.z = z
         # One irregular continuous crown instead of rows of separate shrubs.
         for tri in sh.delaunay_triangles(sh.MultiPoint(list(points))).geoms:
@@ -1671,17 +1767,8 @@ lavender = material("Windows Ribbon", "bcb8f5", 0.32, 0.26, 1.4)
 teal = material("Windows Atrium", "174447", 0.22, 0.32, 0.29)
 
 
-room = material("Windows Guest rooms", "466169", 0.2, 0.44, 1.18)
-room.node_tree.nodes["Principled BSDF"].inputs["Emission Color"].default_value = (
-    1,
-    0.68,
-    0.38,
-    1,
-)
-
-
 def display_material(name, file, strength):
-    mat = material(name, "ffffff", 0.44, 0, strength)
+    mat = material("Windows " + name, "ffffff", 0.44, 0, strength)
     nodes = mat.node_tree.nodes
     node = nodes.new("ShaderNodeTexImage")
     node.image = bpy.data.images.load(str(ROOT / "scripts/assets" / file))
@@ -1806,6 +1893,9 @@ def central_arcade(b, p, arc, shelf, width):
                 gold,
                 n=12,
             )
+    # Recessed kick lights behind the door thresholds.
+    for j in range(-2, 3):
+        shelf(j * bay, bay - 2.8, -0.39, -0.35, 0.29, 0.036, opal)
     # The four lightboxes separate the entrances. Their sides remain visible at grazing angles.
     for i in range(4):
         s = (i - 1.5) * bay
@@ -2025,6 +2115,38 @@ def canopy_garden(polar, angle, radius):
         ).location.z = z
 
 
+def arcade_fittings():
+    panels = []
+    for text, tint in [("咖 啡", "543128"), ("书 店", "234840"), ("珠 宝", "342e38")]:
+        b = Batch("Arcade fascia")
+        enamel = material("Enamel " + text, tint, 0.38)
+        b.box(0, -0.34, 4.35, 5.8, 0.72, 0.72, enamel)
+        b.box(0, -0.7, 4.34, 5.82, 0.05, 0.045, bronze)
+        sign(b, text, 0, -0.705, 4.41, 3.1, 0.58, bg="#" + tint)
+        # Double-sided hanging lightbox, visible looking along the arcade.
+        for y in (-0.88, -1.58):
+            b.box(0, y, 4.27, 0.042, 0.042, 1.58, charcoal)
+        b.box(0, -1.23, 3.15, 0.18, 1.04, 1.24, bronze)
+        for side in (-1, 1):
+            for i, char in enumerate(text.split()):
+                sign(
+                    b,
+                    char,
+                    side * 0.095,
+                    -1.23,
+                    3.77 - i * 0.56,
+                    0.98,
+                    0.56,
+                    side * pi / 2,
+                    bg="#" + tint,
+                )
+        panels.append(b.mesh())
+    return panels
+
+
+fascias = arcade_fittings()
+
+
 def podium(site, h, wall, trim, suites):
     """Glazed street floor below a rounded, panelled podium."""
     x, y, r = site
@@ -2103,6 +2225,12 @@ def podium(site, h, wall, trim, suites):
         if length > 5:
             count = round(length / 7.4)
             for k in range(count):
+                if not hotel and cos(yaw - a) > 0 and k % 2 == 0:
+                    place(
+                        fascias[(i + k) % 3],
+                        *at((k + 0.5) * length / count, 0, 0)[:2],
+                        yaw,
+                    )
                 for data in suites[(i + k) % 3]:
                     place(
                         data,
@@ -2371,6 +2499,7 @@ def deji():
             1.22
         ),
         strength=0.16,
+        roughness=wall_grain.point(lambda x: 76 + x * 0.33),
     )
     pane = material("Insulated blue glass", "344b56", 0.135, 0.62)
     diode = material("Windows Cove", "ffdfaa", 0.31, 0.08, 3.4)
@@ -2494,6 +2623,10 @@ def deji():
             )
             bay.box(x, 0.31, 0.16, 0.055, 0.15, 8.29, frame)
         x = -w / 2
+        bay.box(0, 0.27, 0.22, w, 0.18, 0.15, bronze)
+        bay.box(0, 0.17, 0.37, w, 0.04, 0.03, strip)
+        bay.box(0, 0.27, 4.95, w, 0.24, 0.24, frame)
+        bay.box(0, 0.12, 4.92, w, 0.05, 0.04, opal)
         bay.box(x, 0.06, 0.15, 0.63, 0.88, 8.28, stone, 0.08, 3)
         for z in (0.16, 0.46, 3.54, 5.24, 8.24):
             bay.box(x, 0.06, z, 0.66, 0.91, 0.08, brass, 0.08, 3)
@@ -2530,7 +2663,13 @@ def deji():
 
     b.slab(outline(6), 0.1, 10, reveal)
     b.slab(outline(0.42), 10, 31.8, pane)
-    ring(-4.4, 6, 0.112, 0.03, plaza)
+    apron = Batch("Deji forecourt")
+    outer, inner = outline(-4.4), outline(6)
+    for j in range(len(outer)):
+        apron.slab(
+            [outer[j - 1], outer[j], inner[j], inner[j - 1]], 0.112, 0.142, lit_paving
+        )
+    place_paving(apron)
     for offset in [-4.38, -4.14, -1.75, -1.65, 0]:
         ring(offset, offset + 0.065, 0.143, 0.004, dark)
     for z in [10, 14.2, 18.4, 22.6, 26.8, 31]:
@@ -2567,7 +2706,33 @@ def deji():
             fin(t, 0.21, -0.39, -0.35, bottom, 31.6 - bottom, edge)
         if length < 2:
             # Double-height glazed rotunda with a recessed second skin.
-            for depth, mat in [(0.68, glass), (5.75, walnut)]:
+            if max(x, y) < 56:
+                # A single panorama on the curved rear wall, with mullions,
+                # glass and pendant lights in front. Keep the sign clear.
+                rear = outline(5.75)
+                start = (i - 1) % 25
+                for z, high, v0, dv in [
+                    (0.16, 5.32, 0.357, 0.305),
+                    (5.32, 10, 0.674, 0.319),
+                ]:
+                    b.face(
+                        [
+                            (*rear[k], h)
+                            for k, h in [(i - 1, z), (i, z), (i, high), (i - 1, high)]
+                        ],
+                        interiors,
+                        [
+                            (0.005 + 0.99 * (start + j) / 24, v0 + dy)
+                            for j, dy in [(0, 0), (1, 0), (1, dv), (0, dv)]
+                        ],
+                    )
+                fin(length / 2, length + 0.01, 1.05, 5.78, 5.21, 0.16, frame)
+                fin(length / 2, length + 0.01, 1.02, 1.07, 5.24, 0.05, opal)
+                fin(length / 2, length + 0.01, 0.61, 0.69, 1.36, 0.035, brass)
+                layers = [(0.68, glass)]
+            else:
+                layers = [(0.68, glass), (5.75, walnut)]
+            for depth, mat in layers:
                 edge_path = outline(depth)
                 b.face(
                     [
@@ -2635,8 +2800,48 @@ def deji():
     return suites
 
 
+def guest_windows():
+    """One atlas shared by both towers, with matching day and night drapes."""
+    mat = material("Windows Guest rooms", "ffffff", 0.19, 0.33, 1.15)
+    rng = random.Random(1983)
+    y, x = np.mgrid[0:96, 0:128]
+    day = Image.new("RGB", (1024, 768))
+    night = Image.new("RGB", day.size)
+    for i in range(64):
+        left, right = rng.randint(5, 62), rng.randint(66, 122)
+        drape = (x < left) | (x > right)
+        folds = (
+            0.81 + 0.13 * np.cos(x * rng.uniform(0.52, 0.85)) + 0.06 * np.cos(x * 1.32)
+        )
+        # Recessed ceiling, a warm reading lamp and a dark sill.
+        lamp = np.exp(-(((x - rng.choice([34, 94])) / 22) ** 2 + ((y - 53) / 21) ** 2))
+        room = np.where(y < 16, 0.69, 0.36) + lamp * 0.7
+        room[(y > 66) & (x > 23) & (x < 105)] *= 0.32
+        light = np.where(drape, folds * 0.51, room)
+        light *= np.clip((92 - y) / 14, 0.15, 1)
+        sky = (1.05 - 0.32 * y / 96) * rng.uniform(0.83, 1.1)
+        rgb = (
+            sky[..., None] * [43, 86, 90]
+            + np.where(drape, 48 * folds, 13 * room)[..., None]
+        )
+        at = (i % 8 * 128, i // 8 * 96)
+        day.paste(Image.fromarray(rgb.astype(np.uint8)), at)
+        if rng.random() < 0.36:
+            tone = rng.choice([[255, 201, 135], [255, 222, 177], [233, 232, 208]])
+            glow = light[..., None] * tone
+            night.paste(Image.fromarray(np.minimum(glow, 255).astype(np.uint8)), at)
+    map_texture(mat, day, "Base Color")
+    map_texture(mat, night, "Emission Color")
+    mat.use_backface_culling = True
+    return mat
+
+
+guest_glass = guest_windows()
+
+
 def hotel_tower(x, y, w, d, height, floors, asia=False):
     b = Batch("Asia Pacific" if asia else "Jinling Hotel")
+    windows = random.Random(1983 + floors)
     base = 19
     top = height - (8 if asia else 9)
     span = (top - base) / floors
@@ -2688,16 +2893,27 @@ def hotel_tower(x, y, w, d, height, floors, asia=False):
                         span * 0.655,
                         white,
                     )
-                if (row * 13 + side * 5 + i * 7) % 17 < 5:
-                    panel(
-                        t,
-                        z + span * 0.39,
-                        (right - left) * width - 0.6,
-                        span * 0.535,
-                        room,
-                        -0.435,
-                        0.08,
+                # One recessed quad per opening. Crop half bays on the newer tower.
+                bay = (right - left) * width
+                index = windows.randrange(64)
+                u = (index % 8 + 0.025) / 8
+                v = (7 - index // 8 + 0.035) / 8
+                du, dv = 0.95 * (right - left) / 8, 0.93 / 8
+                points = []
+                for edge, floor in [(-1, 0.35), (1, 0.35), (1, 1), (-1, 1)]:
+                    along, out = t + edge * bay / 2, depth / 2 - 0.405
+                    points.append(
+                        (
+                            x + along * cos(a) + out * sin(a),
+                            y + along * sin(a) - out * cos(a),
+                            z + floor * span,
+                        )
                     )
+                b.face(
+                    points,
+                    guest_glass,
+                    [(u, v), (u + du, v), (u + du, v + dv), (u, v + dv)],
+                )
                 panel(t, z + span * 0.37, 0.085, span * 0.63, charcoal, -0.36, 0.16)
         if asia:
             panel(0, top, length - 5.8, 8, white)
@@ -2945,6 +3161,25 @@ def shared_cycle(paint, rubber, variant):
                 charcoal,
             )
     bike.rod((-0.33, 0, 0.29), (-0.416, -0.17, 0.01), 0.009, rubber)
+    if variant == 3:
+        # Rear carrier, battery, insulated top box with reflective tape.
+        bike.box(-0.125, 0, 0.37, 0.145, 0.115, 0.275, charcoal, 0.018)
+        bike.box(-0.61, 0, 0.722, 0.49, 0.35, 0.045, charcoal)
+        for side in (-1, 1):
+            for x in (-0.43, -0.78):
+                bike.rod(
+                    (-0.53, side * 0.075, 0.333),
+                    (x, side * 0.135, 0.73),
+                    0.012,
+                    silver,
+                    n=6,
+                )
+        bike.box(-0.622, 0, 0.758, 0.47, 0.49, 0.41, paint, 0.035, 3)
+        bike.box(-0.622, 0, 0.943, 0.474, 0.494, 0.035, white, 0.035, 3)
+        bike.box(-0.622, 0, 1.119, 0.483, 0.503, 0.021, charcoal, 0.036, 3)
+        bike.box(-0.622, 0, 1.14, 0.495, 0.514, 0.079, paint, 0.04, 3)
+        for y in (-0.145, 0.145):
+            detail.box(-0.861, y, 1.047, 0.012, 0.043, 0.105, charcoal)
     return bike.mesh(), detail.mesh()
 
 
@@ -2952,7 +3187,7 @@ def cycle_parking():
     rubber = material("Tyres", "232426", 0.78)
     bikes = [
         shared_cycle(material("Cycle enamel", color, 0.29, 0.38), rubber, i)
-        for i, color in enumerate(["e8ae26", "26a9cc", "69af86"])
+        for i, color in enumerate(["e8ae26", "26a9cc", "69af86", "ec8d14"])
     ]
     rand = random.Random(762)
     paint = Batch("Cycle parking")
@@ -2976,7 +3211,9 @@ def cycle_parking():
                     y + (k - 4.5) * 0.81 + rand.uniform(-0.055, 0.055),
                 )
                 yaw = rand.uniform(-0.126, 0.126) + (pi if sx < 0 else 0)
-                for mesh in rand.choice(bikes):
+                for mesh in (
+                    bikes[3] if k == (3 if sy > 0 else 6) else rand.choice(bikes[:3])
+                ):
                     place(mesh, *pos, yaw).location.z = 0.11
 
 
@@ -3050,6 +3287,14 @@ def seat(b, x, y):
         b.box(x + s * 0.85, y, 0.11, 0.084, 0.52, 0.46, charcoal)
         b.box(x + s * 0.85, y + 0.2, 0.37, 0.075, 0.07, 0.72, charcoal)
         b.box(x + s * 0.85, y, 0.79, 0.084, 0.51, 0.06, charcoal)
+        for z in (0.19, 0.50):
+            b.rod(
+                (x + s * 0.85, y - 0.27, z),
+                (x + s * 0.85, y - 0.26, z),
+                0.016,
+                silver,
+                n=6,
+            )
     for j in range(5):
         b.box(x, y - 0.215 + j * 0.108, 0.563, 2.1, 0.095, 0.061, wood, 0.015)
     for j in range(3):
@@ -3196,6 +3441,33 @@ def furniture():
                 [(0, 0), (1, 0), (1, 1), (0, 1)],
             )
         s.box(x, -0.39, 2.965, 2.92, 0.09, 0.06, lit)
+    # Recessed fascia and extruded aluminium slats under the canopy.
+    for x in (-1.55, 1.55):
+        for i in range(7):
+            s.box(x, -0.86 + i * 0.22, 2.97, 2.94, 0.065, 0.043, silver)
+        s.box(x, -1.106, 2.954, 2.97, 0.012, 0.026, silver)
+    sign(
+        s,
+        "新街口   XINJIEKOU",
+        0,
+        -1.111,
+        3.035,
+        1.38,
+        0.166,
+        bg="#263444",
+        fg="#f1f5ef",
+    )
+    # Sealed roof ribs, end glazing with warning stripes and clamp shoes.
+    for i in range(-4, 5):
+        s.box(i * 0.756, 0, 3.007, 0.058, 2.04, 0.15, silver)
+    for side in (-1, 1):
+        x = side * 3.12
+        s.box(x, 0.10, 0.33, 0.022, 1.12, 2.55, glass)
+        for y in (-0.42, 0.61):
+            s.box(x, y, 0.11, 0.095, 0.18, 0.36, charcoal)
+            s.box(x, y, 2.71, 0.083, 0.18, 0.3, silver)
+        for z in (1.23, 1.34):
+            s.box(x, 0.10, z, 0.027, 1.10, 0.042, white)
     s.box(0, 0, 3.03, 7.0, 2.1, 0.095, glass)
     for side in (-1, 1):
         s.box(0, side * 1.04, 2.91, 7.06, 0.12, 0.24, charcoal)
@@ -3237,10 +3509,83 @@ def street_plate(name):
     return b.mesh()
 
 
+def hedge_bed():
+    b = Batch("Granite hedge trough")
+    leaves = hedge_material("Privet", "476536")
+    b.box(0, 0, 0.11, 4.8, 1.34, 0.31, cream, 0.12, 4)
+    b.box(0, 0, 0.41, 4.62, 1.17, 0.06, soil)
+    # A continuous clipped core, with outward-growing shoots along both lips.
+    b.box(0, 0, 0.47, 4.47, 0.98, 0.39, leaves, 0.2, 4)
+    rng = random.Random(147)
+    tips = Batch("Hedge shoots")
+    shades = [material("Privet leaf", c, 0.86) for c in ("324726", "597035", "859f4f")]
+    for j in range(44):
+        x = (j - 21.5) * 0.097
+        for side in (-1, 1):
+            y = rng.uniform(0.14, 0.27) * side
+            z = 0.845 + 0.025 * cos(3.7 * x) + rng.uniform(-0.03, 0.028)
+            b.orb(x, y, z, 0.21, 0.29, 0.13, leaves, 8)
+            for i in range(7):
+                a = side * rng.uniform(0, pi)
+                base = (x, side * rng.uniform(0.02, 0.51), z + rng.uniform(0.012, 0.09))
+                spray(
+                    tips,
+                    base,
+                    a,
+                    rng.uniform(0.07, 0.13),
+                    0.032,
+                    rng.uniform(0.042, 0.125),
+                    shades[i % 3],
+                )
+    return b.mesh(), tips.mesh()
+
+
 walk_edges = sidewalk_index(view)
 pit, gravel = tree_pit()
 pole = standard()
 bench, bus = furniture()
+hedge = hedge_bed()
+avenue = random.Random(1912)
+walks = sh.union_all(
+    [sh.LineString(list(map(xy, path))) for path in view.get("plaza_walks", [])]
+)
+reserved = blocked.union(walks.buffer(0.95)).union(metro_holes.buffer(1))
+sh.prepare(reserved)
+
+
+def plant(x, y, yaw, major):
+    place(pit, x, y, yaw)
+    place(gravel, x, y, yaw)
+    anchor(
+        "tree",
+        x,
+        y,
+        0.186,
+        species=avenue.choice([3, 3, 4] if major else [0, 1, 4]),
+        yaw=avenue.uniform(0, 2 * pi),
+        radius=avenue.uniform(4.65, 5.65) if major else avenue.uniform(3.2, 4.2),
+        height=avenue.uniform(13.2, 16.8) if major else avenue.uniform(10, 13),
+        tint=avenue.choice(["#d6eab3", "#c3d79a", "#afc6a2", "#e2e4a9"]),
+    )
+
+
+# Continue the avenue along the outside kerb, leaving a sightline to each lobby.
+for surface in view["road_surfaces"]:
+    if surface["kind"] != "sidewalk" or str(surface["junction_id"]) != square:
+        continue
+    arc = sh.LineString(list(map(xy, surface["outer_boundary"])))
+    for station in (5, 14, arc.length - 14, arc.length - 5):
+        a, b = arc.interpolate(station - 2), arc.interpolate(station + 2)
+        yaw = math.atan2(b.y - a.y, b.x - a.x)
+        point = arc.interpolate(station)
+        for setback_m in (2.1, 3.4, 1.6, 4.4):
+            offset = math.copysign(setback_m, point.y * cos(yaw) - point.x * sin(yaw))
+            x, y = point.x - offset * sin(yaw), point.y + offset * cos(yaw)
+            if not reserved.intersects(sh.Point(x, y).buffer(1.3)):
+                plant(x, y, yaw, True)
+                break
+
+
 # Local +X follows the kerb. Local -Y points toward the carriageway.
 for vertical in (False, True):
     for line in (-165, 0, 165):
@@ -3281,7 +3626,7 @@ for vertical in (False, True):
                     yaw=yaw,
                     intensity=1.32,
                 )
-            for t in range(-236, 240, 11):
+            for t in range(-236, 240, 8 if main else 11):
                 offset = min(setback(t) + 4.3, 23.6) if main else 19.2
                 if not main and side * line > 0:
                     # Leave space for the shop canopies and the busier kerb at the lights.
@@ -3289,23 +3634,26 @@ for vertical in (False, True):
                     if abs(t) in range(128, 199):
                         continue
                 x, y = at(t, offset)
-                if (main and abs(t) < 46) or blocked.intersects(
-                    sh.Point(x, y).buffer(2.9)
-                ):
+                # At flared approaches the tree strip narrows beside the walkway.
+                approach = main and 54 <= abs(t) <= 126
+                narrow = approach and offset - setback(t) < 1.8
+                if (main and abs(t) < 46) or (narrow and abs(t) in (68, 100)):
                     continue
-                place(pit, x, y, yaw)
-                place(gravel, x, y, yaw)
-                anchor(
-                    "tree",
-                    x,
-                    y,
-                    0.186,
-                    species=rng.choice([0, 1, 1]),
-                    yaw=rng.uniform(0, 2 * pi),
-                    radius=rng.uniform(2.52, 2.88),
-                    height=rng.uniform(8.3, 10.8),
-                    tint=rng.choice(["#e8eca8", "#dfe99e", "#c9d599", "#cee2b6"]),
-                )
+                clearance = 1.2 if approach else 2.9
+                if blocked.intersects(sh.Point(x, y).buffer(clearance)):
+                    continue
+                if not reserved.intersects(sh.Point(x, y).buffer(1.2)):
+                    plant(x, y, yaw, main)
+                if approach and abs(t + 4) not in (96, 104):
+                    if narrow and abs(t + 4) not in (56, 80, 88, 112, 120):
+                        continue
+                    hx, hy = at(t + 4, offset)
+                    dx, dy = (0.8, 2.52) if vertical else (2.52, 0.8)
+                    if not reserved.intersects(
+                        sh.box(hx - dx, hy - dy, hx + dx, hy + dy)
+                    ):
+                        for part in hedge:
+                            place(part, hx, hy, yaw)
             for t in (-134, 134):
                 if vertical:
                     name = {
@@ -3617,6 +3965,7 @@ def verify():
 
 
 verify()
+bake_sky_visibility(bpy.context.scene, span=560)
 channel_gardens()
 # Blender groups repeated children of a common parent into EXT_mesh_gpu_instancing.
 # Keep dense fixtures in street-sized batches for camera and shadow culling.

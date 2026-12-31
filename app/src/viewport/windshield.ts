@@ -296,7 +296,9 @@ export function windshield(source: TextureNode) {
     const result = vec4(mix(water, vec3(0.009, 0.012, 0.015), field.b), 1)
     const output = Fn(() => {
         const color = source.toVar()
-        If(enabled.greaterThan(0), () => color.assign(result))
+        If(enabled.greaterThan(0), () => {
+            color.assign(result)
+        })
         return color
     })()
     let last = -1,

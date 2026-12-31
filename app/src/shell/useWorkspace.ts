@@ -26,7 +26,7 @@ export const samples = [
     { file: 'HarborAvenue', name: 'Harbor Avenue', subtitle: 'Urban grid' },
     { file: 'RoadLab', name: 'Road Lab', subtitle: 'Lane transitions' },
     { file: 'ConflictLab', name: 'Conflict Lab', subtitle: 'Safety experiments' },
-    { file: 'XinjiekouSquare', name: 'Xinjiekou Square', subtitle: 'Nanjing signalized square' },
+    { file: 'XinjiekouSquare', name: 'Xinjiekou Square', subtitle: 'Nanjing night drive' },
 ]
 export const roleName = {
     controller: 'Controller',
@@ -394,19 +394,25 @@ export function useWorkspace() {
     }
     type Edition = keyof typeof squareFiles
     const [edition, setEdition] = useState<Edition>('compact')
-    const [chooseScene, choose] = useState<(choice: Edition) => void>()
+    const [chooseScene, choose] = useState<{
+        offerDrive: boolean
+        choose: (choice: Edition, drive: boolean) => void
+    }>()
     function sample(name: string, nextMode?: 'drive' | 'traffic' | 'road') {
-        function open() {
-            if (nextMode) useUI.getState().switchMode(nextMode)
+        function open(target = nextMode) {
+            if (target) useUI.getState().switchMode(target)
             openPath(`assets/maps/${name}.movara.json`)
         }
         navigate(() => {
             if (!demo || name !== 'XinjiekouSquare') return open()
-            choose(() => (choice: Edition) => {
-                choose(undefined)
-                setEdition(choice)
-                usePreferences.setState(choice === 'full' ? demoPresets.high : demoPresets.performance)
-                open()
+            choose({
+                offerDrive: !nextMode && mode === 'simulate',
+                choose(choice, drive) {
+                    choose(undefined)
+                    setEdition(choice)
+                    usePreferences.setState(choice === 'full' ? demoPresets.high : demoPresets.performance)
+                    open(drive ? 'drive' : nextMode)
+                },
             })
         })
     }

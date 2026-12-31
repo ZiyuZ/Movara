@@ -220,7 +220,9 @@ export function WalkingFields({
     policy,
     patch,
     note,
+    hasPlaza,
 }: {
+    hasPlaza: boolean
     policy: WalkingPolicy
     patch: (value: Partial<WalkingPolicy>) => void
     note?: string
@@ -229,7 +231,7 @@ export function WalkingFields({
     return (
         <>
             <h4>
-                {t('Crossing behavior')}
+                {t('Walking behavior')}
                 {note && <HelpTip label={note} />}
             </h4>
             <Range
@@ -256,6 +258,17 @@ export function WalkingFields({
                 value={policy.run_speed_mps}
                 set={(run_speed_mps) => patch({ run_speed_mps })}
             />
+            {hasPlaza && (
+                <Numeric
+                    label={t('Plaza pause limit')}
+                    unit="s"
+                    min={0}
+                    max={60}
+                    step={1}
+                    value={policy.plaza_pause_s}
+                    set={(plaza_pause_s) => patch({ plaza_pause_s })}
+                />
+            )}
         </>
     )
 }
@@ -322,6 +335,7 @@ export function PlanFields({
                 set={(s) => patch({ ambient_pedestrians: s === 'Distributed sidewalks' })}
             />
             <WalkingFields
+                hasPlaza={hasPlaza}
                 policy={p.walking_policy}
                 patch={(change) =>
                     update((p) => ({ ...p, walking_policy: { ...p.walking_policy, ...change } }))

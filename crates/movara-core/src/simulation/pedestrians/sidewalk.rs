@@ -340,6 +340,26 @@ impl World {
                         person.direction = -dir;
                         person.speed = 0.;
                         person.walk.turn_s = 1.2;
+                        // Let background walkers linger only on wide promenades
+                        // away from crossing landings. Scheduled trips advance above.
+                        let pause = self.walking_policy().plaza_pause_s;
+                        if pause > 0.
+                            && person.planned.is_none()
+                            && person.sidewalk_index >= self.network().view.sidewalks.len()
+                            && sidewalk.half_width >= 2. * Pedestrian::RADIUS
+                            && !self.map.pedestrian_crossings.iter().flatten().any(|c| {
+                                c.sidewalks.iter().any(|&(i, s)| {
+                                    i == person.sidewalk_index
+                                        && (s - person.s_along_path).abs() < 3.
+                                })
+                            })
+                        {
+                            let mut rng = crate::DeterministicRng::from_seed_and_entity(
+                                self.scenario.event_time.to_bits(),
+                                person.id,
+                            );
+                            person.walk.turn_s += pause * rng.next_f64().powi(2);
+                        }
                         return Ok(());
                     }
                     let choice = person.id.wrapping_add(person.walk.branch) % exits.len() as u64;

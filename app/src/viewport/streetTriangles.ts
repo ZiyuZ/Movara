@@ -5,15 +5,14 @@ export interface StreetTriangles {
     positions: Float32Array
     colors: Float32Array
     paving?: Float32Array
-    widths?: Float32Array
     indices?: Uint32Array
 }
 
 // The authoring batch is a triangle soup also used by the 2D map. Weld the
 // street copy only. An exact comparison after the position hash protects
-// kerb normals, paving coordinates, tyre tracks and colour discontinuities.
+// kerb normals, paving coordinates and colour discontinuities.
 function weld(source: StreetTriangles) {
-    const { positions: pos, colors, paving, widths } = source
+    const { positions: pos, colors, paving } = source
     const count = pos.length / 3
     const corners = new Uint32Array(count)
     const vertices = new Uint32Array(count)
@@ -49,8 +48,6 @@ function weld(source: StreetTriangles) {
                 same(pos, p, q) &&
                 same(colors, p, q) &&
                 (!paving || same(paving, p, q)) &&
-                (!widths ||
-                    (widths[i * 2] === widths[j * 2] && widths[i * 2 + 1] === widths[j * 2 + 1])) &&
                 Math.abs(normal[at * 3] - n.x) < 1e-5 &&
                 Math.abs(normal[at * 3 + 1] - n.y) < 1e-5 &&
                 Math.abs(normal[at * 3 + 2] - n.z) < 1e-5
@@ -77,7 +74,6 @@ function weld(source: StreetTriangles) {
         colors: copy(colors, 3),
         normals: normal.slice(0, used * 3),
         paving: paving && copy(paving, 3),
-        widths: widths && copy(widths, 2),
         indices: corners,
     }
 }
@@ -90,11 +86,10 @@ export function streetTriangles(source: StreetTriangles, pad = 8, cellSize = 132
     const geometry = new BufferGeometry()
     const indexed = source.indices
     const data = indexed ? { ...source, indices: indexed, normals: undefined } : weld(source)
-    const { positions, indices, colors, normals, paving, widths } = data
+    const { positions, indices, colors, normals, paving } = data
     geometry.setAttribute('position', new BufferAttribute(positions, 3))
     geometry.setAttribute('color', new BufferAttribute(colors, 3))
     if (paving) geometry.setAttribute('paving', new BufferAttribute(paving, 3))
-    if (widths) geometry.setAttribute('lane', new BufferAttribute(widths, 2))
     if (normals) geometry.setAttribute('normal', new BufferAttribute(normals, 3))
     if (indices.length < 18_000) {
         geometry.setIndex(new BufferAttribute(indices, 1))
