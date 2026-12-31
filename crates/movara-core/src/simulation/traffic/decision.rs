@@ -499,10 +499,10 @@ impl World {
                 change_end = change_end.min(target.parallel_station(lane, next.last_start));
             }
             // A via point, a solid line or a subsequent merge can require
-            // completing the sweep well before either stop line. Budget
-            // the lateral motion against the same limit as the hard stop.
+            // completing the sweep well before either stop line.
             let line = self.change_limit(lane, target, length);
             let mut end = line.min(change_end);
+            let mut stripe_clear = false;
             if view.is_some() {
                 if let Some(next) = self.next_merge(&vehicle, target.index) {
                     // A soft reservation must never strand a shift already
@@ -518,10 +518,22 @@ impl World {
                         end = end.max(next.last.min(edge).min(line));
                     }
                     end = end.min(next.wait.max(finish));
+                } else if opening_end == Some(end) && end < line && vehicle.merge_target().is_none()
+                {
+                    // A solid stripe ends permission to change lanes, not to
+                    // drive straight. If even full acceleration leaves room
+                    // to finish, braking to rest at the stripe would force
+                    // the receiving queue to brake for an imaginary obstacle.
+                    // At low speed reserve the distance-limited sweep too.
+                    let time = change.signal_lead_s + change.duration_s * (1. - change.progress);
+                    let speed = original.speed.max(change.sweep() / change.duration_s);
+                    let run = speed * time + 0.5 * parameters.max_accel * time * time;
+                    stripe_clear = run + MERGE_BUFFER_M <= end - station;
                 }
                 cruise = cruise.min(change.completion_speed(end - station));
             }
-            consider_stop((end - station).max(0.), StopReason::LaneChange);
+            let stop = if stripe_clear { line } else { end };
+            consider_stop((stop - station).max(0.), StopReason::LaneChange);
         }
         // The handoff to or from physics control also has to reach the
         // observer through a sample. A pending frame keeps its own ego.
