@@ -128,6 +128,12 @@ pub(super) fn signal_samples(network: &super::RoadNetwork) -> Result<Vec<Vec<Vec
             if let Some(head) = light.overhead_head(index) {
                 points[index].push(head);
                 points[index].extend(light.repeater_head(index));
+                if let Some(posts) = light.mast.and_then(|m| m.island_posts) {
+                    points[index].extend(posts.map(|mut p| {
+                        p.z += 3.25;
+                        p
+                    }));
+                }
                 continue;
             }
             let surface = network

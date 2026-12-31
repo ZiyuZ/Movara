@@ -115,7 +115,7 @@ export function SignalInspector({ data, id, timing }: Props) {
                 disabled={pending}
             />
             <Coordination data={data} id={id} />
-            {(timing.phasing_scheme === 'TwoPhase' || timing.phasing_scheme === 'ProtectedLeft') && (
+            {(timing.phasing_scheme === 'TwoPhase' || timing.phasing_scheme === 'ProtectedLeft' || timing.phasing_scheme === 'Custom') && (
                 <label>
                     <span className="inline-flex items-center gap-1">
                         {t('Signal countdown')}

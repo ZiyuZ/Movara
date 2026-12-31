@@ -494,6 +494,8 @@ impl RoadNetwork {
                                     lane_index: i,
                                     position: pose.position,
                                     left_turn_only: false,
+                                    through_only: false,
+                                    right_turn_only: false,
                                 });
                             }
                         }

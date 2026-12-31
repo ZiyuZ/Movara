@@ -253,6 +253,45 @@ pub(crate) fn build(
                 view.junction_islands.get(&id).copied(),
                 &surfaces,
             );
+            // At a large square, put low repeaters inside the upstream noses,
+            // leaving the through lanes and bypasses clear of pole bases.
+            if generated.len() == 4 && island_clearance_m.is_some() {
+                let pads: Vec<_> = generated
+                    .iter()
+                    .map(|bed| vec![ribbon(&bed.perimeter, &[])].outline(&OutlineStyle::new(-0.65)))
+                    .collect();
+                for s in view
+                    .signals
+                    .iter_mut()
+                    .filter(|s| s.junction_id == Some(id))
+                {
+                    let Some(mast) = &mut s.mast else { continue };
+                    if mast.repeater.is_none() || mast.suspension > 0. {
+                        continue;
+                    }
+                    let (y, x) = s.heading.sin_cos();
+                    let along = |p: &[f64; 2]| (p[0] - center.x) * x + (p[1] - center.y) * y;
+                    let tips: Vec<_> = pads
+                        .iter()
+                        .filter_map(|pad| {
+                            let p = pad
+                                .iter()
+                                .filter_map(|shape| shape.first())
+                                .flatten()
+                                .min_by(|a, b| along(a).total_cmp(&along(b)))?;
+                            (along(p) < -1.).then_some(Vec3 {
+                                x: p[0],
+                                y: p[1],
+                                z: center.z + 0.18,
+                            })
+                        })
+                        .collect();
+                    if let Ok(posts) = tips.try_into() {
+                        mast.island_posts = Some(posts);
+                        mast.repeater = None;
+                    }
+                }
+            }
             view.corner_plantings.extend(generated);
         }
         report.insert(

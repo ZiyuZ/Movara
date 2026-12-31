@@ -14,4 +14,8 @@ suspension: number,
  * Near-side beam for a distant main bank or an obstruction by a low deck.
  * Both banks use the original lane bindings and phase.
  */
-repeater?: Vec3, };
+repeater?: Vec3,
+/**
+ * Compact repeaters on the two channelizing islands flanking an approach.
+ */
+island_posts?: [Vec3, Vec3], };

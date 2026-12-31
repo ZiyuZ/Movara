@@ -31,7 +31,7 @@ import { hasContact } from '@/store/frameBuffer'
 import { useTheme } from '@/store/theme'
 import { useUI } from '@/store/uiStore'
 import type { Layers, MapProps } from './RoadNetworkMesh'
-import { useSignals, phase } from './signals'
+import { lampFace, useSignals, phase } from './signals'
 import { interpolate, sampleForRender } from './pose'
 
 const Basic = extend(MeshBasicNodeMaterial)
@@ -156,6 +156,7 @@ turn.quadraticCurveTo(0.32, -0.36, -0.07, -0.36)
 turn.closePath()
 const symbols = {
     housing: <shapeGeometry args={[capsule]} />,
+    round: <circleGeometry args={[0.33, 24]} />,
     through: <shapeGeometry args={[straight]} />,
     turn: <shapeGeometry args={[turn]} />,
     center: <ringGeometry args={[0.28, 0.46, 18]} />,
@@ -309,23 +310,19 @@ function MapSymbols({ view, center, amount }: MapProps & { amount: React.RefObje
         for (const { s, id, anchor, left, leftOffset, rightOffset, through, heads } of groups) {
             const owner = id === undefined ? undefined : -1 - id
             const size = Math.max(1.12, px * 13)
-            if (
-                heads.length &&
-                lamps?.junction_signals.some(
-                    (j) =>
-                        j.junction_id === id && j.timing.stages.some((st) => st.held_lanes.length),
-                )
-            ) {
+            const timing = lamps?.junction_signals.find(j => j.junction_id === id)?.timing
+            if (heads.length && (size <= 2.1 || timing?.stages.some(st => st.held_lanes.length))) {
                 const width = Math.min(2.55, size)
                 for (const { lane, p } of heads) {
                     const color = phase(s, id, lamps, lane.left_turn_only, lane.key)
                     put('housing', dark, p, width, width, s.heading, owner)
+                    const face = lampFace(s, lane, timing)
                     put(
-                        lane.left_turn_only ? 'turn' : 'through',
+                        face === 'right' ? 'turn' : face,
                         color ? light[color] : inactive,
                         p,
                         width * 0.96,
-                        width * 0.96,
+                        (face === 'right' ? -1 : 1) * width * 0.96,
                         s.heading,
                         owner,
                     )

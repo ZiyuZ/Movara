@@ -3,11 +3,24 @@ import { useMemo } from 'react'
 import type { ThreeEvent } from '@react-three/fiber'
 import { signalIndex } from '@/lib/signals'
 import { DoubleSide } from 'three'
-import type { SignalMarker3D } from '@/generated'
+import type { JunctionTiming, SignalLane, SignalMarker3D } from '@/generated'
 import { toThree } from '@/lib/coords'
 import { selectJunction } from '@/store/camera'
 import { useUI } from '@/store/uiStore'
 import type { MapProps } from './RoadNetworkMesh'
+// A head keeps its symbol throughout the cycle, including red and clearance.
+// A permissive right turn shares the round indication, even on a dedicated lane.
+export function lampFace(s: SignalMarker3D, lane?: SignalLane, timing?: JunctionTiming) {
+    if (lane?.left_turn_only) return 'turn'
+    if (lane?.right_turn_only && timing?.right_turn_on_red === false) return 'right'
+    if (lane?.through_only && (
+        timing?.phasing_scheme === 'ProtectedLeft' ||
+        s.approach_lanes?.some(l => l.left_turn_only || (l.right_turn_only && timing?.right_turn_on_red === false)) ||
+        timing?.stages.some(stage => stage.held_lanes.length)
+    )) return 'through'
+    return 'round'
+}
+
 export function phase(
     s: SignalMarker3D,
     id: number | undefined,

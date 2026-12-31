@@ -501,6 +501,15 @@ impl StaticIndex {
                 .copied()
                 .chain(rails)
                 .chain(poles)
+                .chain(
+                    network
+                        .view
+                        .signals
+                        .iter()
+                        .filter_map(|s| s.mast?.island_posts)
+                        .flatten()
+                        .map(|p| post(p, 0.16, 3.85)),
+                )
                 .chain(small),
         )
     }

@@ -1,4 +1,5 @@
-import type { JunctionPhase, JunctionSignalSnapshot, SignalColor, SignalGroup } from '@/generated'
+import { directions, sameLane } from '@/traffic/signalPreview'
+import type { ApproachDirection, LaneKey, JunctionPhase, JunctionSignalSnapshot, SignalColor, SignalGroup } from '@/generated'
 
 const two: JunctionPhase[] = ['NorthSouthGreen', 'EastWestGreen']
 const protectedLeft: JunctionPhase[] = [
@@ -15,12 +16,32 @@ export function lampSeconds(
     group: SignalGroup,
     leftOnly: boolean,
     color: SignalColor,
+    approach?: ApproachDirection | null,
+    lane?: LaneKey,
 ) {
     const { timing: t, phase, remaining_s: remaining } = j
     if (t.countdown === false || remaining == null || !Number.isFinite(remaining) || j.override_mode !== 'Auto') return
-    if (j.phasing_scheme !== 'ProtectedLeft' && j.phasing_scheme !== 'TwoPhase') return
     let seconds = remaining
-    if (color === 'Red') {
+    if (j.phasing_scheme === 'Custom') {
+        if (j.stage_index == null || !approach) return
+        if (color === 'Red') {
+            const dir = directions.indexOf(approach)
+            // During all-red the engine already points to the upcoming stage.
+            let i = j.stage_index
+            if (phase !== 'AllRedToCustom') {
+                seconds += t.all_red_s + (phase === 'CustomGreen' ? t.yellow_s : 0)
+                i++
+            }
+            for (let n = 0; ; n++, i++) {
+                if (n === t.stages.length) return
+                const stage = t.stages[i % t.stages.length]
+                if ((leftOnly ? stage.left : stage.through)[dir] &&
+                    !(lane && stage.held_lanes.some(k => sameLane(k, lane)))) break
+                seconds += stage.green_s + t.yellow_s + t.all_red_s
+            }
+        }
+    } else if (j.phasing_scheme !== 'ProtectedLeft' && j.phasing_scheme !== 'TwoPhase') return
+    else if (color === 'Red') {
         const left = leftOnly && j.phasing_scheme === 'ProtectedLeft'
         const next = group + (left ? 'LeftGreen' : 'Green')
         const order = t.phase_order ?? (j.phasing_scheme === 'TwoPhase' ? two : protectedLeft)

@@ -5,4 +5,4 @@ import type { Vec3 } from "./Vec3";
 /**
  * Lane centre at the signal station and the phase governing this lane.
  */
-export type SignalLane = { key: LaneKey, lane_index: number, position: Vec3, left_turn_only: boolean, };
+export type SignalLane = { key: LaneKey, lane_index: number, position: Vec3, left_turn_only: boolean, through_only: boolean, right_turn_only: boolean, };

@@ -31,6 +31,10 @@ pub struct SignalMast {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub repeater: Option<Vec3>,
+    /// Compact repeaters on the two channelizing islands flanking an approach.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub island_posts: Option<[Vec3; 2]>,
 }
 
 impl SignalMarker3D {
@@ -47,10 +51,25 @@ impl SignalMarker3D {
     fn head_on(&self, index: usize, base: Vec3) -> Option<Vec3> {
         let lamp = self.approach_lanes.iter().find(|l| l.lane_index == index)?;
         let axis = forward(self.heading);
-        let d = delta(base.xy(), lamp.position.xy()).dot(axis);
+        let mut origin = lamp.position;
+        if self.mast?.island_posts.is_some() {
+            let lanes = &self.approach_lanes;
+            let offset = if lamp.left_turn_only {
+                -0.37
+            } else if lanes.iter().any(|l| l.left_turn_only) {
+                0.37
+            } else {
+                0.
+            };
+            origin.x = lanes.iter().map(|l| l.position.x).sum::<f64>() / lanes.len() as f64
+                + axis.y * offset;
+            origin.y = lanes.iter().map(|l| l.position.y).sum::<f64>() / lanes.len() as f64
+                - axis.x * offset;
+        }
+        let d = delta(base.xy(), origin.xy()).dot(axis);
         Some(Vec3::new(
-            lamp.position.x + axis.x * d,
-            lamp.position.y + axis.y * d,
+            origin.x + axis.x * d,
+            origin.y + axis.y * d,
             base.z + self.mast?.head_height,
         ))
     }
@@ -443,6 +462,7 @@ impl NetworkView {
                 head_height: 6.32,
                 suspension,
                 repeater: None,
+                island_posts: None,
             });
         }
         // Reserve all primary sites first. A repeater must never displace

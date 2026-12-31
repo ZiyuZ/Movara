@@ -8,11 +8,11 @@ import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'reac
 import { useFrame } from '@react-three/fiber'
 import { Color, DoubleSide, InstancedMesh, Object3D, Shape, Vector3, type Matrix4 } from 'three'
 import { staticFace, type SignFace } from './signFaces'
-import type { SignalColor, SignalGroup } from '@/generated'
+import type { LaneKey, SignalMarker3D, SignalLane, JunctionTiming, SignalColor, SignalGroup } from '@/generated'
 import { useUI } from '@/store/uiStore'
 import { useCamera } from '@/store/camera'
 import { frameBuffer } from '@/store/frameBuffer'
-import { useSignals, pick, phase } from './signals'
+import { lampFace, useSignals, pick, phase } from './signals'
 import { FaceMaterial } from './signFaces'
 import { crossingLamps, walkColor } from './Crossings'
 import { toThree } from '@/lib/coords'
@@ -107,12 +107,13 @@ function Batch({
 type Fixture = ReturnType<typeof useSignals>['fixtures'][number]
 const arrow = new Shape()
 arrow.moveTo(-1, 0)
-for (const [x, y] of [[-0.14, 0.84], [-0.14, 0.28], [0.9, 0.28], [0.9, -0.28], [-0.14, -0.28], [-0.14, -0.84]])
+for (const [x, y] of [[-0.12, 0.88], [0.13, 0.63], [-0.32, 0.18], [0.96, 0.18],
+    [0.96, -0.18], [-0.32, -0.18], [0.13, -0.63], [-0.12, -0.88]])
     arrow.lineTo(x, y)
 arrow.closePath()
 
-function equipment(props: MapProps, fixtures: Fixture[], overrides: Map<number, boolean>, style?: SignalStyle, detailed = true) {
-    const equipped = (id?: number) => (id != null ? overrides.get(id) : undefined) ?? style?.countdowns
+function equipment(props: MapProps, fixtures: Fixture[], overrides: Map<number, JunctionTiming>, style?: SignalStyle, detailed = true) {
+    const equipped = (id?: number) => (id != null ? overrides.get(id)?.countdown : undefined) ?? style?.countdowns
     const poles: Instance[] = [],
         boxes: Instance[] = [],
         visors: Instance[] = [],
@@ -167,6 +168,8 @@ function equipment(props: MapProps, fixtures: Fixture[], overrides: Map<number, 
         z: number,
         scale: number,
         color: (snap?: Lights) => SignalColor | undefined,
+        signal?: SignalMarker3D,
+        lane?: LaneKey,
     ) {
         add(boxes, x, y, z, 1.26 * scale, 0.97 * scale, 0.19)
         add(boxes, x, y + 0.5 * scale, z + 0.09, 1.31 * scale, 0.045, 0.36)
@@ -187,7 +190,7 @@ function equipment(props: MapProps, fixtures: Fixture[], overrides: Map<number, 
                         lit = c ? colors[c] : off
                         const strategy = snap?.signal_controller?.strategy
                         const scheduled = !strategy || strategy === 'FixedTime' || strategy === 'GreenWave'
-                        mask = scheduled && j && c ? digitMask(lampSeconds(j, group, left, c)) : 0
+                        mask = scheduled && j && c ? digitMask(lampSeconds(j, group, left, c, signal?.approach, lane)) : 0
                     }
                     return mask & bit ? lit : off
                 }
@@ -201,7 +204,8 @@ function equipment(props: MapProps, fixtures: Fixture[], overrides: Map<number, 
         x: number,
         h: number,
         k: number,
-        lane?: import('@/generated').SignalLane,
+        lane?: SignalLane,
+        face = lampFace(f.s, lane, f.id == null ? undefined : overrides.get(f.id)),
     ) {
         const local = style?.country === 'CN' || equipped(f.id)
         if (local && detailed) {
@@ -209,16 +213,18 @@ function equipment(props: MapProps, fixtures: Fixture[], overrides: Map<number, 
             add(boxes, x, h, 0.05, 0.56 * k, 1.38 * k, 0.06)
         }
         add(boxes, x, h, 0.14, 0.48 * k, 1.28 * k, 0.3)
+        const turn = face !== 'round'
+        const angle = face === 'through' ? -Math.PI / 2 : face === 'right' ? Math.PI : 0
         for (const [i, name] of bulbs.entries()) {
             const y = h + (1 - i) * 0.396 * k
             add(visors, x, y, 0.29 + 0.068 * k, k, k, k)
-            const turn = lane?.left_turn_only
-            if (local && detailed) add(rims, x, y, 0.294, 0.19 * k, 0.19 * k, 1)
-            const size = (turn ? 0.18 : local ? 0.172 : 0.16) * k
+            if (turn || (local && detailed)) add(rims, x, y, 0.294, 0.19 * k, 0.19 * k, 1)
+            const size = (turn ? 0.186 : local ? 0.172 : 0.16) * k
             add(turn ? turns : lenses, x, y, 0.298, size, size, 1, (snap) =>
                 phase(f.s, f.id, snap, lane?.left_turn_only, lane?.key) === name
                     ? colors[name]
                     : off,
+                angle,
             )
         }
     }
@@ -268,7 +274,43 @@ function equipment(props: MapProps, fixtures: Fixture[], overrides: Map<number, 
             head(f, 0, f.height, 1, lane)
             if (local && id != null && s.signal_group) {
                 counter(id, s.signal_group, !!lane?.left_turn_only, 0, f.height - 1.06, 0.16, 0.56,
-                    (snap) => phase(s, id, snap, lane?.left_turn_only, lane?.key))
+                    (snap) => phase(s, id, snap, lane?.left_turn_only, lane?.key), s, lane?.key)
+            }
+            continue
+        }
+        // Two island repeaters share the far bank's approach indications.
+        // Individual lane holds still need separate lane heads.
+        const islands = s.mast?.island_posts
+        const timing = id == null ? undefined : overrides.get(id)
+        const main = s.approach_lanes?.find(l => !l.left_turn_only)
+        if (islands && id != null && s.signal_group && main && !timing?.stages.some(stage => stage.held_lanes.length)) {
+            const left = s.approach_lanes?.find(l => l.left_turn_only)
+            const bank = (x: number, h: number, k: number) => {
+                const dx = left ? 0.33 * k : 0
+                if (left) head(f, x - dx, h, k, left)
+                head(f, x + dx, h, k, main, 'round')
+            }
+            for (const pad of islands) {
+                base(toThree(pad).sub(props.center), s.heading, id)
+                pole(3.35, 0.16)
+                add(panels, 0, 3.25, -0.05, left ? 1.12 : 0.56, 1.29, 0.13)
+                bank(0, 3.25, 0.88)
+            }
+            const { site } = support
+            base(site, s.heading, id)
+            const h = s.mast!.head_height
+            const x = offsets.reduce((a, b) => a + b, 0) / offsets.length -
+                ((site.x - p.x) * b + (site.z - p.z) * a)
+            const timer = x + (left ? 1.62 : 1.25)
+            const start = Math.min(0, x - (left ? 0.74 : 0.38))
+            const end = Math.max(0, local ? timer + 0.8 : x + 0.74)
+            pole(h + 0.94, 0.215)
+            add(poles, (start + end) / 2, h + 0.8, 0, 0.18, end - start, 0.18, undefined, Math.PI / 2)
+            bank(x, h, 1.12)
+            if (local) {
+                add(poles, timer, h + 0.6, 0, 0.1, 0.4, 0.1)
+                counter(id, s.signal_group, false, timer, h, 0.14, 1.2,
+                    snap => phase(s, id, snap, false, main.key), s, main.key)
             }
             continue
         }
@@ -306,7 +348,7 @@ function equipment(props: MapProps, fixtures: Fixture[], overrides: Map<number, 
                     const x = lanes[i] + 1.22
                     add(poles, x, beam - 0.32, 0, 0.08, 0.7, 0.08)
                     counter(id, s.signal_group, left, x, height, 0.14, 1.08,
-                        (snap) => phase(s, id, snap, left, lane.key))
+                        (snap) => phase(s, id, snap, left, lane.key), s, lane.key)
                 }
             }
             for (const [i, x] of lanes.entries()) {
@@ -335,7 +377,7 @@ function equipment(props: MapProps, fixtures: Fixture[], overrides: Map<number, 
                 add(cycle,0,y,.199,.397,.397,1,(snap)=>reading(snap)===name?colors[name]:off)
                 add(boxes,0,y+.199,.253,.48,.017,.17)
             }
-            if (equipped(id)) counter(id,s.signal_group,false,0,2.245,.109,.485,reading)
+            if (equipped(id)) counter(id,s.signal_group,false,0,2.245,.109,.485,reading,s,lane)
         }
     }
     for (const l of crossingLamps(props.view, props.center)) {
@@ -375,7 +417,7 @@ export function TrafficSignals(props: MapProps & { style?: SignalStyle; detailed
     const { fixtures } = useSignals(props)
     // Rebuild the hardware only when an actual fixture changes. Ticking
     // digits and signal colours continue to update in the instance buffer.
-    const [overrides, setOverrides] = useState(() => new Map<number, boolean>())
+    const [overrides, setOverrides] = useState(() => new Map<number, JunctionTiming>())
     const previous = useRef<Lights | null | undefined>(null)
     useFrame(() => {
         const mode = useUI.getState().mode
@@ -386,18 +428,14 @@ export function TrafficSignals(props: MapProps & { style?: SignalStyle; detailed
         if (previous.current === snap) return
         previous.current = snap
         const signals = snap?.junction_signals ?? []
-        let count = 0
-        let changed = false
-        for (const { junction_id: id, timing } of signals) {
-            if (timing.countdown == null) continue
-            count++
-            if (overrides.get(id) !== timing.countdown) changed = true
-        }
-        if (!changed && count === overrides.size) return
-        const next = new Map<number, boolean>()
-        for (const { junction_id, timing } of signals)
-            if (timing.countdown != null) next.set(junction_id, timing.countdown)
-        setOverrides(next)
+        if (signals.length === overrides.size && signals.every(({ junction_id, timing }) => {
+            const old = overrides.get(junction_id)
+            return old && old.countdown === timing.countdown &&
+                old.right_turn_on_red === timing.right_turn_on_red &&
+                old.phasing_scheme === timing.phasing_scheme &&
+                old.stages.some(s => s.held_lanes.length) === timing.stages.some(s => s.held_lanes.length)
+        })) return
+        setOverrides(new Map(signals.map(j => [j.junction_id, j.timing])))
     })
     const parts = useMemo(() => equipment(props, fixtures, overrides, props.style, props.detailed), [props.view, props.center, fixtures, overrides, props.style, props.detailed])
     return (
@@ -414,7 +452,7 @@ export function TrafficSignals(props: MapProps & { style?: SignalStyle; detailed
                 <circleGeometry args={[1, 24]} />
                 <meshStandardMaterial color="#080e13" />
             </Batch>
-            <Batch name="left arrows" items={parts.turns}>
+            <Batch name="direction arrows" items={parts.turns}>
                 <shapeGeometry args={[arrow]} />
                 <meshBasicMaterial toneMapped={false} />
             </Batch>

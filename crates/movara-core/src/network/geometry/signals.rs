@@ -191,20 +191,22 @@ impl RoadNetwork {
                 light.signal_group = lane.signal_group;
             }
         }
-        let mut turn_flags = vec![(false, false); lanes.len()];
+        let mut turn_flags = vec![Exclusive::Shared; lanes.len()];
         for (index, flags) in turn_flags.iter_mut().enumerate() {
             if lanes[index].signal_junction_id.is_some() {
-                *flags = classify_turn_only_entrance(lanes, index);
+                *flags = exclusive_direction(lanes, index);
             }
         }
-        for (lane, &(is_left, is_right)) in lanes.iter_mut().zip(&turn_flags) {
-            lane.left_turn_only = is_left;
-            lane.right_turn_only = is_right;
+        for (lane, &direction) in lanes.iter_mut().zip(&turn_flags) {
+            lane.left_turn_only = direction == Exclusive::Left;
+            lane.right_turn_only = direction == Exclusive::Right;
         }
         for marker in &mut self.view.signals {
             for lamp in &mut marker.approach_lanes {
                 let lane = &lanes[lamp.lane_index];
                 lamp.left_turn_only = lane.left_turn_only;
+                lamp.right_turn_only = lane.right_turn_only;
+                lamp.through_only = turn_flags[lamp.lane_index] == Exclusive::Through;
                 marker.junction_id = marker.junction_id.or(lane.signal_junction_id);
                 marker.approach = marker.approach.or(lane.approach_direction);
             }
@@ -343,15 +345,23 @@ fn approach_for_direction(dx: f64, dy: f64) -> ApproachDirection {
     }
 }
 
-fn classify_turn_only_entrance(lanes: &[DirectedLane], lane_index: usize) -> (bool, bool) {
+#[derive(Clone, Copy, PartialEq)]
+enum Exclusive {
+    Shared,
+    Left,
+    Through,
+    Right,
+}
+
+fn exclusive_direction(lanes: &[DirectedLane], lane_index: usize) -> Exclusive {
     let entrance = &lanes[lane_index];
     if entrance.polyline.len() < 2 || entrance.successors.is_empty() {
-        return (false, false);
+        return Exclusive::Shared;
     }
     let Some(entry_pose) =
         sample_segment_pose(&entrance.polyline, entrance.polyline.len() - 2, 1.0)
     else {
-        return (false, false);
+        return Exclusive::Shared;
     };
     let mut stack = entrance.successors.clone();
     let mut visited = BTreeSet::new();
@@ -378,16 +388,22 @@ fn classify_turn_only_entrance(lanes: &[DirectedLane], lane_index: usize) -> (bo
             exit_headings.push(pose.yaw);
         }
     }
-    if exit_headings.is_empty() {
-        return (false, false);
+    let mut directions = exit_headings.into_iter().map(|yaw| {
+        let delta = normalize_angle(yaw - entry_pose.yaw);
+        if delta > TURN_MIN_ANGLE_RAD {
+            Exclusive::Left
+        } else if delta < -TURN_MIN_ANGLE_RAD {
+            Exclusive::Right
+        } else {
+            Exclusive::Through
+        }
+    });
+    let first = directions.next().unwrap_or(Exclusive::Shared);
+    if directions.all(|d| d == first) {
+        first
+    } else {
+        Exclusive::Shared
     }
-    let left_only = exit_headings
-        .iter()
-        .all(|&exit_yaw| normalize_angle(exit_yaw - entry_pose.yaw) > TURN_MIN_ANGLE_RAD);
-    let right_only = exit_headings
-        .iter()
-        .all(|&exit_yaw| normalize_angle(exit_yaw - entry_pose.yaw) < -TURN_MIN_ANGLE_RAD);
-    (left_only, right_only)
 }
 
 fn collect_downstream(lanes: &[DirectedLane], entrances: &[usize]) -> Vec<usize> {

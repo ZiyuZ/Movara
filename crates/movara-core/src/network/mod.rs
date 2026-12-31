@@ -281,6 +281,10 @@ pub struct SignalLane {
     pub lane_index: usize,
     pub position: Vec3,
     pub left_turn_only: bool,
+    #[serde(default)]
+    pub through_only: bool,
+    #[serde(default)]
+    pub right_turn_only: bool,
 }
 
 /// 3D traffic signal marker derived from OpenDRIVE `<signal>`.

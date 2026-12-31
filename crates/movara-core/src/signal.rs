@@ -163,7 +163,7 @@ impl ApproachDirection {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct JunctionTiming {
-    /// A visible two-digit display for fixed two-phase or protected-left plans.
+    /// A visible two-digit display for scheduled signal stages.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub countdown: Option<bool>,
@@ -1251,7 +1251,7 @@ impl JunctionSignalController {
             )
             || !matches!(
                 state.timing.phasing_scheme,
-                PhasingScheme::TwoPhase | PhasingScheme::ProtectedLeft
+                PhasingScheme::TwoPhase | PhasingScheme::ProtectedLeft | PhasingScheme::Custom
             )
             || state.override_mode != JunctionSignalOverride::Auto
             || self.group_override(group).is_some()

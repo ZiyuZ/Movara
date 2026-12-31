@@ -1,7 +1,7 @@
 {
   "version": 3,
   "project_id": "b5294657-a032-400a-80a0-d575977320ff",
-  "revision": 10,
+  "revision": 11,
   "cloned_from": null,
   "layout": {
     "name": "Xinjiekou Square",
@@ -3252,6 +3252,7 @@
           "timings": {
             "0": {
               "phasing_scheme": "Custom",
+              "countdown": true,
               "stages": [
                 {
                   "through": [
@@ -3866,6 +3867,7 @@
           "timings": {
             "0": {
               "phasing_scheme": "Custom",
+              "countdown": true,
               "stages": [
                 {
                   "through": [
@@ -4484,6 +4486,7 @@
           "timings": {
             "0": {
               "phasing_scheme": "Custom",
+              "countdown": true,
               "stages": [
                 {
                   "through": [
