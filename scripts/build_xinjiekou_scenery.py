@@ -11,7 +11,7 @@ import math
 import random
 import struct
 import sys
-from functools import partial
+from functools import cache, partial
 from itertools import pairwise
 from pathlib import Path
 from urllib.request import Request, urlopen
@@ -485,7 +485,7 @@ metro_holes = sh.union_all(
 hotel_site = (-85, 85, 16)
 xinbai_site = (85, -85, 21)
 central_site = (-85, -85, 25)
-light_extent = 80
+light_extent = 256
 
 
 def corner(x, y, r):
@@ -493,9 +493,49 @@ def corner(x, y, r):
     return x - math.copysign(offset, x), y - math.copysign(offset, y), math.atan2(-x, y)
 
 
+def blocks():
+    """Street-wall footprints, shared by the meshes and night lighting."""
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            district = (sx + 1) + (sy + 1) // 2
+            for i, (x, y, w, d) in enumerate([(45, 213, 30, 52), (213, 44, 52, 27)]):
+                index = district + 2 * i
+                yield sx * x, sy * y, w, d, 13 + 4 * (index % 3), index, False
+            for i, (x, y, w, d) in enumerate(
+                [(213, 88, 49, 55), (94, 213, 49, 51), (214, 214, 50, 50)]
+            ):
+                yield sx * x, sy * y, w, d, 17, district + i, True
+
+
+def frontages(x, y, w, d):
+    points = rect(x, y, w, d, 6)
+    for (ax, ay), (bx, by) in pairwise(points + [points[0]]):
+        length = math.hypot(by - ay, bx - ax)
+        yield ax, ay, math.atan2(by - ay, bx - ax), length, round(length / 6.2)
+
+
+def window_light(energy, x, y):
+    # Only evaluate texels close to the facade. Each pool fades towards
+    # the outer kerb and the opaque pillars between neighbouring windows.
+    axis = x[0]
+    for cx, cy, w, d, *_ in blocks():
+        for ax, ay, yaw, length, count in frontages(cx, cy, w, d):
+            u, v = cos(yaw), sin(yaw)
+            for k in range(count):
+                t = (k + 0.5) * length / count
+                px, py = ax + t * u + v, ay + t * v - u
+                i, j = axis.searchsorted([px - 9, px + 9])
+                a, b = axis.searchsorted([-py - 9, -py + 9])
+                dx = x[a:b, i:j] - px
+                dy = y[a:b, i:j] - py
+                energy[a:b, i:j] += 0.86 * np.exp(
+                    -(((dx * u + dy * v) / 2.6) ** 2 + ((dy * u - dx * v) / 3.8) ** 2)
+                )
+
+
 def storefront_paving():
     """Bake the entrance pools once. All four paving meshes share world UVs."""
-    axis = (np.arange(1024) + 0.5) / 512 - 1
+    axis = (np.arange(2048, dtype=np.float32) + 0.5) / 1024 - 1
     x, y = np.meshgrid(axis * light_extent, -axis * light_extent)
     energy = np.zeros_like(x)
     for site, count in [(central_site, 5), (xinbai_site, 5), (hotel_site, 3)]:
@@ -507,6 +547,7 @@ def storefront_paving():
             across = (x - cx) * cos(angle) + (y - cy) * sin(angle)
             energy += np.exp(-((along / 5.7) ** 2 + (across / 4.3) ** 2))
             energy += 0.55 * np.exp(-((along / 2.4) ** 2 + (across / 2.3) ** 2))
+    window_light(energy, x, y)
     # Preserve the stone joints through the light wash.
     value = np.asarray(tiles)[
         (-y * 2048 / 6).astype(int) % 2048, (x * 2048 / 6).astype(int) % 2048, 0
@@ -1232,6 +1273,7 @@ def tower(name, x, y, w, d, base, top, m, cut=3, steps=1):
 
 # Original display artwork. Each screen has a single continuous UV field,
 # so its artwork wraps the corner without restarting at every glazing bay.
+@cache
 def media_wall(name, warm):
     w, h = 1536, 704
     yy, xx = np.mgrid[:h, :w]
@@ -2538,16 +2580,68 @@ def furniture():
             8,
         )
     s = Batch("Xinjiekou bus")
-    for x in (-3, 0, 3):
-        s.box(x, 0.7, 0.11, 0.13, 0.16, 3.03, charcoal)
-        s.rod((x, 0.7, 2.5), (x, -0.81, 3.1), 0.055, silver)
-    for x in [-1.5, 1.5]:
-        seat(s, x, 0.25)
-        s.box(x, 0.7, 0.34, 2.88, 0.023, 2.54, glass)
-    s.box(0, 0, 3.14, 6.7, 2, 0.088, glass)
-    s.box(0, -1, 2.69, 6.7, 0.14, 0.54, charcoal)
-    sign(s, "新街口   ·   公交站", 0, -1.10, 2.74, 2.78, 0.43, bg="#1b4650")
+    for x in (-3.1, 0, 3.1):
+        s.box(x, 0.71, 0.11, 0.16, 0.22, 2.98, charcoal)
+        s.box(x, 0.71, 0.11, 0.3, 0.34, 0.21, silver)
+        s.rod((x, 0.7, 2.55), (x, -0.96, 3.02), 0.05, silver)
+    for i, x in enumerate((-1.55, 1.55)):
+        seat(s, x, 0.07)
+        s.box(x, 0.72, 0.49, 2.96, 0.16, 1.98, charcoal)
+        s.box(x, 0.72, 0.62, 2.8, 0.18, 1.72, silver)
+        for side in (-1, 1):
+            s.face(
+                [
+                    (x - side * dx, 0.72 + side * 0.1, z)
+                    for dx, z in [
+                        (-1.36, 0.66),
+                        (1.36, 0.66),
+                        (1.36, 2.30),
+                        (-1.36, 2.30),
+                    ]
+                ],
+                media_wall("Brocade", True) if i else media_wall("River", False),
+                [(0, 0), (1, 0), (1, 1), (0, 1)],
+            )
+        s.box(x, -0.39, 2.965, 2.92, 0.09, 0.06, lit)
+    s.box(0, 0, 3.03, 7.0, 2.1, 0.095, glass)
+    for side in (-1, 1):
+        s.box(0, side * 1.04, 2.91, 7.06, 0.12, 0.24, charcoal)
+        s.box(side * 3.47, 0, 2.91, 0.13, 2.08, 0.24, charcoal)
+    s.box(-3.99, 0.47, 0.11, 1.16, 0.33, 2.68, charcoal, 0.06)
+    s.box(-3.99, 0.47, 2.73, 1.3, 0.44, 0.1, silver)
+    sign(s, "新街口", -3.99, 0.29, 2.27, 1.08, 0.33, bg="#20499a", fg="#ffffff")
+    # Schematic interchange diagram, with no invented line numbers or arrival times.
+    s.box(-3.99, 0.295, 0.7, 0.95, 0.04, 1.46, white)
+    for j, paint in enumerate((steel, bronze, charcoal)):
+        z = 1.92 - j * 0.43
+        s.box(-3.99, 0.262, z, 0.78, 0.015, 0.026, paint)
+        for k in range(6):
+            x = -4.35 + k * 0.144
+            s.box(x, 0.247, z, 0.051, 0.026, 0.06, paint)
+            s.box(x, 0.257, z - 0.13, 0.024, 0.02, 0.13, paint)
     return b.mesh(), s.mesh()
+
+
+@cache
+def street_plate(name):
+    b = Batch("Road name")
+    b.rod((0, 0, 0.11), (0, 0, 3.08), 0.063, silver, n=10)
+    b.box(0, 0, 0.11, 0.26, 0.26, 0.26, charcoal, 0.03)
+    b.box(0, 0, 2.52, 2.22, 0.11, 0.62, white, 0.03)
+    for side in (0, pi):
+        sign(
+            b,
+            name,
+            0,
+            -0.061 * cos(side),
+            2.55,
+            2.16,
+            0.56,
+            angle=side,
+            fg="#ffffff",
+            bg="#174975",
+        )
+    return b.mesh()
 
 
 walk_edges = sidewalk_index(view)
@@ -2572,7 +2666,13 @@ for vertical in (False, True):
                 edge = sidewalk_offset(walk_edges, at(t, 0), normal, 30)
                 return edge + 1.45 if edge else 18.4
 
-            for t in range(-238, 239, 28):
+            for station in range(-238, 239, 28):
+                # Keep the pole and its flange clear of the shelter at ±101 m.
+                t = (
+                    math.copysign(95, station)
+                    if main and abs(station) == 98
+                    else station
+                )
                 edge = setback(t)
                 x, y = at(t, edge)
                 if (main and abs(t) < 46) or blocked.intersects(
@@ -2589,9 +2689,13 @@ for vertical in (False, True):
                     intensity=1.32,
                 )
             for t in range(-236, 240, 11):
-                x, y = at(t, min(setback(t) + 4.3, 23.6) if main else 19.2)
-                if not main and side * line > 0 and abs(t) in range(49, 121):
-                    continue
+                offset = min(setback(t) + 4.3, 23.6) if main else 19.2
+                if not main and side * line > 0:
+                    # Leave space for the shop canopies and the busier kerb at the lights.
+                    offset = 17.4
+                    if abs(t) in range(128, 199):
+                        continue
+                x, y = at(t, offset)
                 if (main and abs(t) < 46) or blocked.intersects(
                     sh.Point(x, y).buffer(2.9)
                 ):
@@ -2609,28 +2713,149 @@ for vertical in (False, True):
                     height=rng.uniform(8.3, 10.8),
                     tint=rng.choice(["#e8eca8", "#dfe99e", "#c9d599", "#cee2b6"]),
                 )
+            for t in (-134, 134):
+                if vertical:
+                    name = {
+                        -165: "管家桥",
+                        0: "中山路" if t > 0 else "中山南路",
+                        165: "洪武路",
+                    }[line]
+                else:
+                    name = {
+                        -165: "石鼓路",
+                        0: "中山东路" if t > 0 else "汉中路",
+                        165: "长江路",
+                    }[line]
+                place(street_plate(name), *at(t, setback(t)), yaw)
             if main:
                 for t in [-101, 101]:
                     place(bus, *at(t, setback(t) + 1.15), yaw)
                 for t in [-68, 68, -214, 214]:
                     place(bench, *at(t, setback(t) + 0.52), yaw)
-for sx in (-1, 1):
-    for sy in (-1, 1):
-        for x, y in [(211, 88), (94, 211), (213, 211)]:
-            b = Batch("Office podium")
-            b.box(sx * x, sy * y, 0.11, 49, 55, 16, shops, 5)
-            b.box(sx * x, sy * y, 16, 49.5, 55.5, 1, cream, 5)
-            place(b.mesh())
-            tower(
-                "Business centre",
-                sx * x,
-                sy * y,
-                37,
-                38,
-                17,
-                rng.randint(65, 124),
-                rng.choice([steel, sky, jade]),
+
+
+def street_bays():
+    """One set of recessed windows, reused at the scale of each shop lease."""
+    styles = [
+        ("眼 镜", "#213646", silver, (0, 0, 0.5, 0.33)),
+        ("珠 宝", "#782626", gold, (0.5, 0, 0.5, 0.33)),
+        ("时 装", "#393333", bronze, (0, 0.338, 1, 0.32)),
+        ("咖 啡", "#284239", cream, (0.1, 0.668, 0.8, 0.326)),
+        ("写 字 楼", "#3b3833", bronze, (0, 0.668, 1, 0.326)),
+        ("精品服饰", "#534139", cream, (0.15, 0.34, 0.7, 0.32)),
+    ]
+    bays = []
+    for i, (title, color, trim, uv) in enumerate(styles):
+        b = Batch("Street window")
+
+        def pane(x, y, z, w, h, mat, uv=(0, 0, 1, 1), b=b):
+            u, v, du, dv = uv
+            b.face(
+                [
+                    (x + dx * w, y, z + k * h)
+                    for dx, k in [(-0.5, 0), (0.5, 0), (0.5, 1), (-0.5, 1)]
+                ],
+                mat,
+                [(u, v), (u + du, v), (u + du, v + dv), (u, v + dv)],
             )
+
+        pane(0, 1.84, 0.18, 6, 3.75, interiors, uv)
+        b.box(0, 0.82, 0.11, 6, 2.16, 0.07, dark)
+        b.box(0, 0.82, 3.82, 6, 2.16, 0.09, trim)
+        b.box(0, 0.2, 3.78, 5.7, 0.08, 0.04, lit)
+        for side in (-1, 1):
+            b.box(side * 2.88, 0.8, 0.15, 0.24, 2.16, 4.88, trim)
+            b.box(side * 2.88, -0.31, 0.12, 0.27, 0.1, 0.48, charcoal)
+            b.box(side * 0.94, 0.01, 0.18, 0.067, 0.12, 3.66, charcoal)
+            b.box(side * 0.08, -0.08, 1, 0.032, 0.05, 0.78, gold)
+            pane(side * 1.86, 0.04, 0.18, 1.79, 3.58, glass)
+            pane(side * 0.46, 0.04, 0.18, 0.89, 2.77, glass)
+            if i != 4:
+                b.box(side * 1.86, 0.76, 0.18, 1.73, 1.22, 0.36, trim)
+                b.box(side * 1.86, 0.76, 0.53, 1.74, 1.23, 0.04, strip)
+        b.box(0, 0.02, 2.92, 5.66, 0.13, 0.066, bronze)
+        if i != 4:
+            u = (i % 4) * 0.25 + 0.005
+            pane(
+                1.8 if i % 2 else -1.8,
+                0.62,
+                0.58,
+                1.23,
+                2.24,
+                retail,
+                (u, 0.01, 0.24, 0.48),
+            )
+        b.box(0, 0.4, 3.88, 6, 1.35, 1.14, dark if i % 2 else charcoal)
+        sign(b, title, 0, -0.286, 3.94, 5.44, 0.94, bg=color)
+        b.box(0, -0.68, 5.04, 6, 1.48, 0.085, glass)
+        b.box(0, -1.42, 5, 6, 0.076, 0.16, trim)
+        b.box(0, -1.38, 4.98, 5.88, 0.03, 0.027, strip)
+        for x in [-2.6, 2.6]:
+            b.rod((x, 0, 6.15), (x, -1.4, 5.08), 0.022, silver, n=6)
+        bays.append(b.mesh())
+    return bays
+
+
+def commercial_block(x, y, w, d, height, index):
+    # Keep the upper floors on the parcel line. Recess only the ground
+    # floor, so the display wall remains visible through each pane.
+    b = Batch("Shopping street")
+    wall = [shops, steel, jade, sky][index % 4]
+    trim = [cream, silver, white, bronze][index % 4]
+    b.box(x, y, 0.11, w - 4, d - 4, 5.1, charcoal, 4)
+    b.box(x, y, 5.07, w, d, height - 5.07, wall, 6)
+    b.box(x, y, height, w + 0.42, d + 0.42, 0.47, trim, 6)
+    b.box(x, y, height + 0.46, w - 1, d - 1, 0.34, charcoal, 6)
+    for z in range(5, height, 4):
+        b.box(x, y, z + 0.15, w + 0.28, d + 0.28, 0.35, trim, 6)
+        b.box(x, y, z + 0.5, w + 0.18, d + 0.18, 0.095, charcoal, 6)
+    shop = index
+    for ax, ay, yaw, length, count in frontages(x, y, w, d):
+        dx, dy = length * cos(yaw), length * sin(yaw)
+        for k in range(count):
+            u = (k + 0.5) / count
+            shop = (shop + 1) % len(bays)
+            place(
+                bays[shop],
+                ax + u * dx,
+                ay + u * dy,
+                yaw,
+                (length / count / 6, 1, 1),
+            )
+        for k in range(count * 2):
+            u = k / (count * 2)
+            b.box(
+                ax + u * dx,
+                ay + u * dy,
+                5.14,
+                0.37,
+                0.37,
+                height - 5.14,
+                trim,
+            )
+    place(b.mesh())
+
+
+bays = street_bays()
+for x, y, w, d, height, index, office in blocks():
+    commercial_block(x, y, w, d, height, index)
+    if office:
+        tower(
+            "Business centre",
+            x,
+            y,
+            37,
+            38,
+            height,
+            rng.randint(65, 124),
+            rng.choice([steel, sky, jade]),
+        )
+    else:
+        b = Batch("Setback")
+        b.box(x, y, height + 0.8, w - 8, d - 8, 4.8, sky if w > d else shops, 4)
+        b.box(x, y, height + 5.6, w - 7, d - 7, 0.45, cream, 4)
+        b.box(x, y, height + 6, 9, 9, 2.6, roof)
+        place(b.mesh())
 
 
 def background(facade):
