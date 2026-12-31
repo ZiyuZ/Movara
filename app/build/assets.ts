@@ -24,7 +24,7 @@ export async function streetAssets(): Promise<Plugin> {
     baked.set(fleetFile, vehicles)
     sizes[fleetFile] = vehicles.byteLength
     const square = squareFiles.full
-    const model = new URL('../../' + square, import.meta.url)
+    const model = new URL('../../assets/scenes/XinjiekouSquare.glb', import.meta.url)
     return {
         name: 'movara-street-assets',
         async config(_, { mode }) {

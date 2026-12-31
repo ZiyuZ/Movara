@@ -194,11 +194,14 @@ Three.js 在 `useFrame` 回调中直接读取可变帧缓冲，完成位姿插�
 [新街口广场](scene/README.md#南京新街口广场示例)随库提供可直接使用的场景。中心岛由路网生成，Blender 只负责场景装饰。先在[路口几何](scene/README.md#平面路口的空间检查)复核净距。重建时在仓库根目录启动 `cargo server`，使用 Blender 5.3.1、Python 3.13 对应的 Shapely、NumPy 和 Pillow，以及文泉驿正黑字体。另开终端执行下列命令。
 
 ```bash
+(cd app && bun install --frozen-lockfile)
 uv pip install --target .cache/xinjiekou/lib --python-version 3.13 shapely==2.2.0 numpy==2.5.5 pillow==13.0.0
 blender --background --python-exit-code 1 --python scripts/build_xinjiekou_scenery.py
 ```
 
-脚本向本机服务提交临时工程，读取 `NetworkView` 后释放工程。可在脚本名后添加 `-- --view <路径>` 直接使用已保存的路网视图，或使用 `-- --font <路径>` 指定字体。脚本按路面和步行边界裁剪广场铺装，检查构件投影与开放路端延伸走廊。发现侵入时终止导出。地下底板与道路分层放置。重新导出后刷新浏览器即可加载新模型。
+脚本向本机服务提交临时工程，读取 `NetworkView` 后释放工程。可在脚本名后添加 `-- --view <路径>` 直接使用已保存的路网视图，或使用 `-- --font <路径>` 指定字体。脚本按路面和步行边界裁剪广场铺装，检查构件投影与开放路端延伸走廊。发现侵入时终止导出。地下底板与道路分层放置。Blender 导出后自动调用仓库的 Meshopt 压缩脚本，成功后才替换随库模型。重新导出后刷新浏览器即可加载新模型。
+
+在线 Demo 构建时从压缩后的完整版生成精简版。打开新街口时浏览器只下载选中的版本，在本地后台线程解码几何与贴图。
 
 专属场景支持 Blender 空物体锚点。导出时保留自定义属性，工作台按节点的世界位置布置实例。长度使用米，`yaw` 从工程正 X 轴逆时针量取，单位为弧度。
 

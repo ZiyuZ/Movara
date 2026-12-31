@@ -1,14 +1,14 @@
 import { NodeIO } from '@gltf-transform/core'
 import { ALL_EXTENSIONS, EXTMeshoptCompression } from '@gltf-transform/extensions'
 import { prune } from '@gltf-transform/functions'
-import { MeshoptEncoder } from 'meshoptimizer'
+import { MeshoptDecoder, MeshoptEncoder } from 'meshoptimizer'
 import sharp from 'sharp'
 
 // Strip the close-up layer offline. Empty nodes locate trees, lights and buildings.
 export async function compactScene(source: Uint8Array) {
-    await MeshoptEncoder.ready
+    await Promise.all([MeshoptDecoder.ready, MeshoptEncoder.ready])
     const io = new NodeIO().registerExtensions(ALL_EXTENSIONS)
-        .registerDependencies({ 'meshopt.encoder': MeshoptEncoder })
+        .registerDependencies({ 'meshopt.decoder': MeshoptDecoder, 'meshopt.encoder': MeshoptEncoder })
     const doc = await io.readBinary(source)
     const root = doc.getRoot()
     function remove(node: import('@gltf-transform/core').Node) {

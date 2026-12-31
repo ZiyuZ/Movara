@@ -98,5 +98,5 @@ export const urbanModels: Record<
 
 export const squareFiles = {
     compact: 'assets/scenes/XinjiekouSquare.compact.glb',
-    full: 'assets/scenes/XinjiekouSquare.glb',
+    full: 'assets/scenes/XinjiekouSquare.meshopt.glb',
 }

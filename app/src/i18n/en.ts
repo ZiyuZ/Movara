@@ -761,6 +761,7 @@ export const en = {
     'Waiting for 3D view': 'Waiting for 3D view',
     'Resume when ready': 'Simulation paused · Resumes when ready',
     'Compiling 3D scene': 'Compiling 3D scene',
+    'Decoding project model': 'Decoding scene on this device',
     'Loading project model': 'Loading project model',
     'Project scenery unavailable': 'Project scenery unavailable',
     'Scene detail unavailable': 'Scene detail unavailable, showing the base model',

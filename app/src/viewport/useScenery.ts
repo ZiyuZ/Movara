@@ -185,6 +185,8 @@ export function useScenery(
                     const file = await asset.take(signal)
                     if (file) {
                         const { path, bytes } = file
+                        signal.throwIfAborted()
+                        reportPreparation('Decoding project model')
                         const gltf = await load(path, signal, bytes)
                         model = gltf.scene
                         if (signal.aborted) {

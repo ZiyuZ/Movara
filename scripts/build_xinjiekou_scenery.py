@@ -10,6 +10,7 @@ import json
 import math
 import random
 import struct
+import subprocess
 import sys
 from functools import cache, partial
 from itertools import pairwise
@@ -4066,6 +4067,10 @@ bpy.ops.export_scene.gltf(
     export_animations=False,
     export_cameras=False,
     export_lights=False,
+)
+# Keep the last valid scene until both export and compression succeed.
+subprocess.run(
+    ["bun", ROOT / "scripts/compress_models.mjs", CACHE / OUT.name], check=True
 )
 (CACHE / OUT.name).replace(OUT)
 with OUT.open("rb") as f:

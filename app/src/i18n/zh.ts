@@ -760,6 +760,7 @@ export const zh = {
     'Waiting for 3D view': '等待三维视图',
     'Resume when ready': '仿真已暂停，加载完成后自动继续',
     'Compiling 3D scene': '正在编译三维场景',
+    'Decoding project model': '正在本地解码场景模型',
     'Loading project model': '正在加载专属场景模型',
     'Project scenery unavailable': '专属场景加载失败',
     'Scene detail unavailable': '局部场景加载失败，已保留基础模型',

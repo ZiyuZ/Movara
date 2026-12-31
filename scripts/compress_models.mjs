@@ -6,6 +6,13 @@ import { randomUUID } from 'node:crypto'
 import { MeshoptEncoder as encoder } from '../app/node_modules/meshoptimizer/meshopt_encoder.js'
 
 const ext = 'EXT_meshopt_compression'
+// These extensions do not change the mesh buffer layout.
+const supported = new Set([
+    'EXT_mesh_gpu_instancing',
+    'KHR_mesh_quantization',
+    'KHR_materials_emissive_strength',
+    'EXT_texture_webp',
+])
 const align = (n) => (n + 3) & ~3
 await encoder.ready
 const paths = process.argv.slice(2)
@@ -23,9 +30,7 @@ for (const path of paths) {
         glb.readUInt32LE(jsonEnd + 4) !== 0x004e4942 ||
         doc.buffers.length !== 1 ||
         doc.buffers[0].uri ||
-        doc.extensionsUsed?.some(
-            (x) => !['EXT_mesh_gpu_instancing', 'KHR_mesh_quantization'].includes(x),
-        )
+        doc.extensionsUsed?.some((x) => !supported.has(x))
     )
         throw Error('Expected a single-buffer generated GLB')
     const bin = glb.subarray(jsonEnd + 8)

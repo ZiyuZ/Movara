@@ -51,6 +51,7 @@ type PreparationPhase =
     | 'Loading 3D assets'
     | 'Loading street scene'
     | 'Loading project model'
+    | 'Decoding project model'
     | 'Building city layout'
     | 'Loading materials and trees'
     | 'Processing materials'
