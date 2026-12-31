@@ -463,8 +463,12 @@ export function surfaces(view: NetworkView, center: Vector3) {
             if (c.edge_line) markings.stripe(c.edge, c.edge_line, paint)
         }
     }
-    for (const { perimeter, planting } of view.corner_plantings ?? []) {
+    for (const { junction_id, perimeter, planting } of view.corner_plantings ?? []) {
         const rim = [...perimeter, perimeter[0]]
+        // Channel islands have a 30 cm apron outside their counterclockwise kerb.
+        if (view.junction_islands?.[junction_id]) {
+            markings.stripe(rim, 0.15, paint, Infinity, 0, 0, -0.16)
+        }
         const top = rim.map((p) => ({ ...p, z: p.z + 0.16 }))
         ground.strip(rim, top, concrete)
         ground.polygon(top.slice(0, -1), concrete)

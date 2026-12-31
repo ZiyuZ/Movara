@@ -222,7 +222,16 @@ pub(super) fn tangent_curve(
     a: movara_core::CurveSample3D,
     b: movara_core::CurveSample3D,
 ) -> Result<Vec<PlanGeometry>, CoreError> {
-    let d = (a.position.x - b.position.x).hypot(a.position.y - b.position.y) / 3.;
+    curve_with_handles(a, b, 1. / 3., 1. / 3.)
+}
+
+fn curve_with_handles(
+    a: movara_core::CurveSample3D,
+    b: movara_core::CurveSample3D,
+    first: f64,
+    last: f64,
+) -> Result<Vec<PlanGeometry>, CoreError> {
+    let d = (a.position.x - b.position.x).hypot(a.position.y - b.position.y);
     let at = |p: &movara_core::CurveSample3D, k: f64| {
         [
             p.position.x + k * p.heading.cos(),
@@ -231,7 +240,7 @@ pub(super) fn tangent_curve(
     };
     let mut geometry = vec![];
     crate::compile::bezier::compile(
-        [at(&a, 0.), at(&a, d), at(&b, -d), at(&b, 0.)],
+        [at(&a, 0.), at(&a, d * first), at(&b, -d * last), at(&b, 0.)],
         &mut geometry,
         &mut 0.,
     )?;
@@ -258,10 +267,25 @@ fn around_island(
 ) -> Result<Vec<PlanGeometry>, CoreError> {
     let a = from.eval_lane_center(0, src, if src < 0 { from.length } else { 0. })?;
     let b = to.eval_lane_center(0, dst, if dst < 0 { 0. } else { to.length })?;
+    let bike = from.lane_sections[0]
+        .left
+        .iter()
+        .chain(&from.lane_sections[0].right)
+        .any(|l| l.id == src && l.lane_type == "biking");
+    let lateral = |p: movara_core::CurveSample3D| {
+        let (s, c) = p.heading.sin_cos();
+        (p.position.x - center.x) * s - (p.position.y - center.y) * c
+    };
     let tangent = |mut p: movara_core::CurveSample3D| {
         let (s, c) = p.heading.sin_cos();
-        let lateral = (p.position.x - center.x) * s - (p.position.y - center.y) * c;
-        let r = radius + lateral + 0.5;
+        // When a turn bay ends here the through cycle track can move
+        // inward before the apex. Keep half a track of transition space.
+        let offset = if bike {
+            lateral(p).min(lateral(b) + b.width * 0.5)
+        } else {
+            lateral(p)
+        };
+        let r = radius + offset + 0.5;
         p.position.x = center.x + r * s;
         p.position.y = center.y - r * c;
         p
@@ -282,12 +306,7 @@ fn around_island(
     };
     let mut path = Vec::new();
     let mut start = a;
-    if from.lane_sections[0]
-        .left
-        .iter()
-        .chain(&from.lane_sections[0].right)
-        .any(|l| l.id == src && l.lane_type == "biking")
-    {
+    if bike {
         // The bike lane shares the kerb at the cut. Keep the first half
         // lane width straight so the crossing only bends after the kerb opens.
         let length = a.width * 0.5;
@@ -302,11 +321,13 @@ fn around_island(
         start.position.x += length * a.heading.cos();
         start.position.y += length * a.heading.sin();
     }
-    path.extend(tangent_curve(start, entry)?);
+    // Delay the flare until the right turn has peeled away. Keep the
+    // same bend for parallel motor and cycle traffic on each side.
+    path.extend(curve_with_handles(start, entry, 0.5, 0.24)?);
     if turn.abs() > 1e-6 {
         path.extend(tangent_path("island", entry, exit)?);
     }
-    path.extend(tangent_curve(exit, b)?);
+    path.extend(curve_with_handles(exit, b, 0.24, 0.5)?);
     let mut station = 0.;
     for g in &mut path {
         g.s = station;
@@ -358,8 +379,6 @@ pub(super) fn connect(
         ));
     }
     junction.central_island = island.map(|r| (arms[0].center, r));
-    let mut through_guides = std::collections::BTreeMap::new();
-    let mut turn_guides = Vec::new();
     let mut prohibited = settings.map(|s| s.prohibited.clone()).unwrap_or_default();
     let mut links = settings.map(|s| s.links.clone()).unwrap_or_default();
     let mut curves = std::collections::BTreeMap::new();
@@ -477,10 +496,13 @@ pub(super) fn connect(
                 side[id.unsigned_abs() as usize - 1].widths[0].a
             };
             connector_width(&mut link, width(from, src), width(to, dst))?;
-            guides::bicycle(from, src, &mut link);
+            if island.is_none() {
+                guides::bicycle(from, src, &mut link);
+            }
             record_connection(junction, out, from, src, link);
         }
         let mut turns = guides::Turns::default();
+        let mut through = Vec::new();
         let incoming = section::counts(&roads[a.road])[usize::from(a.inbound > 0)];
         for rank in 1..=incoming as i32 {
             let src = a.inbound * rank;
@@ -619,18 +641,15 @@ pub(super) fn connect(
                         link.lane_sections[0].right[0].lane_type = "restricted".into();
                     } else {
                         allowed[slot] = true;
-                        // Permission belongs to this exact link. The direction flag
-                        // aggregates all destinations and is only for the approach arrow.
-                        let exit = (b.road, dst);
                         if straight && island.is_some() {
-                            guides::edge(link, true, if rank == 1 { "yellow" } else { "white" });
-                            through_guides.insert(exit, index);
-                        } else if !straight && left && !a.source.roundabout && !b.source.roundabout
+                            through.push((rank, target, index));
+                        } else if island.is_none()
+                            && !straight
+                            && left
+                            && !a.source.roundabout
+                            && !b.source.roundabout
                         {
                             turns.add(from, to, b.road, src, dst, link);
-                            if island.is_some() {
-                                turn_guides.push((exit, index));
-                            }
                         }
                     }
                     if straight {
@@ -663,10 +682,14 @@ pub(super) fn connect(
             }
             direction_arrow(&mut roads[a.road], src, allowed)?;
         }
-    }
-    for (exit, turn) in turn_guides {
-        if let Some(&straight) = through_guides.get(&exit) {
-            guides::share_exit(out, turn, straight);
+        // One guide between the outermost adjacent through lanes. Never
+        // follow a prohibited link or paint the entire conflict graph.
+        if let Some(pair) = through
+            .windows(2)
+            .rev()
+            .find(|p| p[0].0 + 1 == p[1].0 && p[0].1 + 1 == p[1].1)
+        {
+            guides::edge(&mut out[pair[1].2], true, "white");
         }
     }
     if !curves.is_empty() {

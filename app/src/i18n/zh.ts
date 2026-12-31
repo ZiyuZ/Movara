@@ -482,6 +482,7 @@ export const zh = {
     'Setback help': '横道退距从路口边界量起。停止线间距从横道上游边缘量起，无横道时从路口边界量起。',
     'Reset geometry': '恢复默认几何',
     'Central island radius': '中心岛半径',
+    'Right-turn islands': '右转导流岛',
     'Corner planting': '街角绿化',
     'Sidewalk overlap': '人行道与车道交叠',
     'Island clearance': '中心岛净距',

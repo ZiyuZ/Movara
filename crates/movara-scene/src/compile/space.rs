@@ -96,11 +96,16 @@ fn exclusions(view: &NetworkView) -> Vec<Ring> {
 fn planters(
     blocked: &mut Vec<Ring>,
     id: u64,
-    z: f64,
+    center: Vec3,
+    island: Option<f64>,
     surfaces: &[&RoadSurface],
 ) -> Vec<CornerPlanting> {
     let offset = |r| OutlineStyle::new(r).line_join(LineJoin::Round(0.18));
-    let lift = |ring: &Ring| ring.iter().map(|&[x, y]| Vec3 { x, y, z }).collect();
+    let lift = |ring: &Ring| {
+        ring.iter()
+            .map(|&[x, y]| Vec3 { x, y, z: center.z })
+            .collect()
+    };
     let mut result = vec![];
     for walk in surfaces.iter().filter(|s| s.kind == "sidewalk") {
         let curb = &walk.inner_boundary;
@@ -113,7 +118,7 @@ fn planters(
                 let e = &s.outer_boundary;
                 Some((
                     gap(curb.first()?, e.first()?).max(gap(curb.last()?, e.last()?)),
-                    e,
+                    s,
                 ))
             })
             .min_by(|a, b| a.0.total_cmp(&b.0))
@@ -123,7 +128,13 @@ fn planters(
         if d > 6. {
             continue;
         }
-        let strip = ribbon(curb, edge);
+        // At a signalised square split off the right turn on the inside.
+        // Exclusions below also cut out the through cycle track.
+        let strip = if island.is_some() {
+            ribbon(&edge.inner_boundary, &[center])
+        } else {
+            ribbon(curb, &edge.outer_boundary)
+        };
         // Limit polygon clipping to the corner, preserving precision on large maps.
         let mut min = [f64::INFINITY; 2];
         let mut max = [f64::NEG_INFINITY; 2];
@@ -142,7 +153,24 @@ fn planters(
             .collect();
         let free = strip.overlay(&local, OverlayRule::Difference, FillRule::NonZero);
         // Round off narrow noses while retaining 30 cm of clearance at both edges.
-        for core in free.outline(&offset(-0.94)) {
+        let mut cores = free.outline(&offset(-0.94));
+        if let Some(radius) = island {
+            // Ignore pockets near the statue and between parallel through lanes.
+            cores.retain(|core| {
+                core.len() == 1
+                    && clearance(&core[0], center) > radius + 1.
+                    && edge
+                        .inner_boundary
+                        .iter()
+                        .any(|p| clearance(&core[0], *p) < 1.5)
+            });
+            // A through cycle track may split the gap twice. Prefer the
+            // pocket beside the bend over a sliver along the approach.
+            let apex = edge.inner_boundary[edge.inner_boundary.len() / 2];
+            cores.sort_by(|a, b| clearance(&a[0], apex).total_cmp(&clearance(&b[0], apex)));
+            cores.truncate(1);
+        }
+        for core in cores {
             if core.area() < 2. {
                 continue;
             }
@@ -218,7 +246,13 @@ pub(crate) fn build(
         });
         let start = view.corner_plantings.len();
         if enabled.contains(&id) {
-            let generated = planters(&mut blocked, id, center.z, &surfaces);
+            let generated = planters(
+                &mut blocked,
+                id,
+                center,
+                view.junction_islands.get(&id).copied(),
+                &surfaces,
+            );
             view.corner_plantings.extend(generated);
         }
         report.insert(

@@ -248,6 +248,7 @@ export function JunctionLayout({ j, editor }: { j: JunctionSummary; editor: Road
             (a) => a.road === arm.from && a.visit === arm.visit && a.side === Math.sign(arm.lane),
         )
     const geometry = prev?.geometry ?? j.geometry
+    const plantingLabel = geometry.island_radius != null ? t('Right-turn islands') : t('Corner planting')
     const crossing = prev ? prev.crossing : (road?.crossing_width ?? null)
     function apply(value: typeof geometry | null, width = crossing) {
         if (!arm) {
@@ -336,7 +337,7 @@ export function JunctionLayout({ j, editor }: { j: JunctionSummary; editor: Road
                             />
                         )}
                         <label>
-                            <span>{t('Corner planting')}</span>
+                            <span>{plantingLabel}</span>
                             <Switch
                                 size="sm"
                                 checked={geometry.corner_plantings ?? false}
@@ -354,7 +355,7 @@ export function JunctionLayout({ j, editor }: { j: JunctionSummary; editor: Road
                                     </div>
                                 )}
                                 {geometry.corner_plantings && (
-                                    <div>{t('Corner planting')} · {j.space.planting_count}</div>
+                                    <div>{plantingLabel} · {j.space.planting_count}</div>
                                 )}
                             </div>
                         )}

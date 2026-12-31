@@ -3402,7 +3402,64 @@ def verify():
     print(f"Checked {checked} footprints. No road or extension corridor intersections.")
 
 
+def channel_gardens():
+    # The road compiler owns the kerbs. Only dress the inset soil, leaving
+    # space for the full spread of each plant, including its outer shoots.
+    beds = [
+        sh.Polygon(list(map(xy, area["planting"])))
+        for area in view.get("corner_plantings", [])
+        if str(area["junction_id"]) == square
+    ]
+    if len(beds) != 4:
+        raise ValueError("Recompile the square with all four channel islands")
+    palette = []
+    garden = random.Random(2410)
+    for name, base, tip in [
+        ("Loropetalum", "552c38", "834756"),
+        ("Golden privet", "719035", "acca47"),
+        ("Red alternanthera", "973338", "d65343"),
+        ("Boxwood", "405827", "658635"),
+    ]:
+        dark_leaf = material(name, base, 0.89, 0)
+        sun_leaf = material(name + " tips", tip, 0.83, 0)
+        bush, leaves = Batch("Island planting"), Batch("Hedge shoots")
+        bush.orb(0, 0, 0.17, 0.205, 0.205, 0.195, dark_leaf, 10, 0.07)
+        for i in range(38):
+            a = i * 2.4
+            r = 0.185 * math.sqrt(i / 38)
+            spray(
+                leaves,
+                (r * cos(a), r * sin(a), 0.326 - 3 * r * r),
+                a + garden.uniform(-0.7, 0.7),
+                0.068,
+                0.028,
+                garden.uniform(0.05, 0.11),
+                garden.choice([sun_leaf, dark_leaf]),
+            )
+        palette.append((bush.mesh(), leaves.mesh()))
+    for bed in beds:
+        safe = bed.buffer(-0.26)
+        sh.prepare(safe)
+        x0, y0, x1, y1 = bed.bounds
+        cx, cy = bed.centroid.coords[0]
+        for j in range(math.ceil((y1 - y0) / 0.22)):
+            for i in range(math.ceil((x1 - x0) / 0.26)):
+                x = x0 + 0.26 * i + 0.13 * (j % 2) + garden.uniform(-0.04, 0.04)
+                y = y0 + 0.22 * j + garden.uniform(-0.04, 0.04)
+                if not sh.contains_xy(safe, x, y):
+                    continue
+                # Broad, curving colour bands alternate along the approach.
+                u, v = abs(x) - abs(cx), abs(y) - abs(cy)
+                band = (u + v) * 0.707 + 0.48 * sin((u - v) * 0.55)
+                k = 0 if band > 0.62 else 1 if band > -0.5 else 2 if band > -1.04 else 3
+                a = garden.random() * 2 * pi
+                height = garden.uniform(0.94, 1.1) * (1.16 if k == 0 else 1)
+                for mesh in palette[k]:
+                    place(mesh, x, y, a, (1, 1, height)).location.z = 0.17
+
+
 verify()
+channel_gardens()
 # Blender groups repeated children of a common parent into EXT_mesh_gpu_instancing.
 # Keep dense fixtures in street-sized batches for camera and shadow culling.
 bpy.context.scene["movaraStaticInstances"] = True

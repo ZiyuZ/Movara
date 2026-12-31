@@ -481,6 +481,7 @@ export const en = {
     'Setback help': 'Setback starts at the junction boundary. The stop gap starts at the upstream edge of the crossing or at the boundary if there is no crossing.',
     'Reset geometry': 'Reset geometry',
     'Central island radius': 'Central island radius',
+    'Right-turn islands': 'Right-turn islands',
     'Corner planting': 'Corner planting',
     'Sidewalk overlap': 'Sidewalk overlap',
     'Island clearance': 'Island clearance',
