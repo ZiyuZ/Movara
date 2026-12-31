@@ -258,6 +258,7 @@ fn curve_with_handles(
 // A signalized square has one controller. Through traffic skirts the centre
 // on its right. Left turns continue counterclockwise to the exit tangent.
 fn around_island(
+    bay_width: f64,
     center: movara_core::Vec3,
     radius: f64,
     from: &AuthoredRoad,
@@ -278,9 +279,10 @@ fn around_island(
     };
     let tangent = |mut p: movara_core::CurveSample3D| {
         let (s, c) = p.heading.sin_cos();
-        // When a turn bay ends here the through cycle track can move
-        // inward before the apex. Keep half a track of transition space.
-        let offset = if bike {
+        // Dedicated near-side turn bays end before the through lanes flare.
+        let offset = if bay_width > 0. {
+            (lateral(p) - bay_width).max(p.width / 2.)
+        } else if bike {
             lateral(p).min(lateral(b) + b.width * 0.5)
         } else {
             lateral(p)
@@ -464,43 +466,10 @@ pub(super) fn connect(
         out.push(link);
     }
     for (i, a) in arms.iter().enumerate() {
-        // A dedicated crossing connects only cycle lanes on the same axis.
-        let cycle = |road: usize, sign: i32| {
-            let cross = &roads[road].lane_sections[0];
-            let side = if sign > 0 { &cross.left } else { &cross.right };
-            side.iter().find(|l| l.lane_type == "biking").map(|l| l.id)
-        };
-        if let Some(src) = cycle(a.road, a.inbound)
-            && let Some(b) = arms.iter().find(|b| b.road != a.road && same_axis(a, b))
-            && let Some(dst) = cycle(b.road, -b.inbound)
-        {
-            let (from, to) = (&roads[a.road], &roads[b.road]);
-            let mut link = connection_road(
-                &junction.id,
-                from,
-                src,
-                to,
-                dst,
-                if let Some((center, r)) = junction.central_island {
-                    around_island(center, r, from, src, to, dst)?
-                } else {
-                    straight_path(a, b, from, src, to, dst)?
-                },
-            );
-            let z = profile::sample(a.source, a.station)[1];
-            link.elevations = profile::blend(link.length, z, z, 0., 0.);
-            link.lane_sections[0].right[0].lane_type = "biking".into();
-            let width = |r: &AuthoredRoad, id: i32| {
-                let s = &r.lane_sections[0];
-                let side = if id > 0 { &s.left } else { &s.right };
-                side[id.unsigned_abs() as usize - 1].widths[0].a
-            };
-            connector_width(&mut link, width(from, src), width(to, dst))?;
-            if island.is_none() {
-                guides::bicycle(from, src, &mut link);
-            }
-            record_connection(junction, out, from, src, link);
-        }
+        // Near-side left-turn bays leave the through stream before the
+        // island. Reclaim their width only once the turn is connected.
+        let mut bay_width = 0.;
+        let mut direct_left = Vec::new();
         let mut turns = guides::Turns::default();
         let mut through = Vec::new();
         let incoming = section::counts(&roads[a.road])[usize::from(a.inbound > 0)];
@@ -586,13 +555,52 @@ pub(super) fn connect(
                             "This lane connection is already generated automatically",
                         ));
                     }
-                    if let Some((center, r)) = junction.central_island.filter(|_| straight || left)
+                    let direct = left
+                        && island.is_some()
+                        && key.as_ref().is_some_and(|k| curves.contains_key(k));
+                    if let Some((center, r)) = junction
+                        .central_island
+                        .filter(|_| straight || (left && !direct))
                     {
-                        let path = around_island(center, r, from, src, to, dst)?;
+                        let path = around_island(
+                            if straight { bay_width } else { 0. },
+                            center,
+                            r,
+                            from,
+                            src,
+                            to,
+                            dst,
+                        )?;
                         let link = connection_road(&junction.id, from, src, to, dst, path);
                         record_connection(junction, out, from, src, link);
                     } else if let Some(handles) = key.as_ref().and_then(|k| curves.remove(k)) {
                         let geometry = connectors::guided_path(from, src, to, dst, handles)?;
+                        if let Some((center, r)) = junction.central_island {
+                            let half = from
+                                .eval_lane_center(0, src, if src > 0 { 0. } else { from.length })?
+                                .width
+                                .max(
+                                    to.eval_lane_center(
+                                        0,
+                                        dst,
+                                        if dst > 0 { to.length } else { 0. },
+                                    )?
+                                    .width,
+                                )
+                                * 0.5;
+                            for g in &geometry {
+                                let closest =
+                                    road_station(*g, center.x, center.y).clamp(0., g.length);
+                                for at in [0., closest, g.length] {
+                                    let (x, y, _) = intersection::pose(*g, at);
+                                    if (x - center.x).hypot(y - center.y) < r + half + 0.15 {
+                                        return Err(invalid(
+                                            "Turn curve intersects the centre island",
+                                        ));
+                                    }
+                                }
+                            }
+                        }
                         let link = connection_road(&junction.id, from, src, to, dst, geometry);
                         record_connection(junction, out, from, src, link);
                     } else if straight {
@@ -641,7 +649,9 @@ pub(super) fn connect(
                         link.lane_sections[0].right[0].lane_type = "restricted".into();
                     } else {
                         allowed[slot] = true;
-                        if straight && island.is_some() {
+                        if direct {
+                            direct_left.push((rank, target, index));
+                        } else if straight && island.is_some() {
                             through.push((rank, target, index));
                         } else if island.is_none()
                             && !straight
@@ -680,7 +690,67 @@ pub(super) fn connect(
                     }
                 }
             }
+            if allowed == [true, false, false]
+                && direct_left.last().is_some_and(|p| p.0 == rank)
+                && through.is_empty()
+            {
+                let road = &roads[a.road];
+                bay_width += road
+                    .eval_lane_center(0, src, if src > 0 { 0. } else { road.length })?
+                    .width;
+            }
             direction_arrow(&mut roads[a.road], src, allowed)?;
+        }
+        // Explicit cycle movements replace the automatic straight crossing
+        // for this approach only. Resolve the set before consuming curves.
+        let cycle = |road: usize, sign: i32| {
+            let cross = &roads[road].lane_sections[0];
+            let side = if sign > 0 { &cross.left } else { &cross.right };
+            side.iter().find(|l| l.lane_type == "biking").map(|l| l.id)
+        };
+        if let Some(src) = cycle(a.road, a.inbound) {
+            let explicit = curves
+                .keys()
+                .any(|k| k.from == a.source.id && k.visits[0] == a.visit && k.lane == src);
+            for b in arms.iter().filter(|b| b.road != a.road) {
+                let Some(dst) = cycle(b.road, -b.inbound) else {
+                    continue;
+                };
+                let (from, to) = (&roads[a.road], &roads[b.road]);
+                let start =
+                    from.eval_lane_center(0, src, if src > 0 { 0. } else { from.length })?;
+                let end = to.eval_lane_center(0, dst, if dst > 0 { to.length } else { 0. })?;
+                let path = if explicit {
+                    let Some(handles) = curves.remove(&movement(a, src, b, dst)) else {
+                        continue;
+                    };
+                    connectors::guided_path(from, src, to, dst, handles)?
+                } else if same_axis(a, b) {
+                    if let Some((center, r)) = junction.central_island {
+                        around_island(0., center, r, from, src, to, dst)?
+                    } else {
+                        straight_path(a, b, from, src, to, dst)?
+                    }
+                } else {
+                    continue;
+                };
+                let mut link = connection_road(&junction.id, from, src, to, dst, path);
+                let z = profile::sample(a.source, a.station)[1];
+                link.elevations = profile::blend(link.length, z, z, 0., 0.);
+                link.lane_sections[0].right[0].lane_type = "biking".into();
+                connector_width(&mut link, start.width, end.width)?;
+                if island.is_none() && same_axis(a, b) {
+                    guides::bicycle(from, src, &mut link);
+                }
+                record_connection(junction, out, from, src, link);
+            }
+        }
+        // A direct turn stays on the near side of the monument. Its
+        // divider follows the shared border of the two turning lanes.
+        for pair in direct_left.windows(2) {
+            if pair[0].0 + 1 == pair[1].0 && pair[0].1 + 1 == pair[1].1 {
+                guides::edge(&mut out[pair[1].2], true, "white");
+            }
         }
         // One guide between the outermost adjacent through lanes. Never
         // follow a prohibited link or paint the entire conflict graph.

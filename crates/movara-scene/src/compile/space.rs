@@ -93,8 +93,8 @@ fn exclusions(view: &NetworkView) -> Vec<Ring> {
     blocked
 }
 
-// Work in metres along and across the incoming road. A through cycle track
-// can separate the painted fork from the raised island. Keep it unpainted.
+// Paint the tapered spaces left by rounding the kerb. Clip both the
+// outline and chevrons to the actual gap between the traffic ribbons.
 fn fork_mark(
     id: u64,
     edge: &RoadSurface,
@@ -102,112 +102,92 @@ fn fork_mark(
     kerb: &Ring,
     z: f64,
 ) -> Option<PavementMark> {
-    let a = edge.inner_boundary.first()?;
-    let b = edge.inner_boundary.get(1)?;
-    let heading = (b.y - a.y).atan2(b.x - a.x);
-    let (sin, cos) = heading.sin_cos();
-    let local = |&[x, y]: &[f64; 2]| {
-        [
-            (x - a.x) * cos + (y - a.y) * sin,
-            (y - a.y) * cos - (x - a.x) * sin,
-        ]
-    };
-    let world = |[u, v]: [f64; 2]| Vec3 {
-        x: a.x + cos * u - sin * v,
-        y: a.y + sin * u + cos * v,
-        z,
-    };
-    // Select the taper beginning at the actual right-turn split, never
-    // a pocket near the monument or on the far side of a cycle crossing.
-    let inset = free.outline(&OutlineStyle::new(-0.08));
-    let pad = inset
-        .iter()
-        .find(|p| p.len() == 1 && p.area() > 3. && clearance(&p[0], *a) < 4.)?;
-    let rim: Ring = pad[0].iter().map(local).collect();
-    let bounds = |s: f64| {
-        let mut lo = f64::INFINITY;
-        let mut hi = f64::NEG_INFINITY;
-        for (&[x, y], &[u, v]) in rim.iter().zip(rim.iter().cycle().skip(1)) {
-            if (x > s) != (u > s) {
-                let t = y + (s - x) * (v - y) / (u - x);
-                lo = lo.min(t);
-                hi = hi.max(t);
-            }
-        }
-        (lo, hi)
-    };
-    // Stop at the upstream nose, not at the far end of the unoccupied
-    // polygon. The latter can continue well into the intersection.
-    let nose = kerb.iter().map(local).map(|p| p[0]).reduce(f64::min)?;
-    let mut sides = [Ring::new(), Ring::new()];
-    let mut stripes = vec![];
-    let mut s = 0.;
-    let mut next = 0.;
-    while s < nose - 0.25 {
-        let (l, r) = bounds(s);
-        if r - l >= 0.32 {
-            if sides[0].is_empty() {
-                next = s + 1.;
-            }
-            sides[0].push([s, l]);
-            sides[1].push([s, r]);
-            if s >= next && r - l > 0.68 && s + 0.36 < nose - 0.25 {
-                let t = (l + r) * 0.5;
-                let tip = s - (0.36 * (r - l)).min(1.);
-                stripes.push(vec![
-                    [s, l],
-                    [s + 0.36, l],
-                    [tip + 0.36, t],
-                    [s + 0.36, r],
-                    [s, r],
-                    [tip, t],
-                ]);
-                next = s + 2.;
-            }
-        } else if !sides[0].is_empty() {
-            break;
-        }
-        s += 0.5;
-    }
-    if stripes.is_empty() {
-        return None;
-    }
-    // Close the wide end and trace each curved edge as one continuous strip.
-    let [end, lo] = *sides[0].last()?;
-    let hi = sides[1].last()?[1];
-    stripes.push(vec![
-        [end - 0.15, lo],
-        [end, lo],
-        [end, hi],
-        [end - 0.15, hi],
-    ]);
-    for (side, width) in sides.iter().zip([0.15, -0.15]) {
-        let mut border = side.clone();
-        border.extend(side.iter().rev().map(|[x, y]| [*x, y + width]));
-        stripes.push(border);
-    }
-    // Clip each stroke separately so the renderer receives simple filled rings.
-    let contours: Vec<Vec<Vec3>> = stripes
+    let point = |[x, y]: [f64; 2]| Vec3 { x, y, z };
+    let pad = free
+        .outline(&OutlineStyle::new(-0.075))
         .into_iter()
-        .flat_map(|stroke| stroke.overlay(&rim, OverlayRule::Intersect, FillRule::NonZero))
-        .filter(|part| part.len() == 1 && part.area() > 0.001)
-        .map(|mut part| part.remove(0).into_iter().map(world).collect())
-        .collect();
-    let [start, _] = *sides[0].first()?;
-    let middle = (start + end) * 0.5;
-    let (left, right) = bounds(middle);
-    if contours.is_empty() || right <= left {
+        .find(|p| p.len() == 1 && clearance(&p[0], point(kerb[0])) < 0.01)?;
+    let inset = pad.outline(&OutlineStyle::new(-0.15));
+    let surround = |r| std::slice::from_ref(kerb).outline(&OutlineStyle::new(r));
+    let tips = pad.overlay(&surround(0.23), OverlayRule::Difference, FillRule::NonZero);
+    let mut contours: Vec<Vec<Vec3>> = Vec::new();
+    let mut used = None;
+    for end in [edge.inner_boundary.first()?, edge.inner_boundary.last()?] {
+        let distance = |p: &[f64; 2]| (p[0] - end.x).hypot(p[1] - end.y);
+        let Some(tip) = tips
+            .iter()
+            .filter(|p| p.len() == 1 && p.area() > 0.45)
+            .min_by(|a, b| clearance(&a[0], *end).total_cmp(&clearance(&b[0], *end)))
+        else {
+            continue;
+        };
+        if used == Some(tip) {
+            continue;
+        }
+        used = Some(tip);
+        let ring = &tip[0];
+        let &[x, y] = ring
+            .iter()
+            .min_by(|a, b| distance(a).total_cmp(&distance(b)))?;
+        let &[u, v] = ring
+            .iter()
+            .max_by(|a, b| distance(a).total_cmp(&distance(b)))?;
+        let length = (v - y).hypot(u - x);
+        // Aim down the middle of the taper, not at one corner of its base.
+        let (dx, dy) = ring
+            .iter()
+            .filter(|p| (p[0] - x).hypot(p[1] - y) > length * 0.6)
+            .fold((0., 0.), |(a, b), p| (a + p[0] - x, b + p[1] - y));
+        let (sin, cos) = dy.atan2(dx).sin_cos();
+        let world = |[s, t]: [f64; 2]| [x + s * cos - t * sin, y + s * sin + t * cos];
+        let mut strokes = tip.overlay(&inset, OverlayRule::Difference, FillRule::NonZero);
+        strokes.extend(tip.overlay(&surround(0.38), OverlayRule::Intersect, FillRule::NonZero));
+        for i in 0..(length / 1.22).ceil() as usize {
+            let a = i as f64 * 1.22;
+            let chevron = [
+                [a, 0.],
+                [a + 2., -3.],
+                [a + 2.36, -3.],
+                [a + 0.36, 0.],
+                [a + 2.36, 3.],
+                [a + 2., 3.],
+            ]
+            .map(world);
+            strokes.extend(tip.overlay(
+                &chevron.to_vec(),
+                OverlayRule::Intersect,
+                FillRule::NonZero,
+            ));
+        }
+        for shape in strokes {
+            if let [r] = shape.as_slice()
+                && r.area() > 0.001
+            {
+                contours.push(r.iter().copied().map(point).collect());
+            }
+        }
+    }
+    if contours.is_empty() {
         return None;
     }
-    let center = world([middle, (left + right) * 0.5]);
+    let mut bounds = contours.iter().flatten();
+    let mut min = *bounds.next()?;
+    let mut max = min;
+    for p in bounds {
+        min.x = min.x.min(p.x);
+        min.y = min.y.min(p.y);
+        max.x = max.x.max(p.x);
+        max.y = max.y.max(p.y);
+    }
+    let center = point([(min.x + max.x) / 2., (min.y + max.y) / 2.]);
     Some(PavementMark {
         kind: movara_core::road_layout::PavementKind::Gore,
         id: format!("fork-{id}-{}", edge.key.road_id),
         name: "Gore".into(),
         center,
-        heading,
-        length: end - start,
-        width: right - left,
+        heading: 0.,
+        length: max.x - min.x,
+        width: max.y - min.y,
         grade: 0.,
         lane_index: None,
         road_s: 0.,
@@ -274,6 +254,39 @@ fn planters(
             })
             .cloned()
             .collect();
+        // A dedicated bicycle bypass leaves a narrow raised separator
+        // between the two right turns. Exclude both tapered merge ends.
+        if island.is_some()
+            && let Some(cycle) = surfaces.iter().find(|s| {
+                s.kind == "biking"
+                    && s.outer_boundary
+                        .first()
+                        .zip(curb.first())
+                        .is_some_and(|(a, b)| gap(a, b) < 0.3)
+                    && s.outer_boundary
+                        .last()
+                        .zip(curb.last())
+                        .is_some_and(|(a, b)| gap(a, b) < 0.3)
+            })
+        {
+            let band = ribbon(&edge.outer_boundary, &cycle.inner_boundary);
+            let split = band
+                .overlay(blocked, OverlayRule::Difference, FillRule::NonZero)
+                .outline(&offset(-0.34))
+                .outline(&offset(0.19));
+            if let Some(divider) = split
+                .iter()
+                .filter(|p| p.len() == 1 && p.area() > 3.)
+                .max_by(|a, b| a.area().total_cmp(&b.area()))
+            {
+                result.push(CornerPlanting {
+                    junction_id: id,
+                    perimeter: lift(&divider[0]),
+                    planting: vec![],
+                });
+                blocked.push(divider[0].clone());
+            }
+        }
         let free = strip.overlay(&local, OverlayRule::Difference, FillRule::NonZero);
         // Round off narrow noses while retaining 30 cm of clearance at both edges.
         let mut cores = free.outline(&offset(-0.94));
@@ -382,9 +395,12 @@ pub(crate) fn build(
             );
             // At a large square, put low repeaters inside the upstream noses,
             // leaving the through lanes and bypasses clear of pole bases.
-            if generated.len() == 4 && island_clearance_m.is_some() {
+            if generated.iter().filter(|b| !b.planting.is_empty()).count() == 4
+                && island_clearance_m.is_some()
+            {
                 let pads: Vec<_> = generated
                     .iter()
+                    .filter(|b| !b.planting.is_empty())
                     .map(|bed| vec![ribbon(&bed.perimeter, &[])].outline(&OutlineStyle::new(-0.65)))
                     .collect();
                 for s in view
@@ -426,7 +442,10 @@ pub(crate) fn build(
             JunctionSpace {
                 sidewalk_overlap_m2,
                 island_clearance_m,
-                planting_count: view.corner_plantings.len() - start,
+                planting_count: view.corner_plantings[start..]
+                    .iter()
+                    .filter(|b| !b.planting.is_empty())
+                    .count(),
             },
         );
     }

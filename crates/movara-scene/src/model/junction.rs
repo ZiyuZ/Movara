@@ -74,12 +74,12 @@ impl Default for JunctionGeometry {
 
 impl JunctionGeometry {
     pub(crate) fn validate(self) -> Result<(), CoreError> {
-        if !(2.0..=30.).contains(&self.clearance)
+        if !(2.0..=60.).contains(&self.clearance)
             || !(0.0..=20.).contains(&self.crossing_offset)
             || !(0.5..=20.).contains(&self.stop_gap)
         {
             return Err(invalid(
-                "Use 2–30 m clearance, 0–20 m crosswalk offset and 0.5–20 m stop gap",
+                "Use 2–60 m clearance, 0–20 m crosswalk offset and 0.5–20 m stop gap",
             ));
         }
         Ok(())

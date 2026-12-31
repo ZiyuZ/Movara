@@ -272,7 +272,7 @@ export function JunctionLayout({ j, editor }: { j: JunctionSummary; editor: Road
         editor.submit([{ kind: 'junction_approaches', id: j.id, approaches }])
     }
     const fields = [
-        ['clearance', 'Junction clearance', 2, 30],
+        ['clearance', 'Junction clearance', 2, 60],
         ['crossing_offset', 'Crosswalk setback', 0, 20],
         ['stop_gap', 'Stop line gap', 0.5, 20],
     ] as const

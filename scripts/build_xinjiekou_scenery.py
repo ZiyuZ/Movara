@@ -810,7 +810,7 @@ def channel_gardens():
     beds = [
         sh.Polygon(list(map(xy, area["planting"])))
         for area in view.get("corner_plantings", [])
-        if str(area["junction_id"]) == square
+        if str(area["junction_id"]) == square and area["planting"]
     ]
     if len(beds) != 4:
         raise ValueError("Recompile the square with all four channel islands")

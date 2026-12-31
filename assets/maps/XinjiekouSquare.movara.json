@@ -1,7 +1,7 @@
 {
   "version": 3,
   "project_id": "b5294657-a032-400a-80a0-d575977320ff",
-  "revision": 12,
+  "revision": 13,
   "cloned_from": null,
   "layout": {
     "name": "Xinjiekou Square",
@@ -4945,15 +4945,15 @@
         "crossing_offset": 0.5,
         "stop_gap": 1.0,
         "island_radius": 9.0,
-        "corner_plantings": true
+        "corner_plantings": true,
+        "through_guide": false
       },
       "approaches": [
         {
           "road": "2",
           "side": 1,
           "geometry": {
-            "through_guide": false,
-            "clearance": 30.0,
+            "clearance": 34.0,
             "crossing_offset": 0.5,
             "stop_gap": 1.0
           },
@@ -4963,8 +4963,7 @@
           "road": "2",
           "side": -1,
           "geometry": {
-            "through_guide": false,
-            "clearance": 30.0,
+            "clearance": 34.0,
             "crossing_offset": 0.5,
             "stop_gap": 1.0
           },
@@ -4974,9 +4973,9 @@
           "road": "3",
           "side": 1,
           "geometry": {
-            "clearance": 30.0,
+            "clearance": 34.0,
             "crossing_offset": 0.5,
-            "stop_gap": 1.0
+            "stop_gap": 2.5
           },
           "crossing": null
         },
@@ -4984,7 +4983,7 @@
           "road": "3",
           "side": -1,
           "geometry": {
-            "clearance": 30.0,
+            "clearance": 34.0,
             "crossing_offset": 0.5,
             "stop_gap": 1.0
           },
@@ -5076,8 +5075,8 @@
             "target": 3
           },
           "handles": [
-            9.5,
-            9.5
+            20.5,
+            20.5
           ]
         },
         {
@@ -5092,8 +5091,8 @@
             "target": 5
           },
           "handles": [
-            9.4,
-            9.4
+            14.7,
+            14.7
           ]
         },
         {
@@ -5108,8 +5107,8 @@
             "target": -3
           },
           "handles": [
-            9.5,
-            9.5
+            20.5,
+            20.5
           ]
         },
         {
@@ -5124,8 +5123,8 @@
             "target": -5
           },
           "handles": [
-            9.4,
-            9.4
+            14.7,
+            14.7
           ]
         },
         {
@@ -5140,8 +5139,8 @@
             "target": -3
           },
           "handles": [
-            9.5,
-            9.5
+            20.5,
+            20.5
           ]
         },
         {
@@ -5156,8 +5155,8 @@
             "target": -5
           },
           "handles": [
-            9.4,
-            9.4
+            14.7,
+            14.7
           ]
         },
         {
@@ -5172,8 +5171,8 @@
             "target": 3
           },
           "handles": [
-            9.5,
-            9.5
+            20.5,
+            20.5
           ]
         },
         {
@@ -5188,8 +5187,136 @@
             "target": 5
           },
           "handles": [
-            9.4,
-            9.4
+            14.7,
+            14.7
+          ]
+        },
+        {
+          "link": {
+            "visits": [
+              0,
+              0
+            ],
+            "from": "3",
+            "lane": 6,
+            "to": "2",
+            "target": 4
+          },
+          "handles": [
+            17.3,
+            17.3
+          ]
+        },
+        {
+          "link": {
+            "visits": [
+              0,
+              0
+            ],
+            "from": "2",
+            "lane": 5,
+            "to": "3",
+            "target": -4
+          },
+          "handles": [
+            17.3,
+            17.3
+          ]
+        },
+        {
+          "link": {
+            "visits": [
+              0,
+              0
+            ],
+            "from": "3",
+            "lane": -6,
+            "to": "2",
+            "target": -4
+          },
+          "handles": [
+            17.3,
+            17.3
+          ]
+        },
+        {
+          "link": {
+            "visits": [
+              0,
+              0
+            ],
+            "from": "2",
+            "lane": -5,
+            "to": "3",
+            "target": 4
+          },
+          "handles": [
+            17.3,
+            17.3
+          ]
+        },
+        {
+          "link": {
+            "visits": [
+              0,
+              0
+            ],
+            "from": "3",
+            "lane": 1,
+            "to": "2",
+            "target": -1
+          },
+          "handles": [
+            35.3,
+            35.3
+          ]
+        },
+        {
+          "link": {
+            "visits": [
+              0,
+              0
+            ],
+            "from": "3",
+            "lane": 2,
+            "to": "2",
+            "target": -2
+          },
+          "handles": [
+            37.93,
+            37.93
+          ]
+        },
+        {
+          "link": {
+            "visits": [
+              0,
+              0
+            ],
+            "from": "3",
+            "lane": -1,
+            "to": "2",
+            "target": 1
+          },
+          "handles": [
+            35.3,
+            35.3
+          ]
+        },
+        {
+          "link": {
+            "visits": [
+              0,
+              0
+            ],
+            "from": "3",
+            "lane": -2,
+            "to": "2",
+            "target": 2
+          },
+          "handles": [
+            37.93,
+            37.93
           ]
         }
       ]
