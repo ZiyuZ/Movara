@@ -179,6 +179,7 @@ def map_texture(m, img, channel):
 def curtain(name, frame, tint, band):
     m = material("Windows " + name, "ffffff", 0.23, 0.32, 0.84)
     img = Image.new("RGB", (512, 512), "#" + frame)
+    office = random.Random(name)
     night = Image.new("RGB", img.size)
     d, glow = ImageDraw.Draw(img), ImageDraw.Draw(night)
     for y in range(0, 512, 64):
@@ -186,7 +187,27 @@ def curtain(name, frame, tint, band):
             shade = rng.uniform(0.8, 1.13)
             glass = tuple(int(c * shade) for c in bytes.fromhex(tint))
             pane = (x + 1, y + band, x + 30, y + 60)
-            d.rectangle(pane, fill=glass)
+            # Reflected sky above a darker sill, partial sunshades and interior
+            # partitions. The same shade cuts the emissive pass after dark.
+            for row in range(y + band, y + 61):
+                ratio = (row - y - band) / (61 - band)
+                value = 1.07 - 0.27 * ratio + 0.07 * (ratio > 0.77)
+                d.line(
+                    (x + 1, row, x + 30, row),
+                    fill=tuple(min(255, round(c * value)) for c in glass),
+                )
+            shade_depth = office.choice([0, 0, 0, 5, 9, 16, 23])
+            if shade_depth:
+                shade_color = tuple(round(c * 0.72 + 58) for c in glass)
+                d.rectangle(
+                    (x + 2, y + band, x + 29, y + band + shade_depth), fill=shade_color
+                )
+                for v in range(2, shade_depth, 3):
+                    d.line((x + 2, y + band + v, x + 29, y + band + v), fill=glass)
+            d.line(
+                (x + 16, y + band, x + 16, y + 60),
+                fill=tuple(int(c * 0.73) for c in glass),
+            )
             d.line((x + 1, y + band, x + 30, y + band), fill="#bccbd0")
             d.line((x + 2, y + band + 2, x + 2, y + 59), fill="#405160")
             d.line((x, y + 61, x + 31, y + 61), fill="#34424b")
@@ -199,6 +220,10 @@ def curtain(name, frame, tint, band):
                 )
                 glow.line((x + 15, y + band, x + 15, y + 60), fill="#312f30", width=2)
                 glow.rectangle((x + 6, y + 52, x + 16, y + 60), fill="#574c40")
+            if shade_depth:
+                glow.rectangle(
+                    (x + 2, y + band, x + 29, y + band + shade_depth), fill="#241f19"
+                )
     map_texture(m, img, "Base Color")
     map_texture(m, night, "Emission Color")
     return m
@@ -376,18 +401,25 @@ class Batch:
         self.tex.extend(uv if uv else [(x / 6, y / 6) for x, y, z in points])
 
     def slab(self, path, z, top, m, tile=None):
+        glazed = m in (jade, sky, steel, aqua, shops)
         if tile is None:
-            tile = (29, 25) if m in (jade, sky, steel, aqua, shops) else (4, 4)
+            tile = (29, 25) if glazed else (4, 4)
         a = [(x, y, z) for x, y in path]
         b = [(x, y, top) for x, y in path]
         self.face(b, m)
         self.face(a[::-1], m)
+        # The starting UV varies between towers but joins at each corner.
+        start = (round(a[0][0] + 3 * a[0][1]) % 16) / 16 if glazed else 0
         for i in range(len(a)):
             u = math.dist(a[i - 1], a[i]) / tile[0]
             v = (top - z) / tile[1]
             self.face(
-                [a[i - 1], a[i], b[i], b[i - 1]], m, [(0, 0), (u, 0), (u, v), (0, v)]
+                [a[i - 1], a[i], b[i], b[i - 1]],
+                m,
+                [(start, 0), (start + u, 0), (start + u, v), (start, v)],
             )
+            if glazed:
+                start += u
 
     def box(self, x, y, z, w, d, h, m, cut=0, roundness=1):
         self.slab(rect(x, y, w, d, cut, roundness), z, z + h, m)
@@ -548,6 +580,17 @@ def storefront_paving():
             energy += np.exp(-((along / 5.7) ** 2 + (across / 4.3) ** 2))
             energy += 0.55 * np.exp(-((along / 2.4) ** 2 + (across / 2.3) ** 2))
     window_light(energy, x, y)
+    # Station portals and transom light falling across the long galleries.
+    for along, across in ((np.abs(x), np.abs(y)), (np.abs(y), np.abs(x))):
+        gallery = (
+            np.exp(-(((across - 38.5) / 4.8) ** 2))
+            * np.clip((along - 53) / 9, 0, 1)
+            * np.clip((134 - along) / 9, 0, 1)
+        )
+        energy += gallery * (0.7 + 0.14 * np.cos((along - 64) * math.tau / 7.4))
+    energy += 1.65 * np.exp(
+        -(((np.abs(x) - 31) / 3.6) ** 2 + ((np.abs(y) - 60) / 4.4) ** 2)
+    )
     # Preserve the stone joints through the light wash.
     value = np.asarray(tiles)[
         (-y * 2048 / 6).astype(int) % 2048, (x * 2048 / 6).astype(int) % 2048, 0
@@ -555,7 +598,9 @@ def storefront_paving():
     rgb = energy[..., None] ** 0.5 * (value[..., None] / 220) ** 0.6 * [98, 73, 49]
     ground = plaza.copy()
     ground.name = "Windows Paving"
-    map_texture(ground, Image.fromarray(rgb.astype(np.uint8)), "Emission Color")
+    map_texture(
+        ground, Image.fromarray(np.clip(rgb, 0, 255).astype(np.uint8)), "Emission Color"
+    )
     nodes = ground.node_tree.nodes
     shader = nodes["Principled BSDF"]
     shader.inputs["Emission Strength"].default_value = 0.82
@@ -841,7 +886,18 @@ def monument():
     place(b.mesh(), scale=scale)
     # Stepped pale granite pier with a projecting vertical inscription panel.
     b = Batch("Memorial steps")
-    stone = material("Memorial granite", "d1c2ac", 0.68)
+    stone = pbr(material("Memorial granite", "d1c2ac", 0.68), strength=0.26)
+    # Faint mineral grain and darker wet joints in the pale granite.
+    grain = noise.normal(0, 0.24, (1024, 1024))
+    flecks = np.clip((abs(grain) - 0.52) * 4, 0, 1)
+    tint = 1.0 + grain * 0.13 - flecks * 0.11
+    map_texture(
+        stone,
+        Image.fromarray(
+            np.clip(tint[..., None] * [241, 238, 229], 0, 255).astype(np.uint8)
+        ),
+        "Base Color",
+    )
     for z, w, h, m in [
         (0.94, 4.6, 0.19, stone),
         (1.13, 4.2, 0.18, stone),
@@ -852,6 +908,8 @@ def monument():
         (5.22, 2.32, 0.15, patina),
     ]:
         b.box(0, 0, z, w, w, h, m, 0.035)
+    for z in (2.31, 3.15, 3.99):
+        b.box(0, 0, z, 3.354, 3.354, 0.012, roof, 0.035)
     b.box(0, -1.7, 1.47, 2.22, 0.17, 3.36, stone, 0.025)
     finish(b, bevel=0.016)
     b = Batch("Dedication")
@@ -1230,12 +1288,19 @@ def perimeter(path, spacing):
 def tower(name, x, y, w, d, base, top, m, cut=3, steps=1):
     b = Batch(name)
     crown = top - 6
-    b.box(x, y, base, w, d, crown - base, m, cut, steps)
     spacing = 3.8 if top > 120 else 4.2
     floors = round((crown - base) / spacing)
+    b.slab(
+        rect(x, y, w, d, cut, steps), base, crown, m, (29, 8 * (crown - base) / floors)
+    )
     for j in range(1, floors):
         level = base + (crown - base) * j / floors
-        b.box(x, y, level, w + 0.42, d + 0.42, 0.19, silver, cut, steps)
+        sill = silver
+        if name == "Xinbai":
+            sill = lavender if j % 5 else opal
+        elif name == "Deji II" and j % 8 == 0:
+            sill = opal
+        b.box(x, y, level, w + 0.42, d + 0.42, 0.19, sill, cut, steps)
         if j % 6 == 0:
             b.box(x, y, level - 0.59, w + 0.28, d + 0.28, 0.51, charcoal, cut, steps)
     for px, py in perimeter(rect(x, y, w, d, cut, steps), 2.25):
@@ -1886,6 +1951,37 @@ def podium(site, h, wall, trim, suites):
             if math.cos(yaw - a) < 0.746:
                 b.rod(at(t, 0.03, 8.54), at(t, 1.64, 6.16), 0.039, silver, n=5)
             b.rod(at(t, 1.23, 5.85), at(t, 1.23, 5.79), 0.114, opal, n=10)
+        if length > 5 and not hotel and cos(yaw - a) > 0:
+            # A sunken campaign panel between the two stair towers.
+            half = min(length * 0.138, 6.6)
+            lo, hi = (13.6, 27.7) if central else (14.8, 31.3)
+            panel(
+                length / 2,
+                0.59,
+                half * 2 + 0.56,
+                0.39,
+                lo - 0.3,
+                hi - lo + 0.6,
+                charcoal,
+            )
+            panel(
+                length / 2,
+                0.65,
+                half * 2 + 0.26,
+                0.08,
+                lo - 0.13,
+                hi - lo + 0.26,
+                silver,
+            )
+            u = 0.004 + 0.25 * ((i // 33 + int(central) * 2) % 4)
+            b.face(
+                [
+                    at(length / 2 + t, 0.68, z)
+                    for t, z in [(-half, lo), (half, lo), (half, hi), (-half, hi)]
+                ],
+                retail,
+                [(u, 0.012), (u + 0.24, 0.012), (u + 0.24, 0.489), (u, 0.489)],
+            )
         if length > 5 and not hotel:
             # Glazed stair cores interrupt the long runs of vertical fins.
             for center in (0.2 * length, 0.8 * length):
@@ -2447,7 +2543,12 @@ def subway():
         b.rod((x, -4.8, 1.37), (x, 4.8, 1.37), 0.058, silver)
     # Open onto a recessed landing. The passage continues under the plaza.
     b.box(0, 4.8, -0.42, 5, 0.24, 0.92, cream)
-    b.box(0, 6.7, -3.55, 5, 4.04, 0.50, dark)
+    # Dark anti-slip strips and recessed wall lights on the stairs.
+    for k in range(21):
+        b.box(0, -4.37 + k * 0.45, 0.111 - k * 0.158, 4.34, 0.036, 0.006, charcoal)
+    for sign_x in (-1, 1):
+        b.box(2.192 * sign_x, -0.12, -1.91, 0.046, 1.8, 1.8, steel)
+        b.box(2.15 * sign_x, -0.12, -1.03, 0.043, 1.86, 0.08, strip)
     b.box(0, 5.2, -0.49, 4.2, 0.12, 0.07, strip)
     for i in range(6):
         y = i * 2 - 5
@@ -2474,8 +2575,64 @@ def subway():
         for i in range(0, 21, 4):
             y, z = -4.5 + i * 0.45, 0.11 - i * 0.158
             b.rod((x, y, z), (x, y, z + 0.94), 0.026, silver)
-    b.box(0, -5, 3.26, 5.25, 0.36, 1.23, charcoal)
-    sign(b, "新街口站", 0, -5.21, 3.31, 4.5, 1, bg="#006d7b")
+    # Continue the stairwell past the lower landing, where the walk turns
+    # sideways. Recess the end wall so the passengers never pass through it.
+    b.box(0, 7.24, -3.55, 5, 5.55, 0.50, dark)
+    b.box(0, 9.98, -3.16, 5, 0.18, 3.18, charcoal)
+    b.box(0, 7.3, -0.42, 5, 5.35, 0.22, charcoal)
+    for j in range(9):
+        b.box((j - 4) * 0.532, 9.86, -3.05, 0.524, 0.06, 2.55, cream)
+    b.box(0, 9.78, -1.36, 4.92, 0.08, 0.19, teal)
+    for x in (-2.27, 2.27):
+        b.box(x, 1.9, -3.45, 0.115, 12.96, 3.55, cream)
+        b.rod((x, -4.38, 0.21), (x, 4.48, -2.9), 0.025, lit, n=6)
+        for j in range(7):
+            b.box(x, -3.82 + 1.31 * j, -2.96, 0.13, 0.018, 3.06, silver)
+    for y in (5.28, 7.88, 9.38):
+        b.box(0, y, -0.464, 3.84, 0.116, 0.06, lit)
+    for x in (-1.52, 1.52):
+        b.rod((x, -5, 4.37), (x, 5, 3.17), 0.054, charcoal, n=6)
+        b.rod((x, -5, 4.31), (x, 5, 3.11), 0.032, lit, n=6)
+    # Fascia: Chinese name, Romanization and the two interchange lines.
+    board = Image.new("RGB", (1536, 288), "#23343c")
+    draw = ImageDraw.Draw(board)
+    for label, sz, cx, cy in [
+        ("新 街 口 站", 133, 701, 92),
+        ("XINJIEKOU  STATION", 53, 701, 218),
+    ]:
+        draw.text(
+            (cx, cy),
+            label,
+            font=ImageFont.truetype(ARGS.font, sz),
+            anchor="mm",
+            fill="#fffef2",
+        )
+    for cx, number, color in [(1149, "1", "#2298bf"), (1374, "2", "#ba4536")]:
+        draw.rounded_rectangle((cx - 83, 61, cx + 83, 227), radius=24, fill=color)
+        draw.text(
+            (cx, 133),
+            number,
+            font=ImageFont.truetype(ARGS.font, 128),
+            anchor="mm",
+            fill="white",
+        )
+    draw.line(
+        [(93, 190), (93, 91), (162, 168), (231, 91), (231, 190)], fill="white", width=23
+    )
+    draw.line([(68, 222), (257, 222)], fill="#45bbca", width=12)
+    fascia = material("Windows Station", "ffffff", 0.43, 0.07, 0.93)
+    for channel in ("Base Color", "Emission Color"):
+        map_texture(fascia, board, channel)
+    b.box(0, -5, 3.19, 5.24, 0.37, 1.072, silver)
+    b.box(0, -5, 4.24, 5.24, 0.37, 0.114, teal)
+    b.face(
+        [
+            (x, -5.203, z)
+            for x, z in [(-2.57, 3.23), (2.57, 3.23), (2.57, 4.23), (-2.57, 4.23)]
+        ],
+        fascia,
+        [(0, 0), (1, 0), (1, 1), (0, 1)],
+    )
     data = b.mesh()
     for side in [-1, 1]:
         for d in [-1, 1]:
@@ -2483,6 +2640,133 @@ def subway():
 
 
 subway()
+
+
+def shared_cycle(paint, rubber, variant):
+    """A parked step-through bicycle. Local +X is forward, z=0 touches the paving."""
+    bike = Batch("Shared cycle")
+    detail = Batch("Cycle hardware")
+
+    # A swept rim has continuous faces even at low tessellation.
+    def hoop(cx, cz, r, t, mat, lo=0, hi=2 * pi):
+        last = None
+        for i in range(33):
+            a = lo + (hi - lo) * i / 32
+            ring = []
+            for j in range(6):
+                v = j * pi / 3
+                d = r + t * cos(v)
+                ring.append((cx + d * cos(a), t * sin(v), cz + d * sin(a)))
+            if last:
+                for k in range(6):
+                    bike.face([last[k - 1], last[k], ring[k], ring[k - 1]], mat)
+            last = ring
+
+    for x in (-0.53, 0.53):
+        hoop(x, 0.333, 0.301, 0.032, rubber)
+        hoop(x, 0.333, 0.269, 0.013, silver)
+        hoop(x, 0.333, 0.359, 0.016, paint if x < 0 else charcoal, 0.17 * pi, 1.03 * pi)
+        bike.rod(
+            (x, -0.078, 0.333),
+            (x, 0.078, 0.333),
+            0.062 if x < 0 else 0.035,
+            charcoal,
+            n=10,
+        )
+        for k in range(20):
+            a = k * pi / 10
+            detail.rod(
+                (x, 0.042 * (-1) ** k, 0.333),
+                (x + 0.267 * cos(a), 0, 0.333 + 0.267 * sin(a)),
+                0.0028,
+                silver,
+                n=4,
+            )
+    for side in (-1, 1):
+        for end in [(-0.07, 0, 0.298), (-0.159, 0, 0.657)]:
+            bike.rod((-0.53, side * 0.06, 0.333), end, 0.016, paint, n=6)
+        bike.rod((0.53, side * 0.057, 0.333), (0.41, 0, 0.762), 0.019, paint, n=6)
+        detail.rod(
+            (-0.067, side * 0.116, 0.298),
+            (-0.067 + side * 0.143, side * 0.116, 0.298),
+            0.013,
+            charcoal,
+            n=6,
+        )
+        detail.box(
+            -0.067 + side * 0.143, side * 0.166, 0.286, 0.083, 0.102, 0.026, rubber
+        )
+        bike.rod((0.36, 0, 1.014), (0.31, side * 0.24, 1.068), 0.014, silver, n=6)
+        bike.rod(
+            (0.31, side * 0.19, 1.057), (0.23, side * 0.302, 1.062), 0.023, rubber, n=8
+        )
+    bike.rod((-0.067, 0, 0.298), (-0.17, 0, 0.7), 0.035, paint)
+    bike.rod((-0.146, 0, 0.648), (-0.21, 0, 0.841 + variant * 0.036), 0.017, silver)
+    bike.box(-0.209, 0, 0.835 + variant * 0.036, 0.238, 0.188, 0.058, rubber, 0.052, 3)
+    bike.rod((-0.083, 0, 0.342), (0.119, 0, 0.38), 0.038, paint)
+    bike.rod((0.114, 0, 0.38), (0.405, 0, 0.766), 0.042, paint)
+    bike.rod((0.417, 0, 0.721), (0.372, 0, 0.9), 0.036, paint)
+    bike.rod((0.39, 0, 0.837), (0.36, 0, 1.024), 0.021, charcoal)
+    bike.box(-0.31, -0.077, 0.293, 0.6, 0.044, 0.099, paint, 0.019)
+    bike.rod((-0.067, -0.105, 0.298), (-0.067, 0.098, 0.298), 0.092, charcoal, n=12)
+    # Shallow open basket with a painted front panel.
+    bike.box(0.57, 0, 0.738, 0.282, 0.338, 0.028, charcoal)
+    bike.box(0.703, 0, 0.806, 0.024, 0.315, 0.095, paint)
+    for z in (0.775, 0.927):
+        for side in (-1, 1):
+            bike.box(0.57, side * 0.164, z, 0.285, 0.014, 0.014, charcoal)
+            bike.box(0.57 + side * 0.134, 0, z, 0.013, 0.342, 0.014, charcoal)
+    for side in (-1, 1):
+        for k in range(8):
+            detail.box(
+                0.44 + 0.037 * k, side * 0.165, 0.747, 0.007, 0.009, 0.18, charcoal
+            )
+            detail.box(
+                0.57 + side * 0.135,
+                0.044 * (k - 3.5),
+                0.747,
+                0.008,
+                0.006,
+                0.18,
+                charcoal,
+            )
+    bike.rod((-0.33, 0, 0.29), (-0.416, -0.17, 0.01), 0.009, rubber)
+    return bike.mesh(), detail.mesh()
+
+
+def cycle_parking():
+    rubber = material("Tyres", "232426", 0.78)
+    bikes = [
+        shared_cycle(material("Cycle enamel", color, 0.29, 0.38), rubber, i)
+        for i, color in enumerate(["e8ae26", "26a9cc", "69af86"])
+    ]
+    rand = random.Random(762)
+    paint = Batch("Cycle parking")
+    for s in [-1, 1]:
+        paint.box(s * 1.32, 0, 0.119, 0.05, 8.1, 0.006, white)
+        paint.box(0, s * 4.05, 0.119, 2.69, 0.05, 0.006, white)
+    for k in range(1, 10):
+        paint.box(-1.15, k * 0.81 - 4.05, 0.119, 0.34, 0.044, 0.006, white)
+    lines = paint.mesh()
+    # These two strips sit between the parallel plaza walks, beyond the
+    # stairs. Keep the whole rack out of the passenger landing and bypass.
+    for sx in [-1, 1]:
+        for sy in [-1, 1]:
+            x, y = 31 * sx, 82 * sy
+            place(lines, x, y)
+            for k in range(10):
+                if rand.random() < 0.16:
+                    continue
+                pos = (
+                    x + rand.uniform(-0.13, 0.13),
+                    y + (k - 4.5) * 0.81 + rand.uniform(-0.055, 0.055),
+                )
+                yaw = rand.uniform(-0.126, 0.126) + (pi if sx < 0 else 0)
+                for mesh in rand.choice(bikes):
+                    place(mesh, *pos, yaw).location.z = 0.11
+
+
+cycle_parking()
 
 
 def tree_pit():
@@ -2556,6 +2840,101 @@ def seat(b, x, y):
         b.box(x, y - 0.215 + j * 0.108, 0.563, 2.1, 0.095, 0.061, wood, 0.015)
     for j in range(3):
         b.box(x, y + 0.161, 0.74 + j * 0.12, 2.1, 0.05, 0.104, wood)
+
+
+def promenade_beds():
+    # Two-sided seat walls with evergreen planting behind each row of slats.
+    bed = Batch("Promenade")
+    shoots = Batch("Promenade planting")
+    leaves = [material("Osmanthus", c, 0.86) for c in ("284332", "486638", "718842")]
+    rand = random.Random(491)
+    bed.box(0, 0, 0.11, 6.42, 1.71, 0.36, dark, 0.21, 4)
+    bed.box(0, 0, 0.44, 6.51, 1.8, 0.09, cream, 0.23, 4)
+    bed.box(0, 0, 0.53, 6.12, 1.38, 0.037, soil, 0.15)
+    for side in (-1, 1):
+        for j in range(4):
+            bed.box(
+                0, side * (0.612 + 0.092 * j), 0.53, 5.48, 0.086, 0.066, wood, 0.013
+            )
+        for k in (-2.4, 0, 2.4):
+            bed.box(k, side * 0.81, 0.585, 0.062, 0.35, 0.025, charcoal)
+    # Small, overlapping sprays define the silhouette in both editions.
+    # Only the finest pairs of leaves and flower heads drop out at distance.
+    bloom = material("Golden osmanthus", "f6bb58", 0.68)
+    for j in range(27):
+        x = (j - 13) * 0.213
+        h = rand.uniform(0.29, 0.52)
+        for branch in range(9):
+            angle = branch * math.tau / 9 + rand.uniform(-0.32, 0.32)
+            u, v = cos(angle), sin(angle)
+            reach = rand.uniform(0.31, 0.49)
+            stem = (x, 0.0, 0.544)
+            tip = (x + 0.21 * u, v * reach, 0.59 + h * (1 - 0.42 * abs(v)))
+            bed.rod(stem, tip, 0.014, patina, 0.007, n=4)
+            for k in range(6):
+                t = 0.32 + 0.136 * k
+                origin = tuple(a + t * (b - a) for a, b in zip(stem, tip, strict=True))
+                for side in [-1, 1]:
+                    a = angle + side * rand.uniform(0.48, 1.37)
+                    run = rand.uniform(0.075, 0.143)
+                    dx, dy = run * cos(a), run * sin(a)
+                    tx, ty = dx * 0.6, dy * 0.6
+                    px, py, z = origin
+                    lift = rand.uniform(-0.045, 0.099)
+                    hue = leaves[
+                        rand.choice((0, 0, 1)) if k < 3 else rand.choice((0, 1, 1, 2))
+                    ]
+                    # Fold two triangular halves around the midrib.
+                    point = (px + dx, py + dy, z + lift)
+                    for sign in (-1, 1):
+                        edge = (
+                            px + tx - sign * dy * 0.31,
+                            py + ty + sign * dx * 0.31,
+                            z + lift * 0.6 - 0.019,
+                        )
+                        bed.face(
+                            [origin, point, edge]
+                            if sign > 0
+                            else [origin, edge, point],
+                            hue,
+                        )
+                if k >= 2:
+                    spray(
+                        shoots,
+                        origin,
+                        angle + rand.uniform(-0.37, 0.37),
+                        0.097,
+                        0.028,
+                        rand.uniform(0.02, 0.106),
+                        rand.choice(leaves),
+                    )
+            if rand.random() < 0.34:
+                for i in range(5):
+                    a = i * math.tau / 5
+                    shoots.orb(
+                        tip[0] + 0.021 * cos(a),
+                        tip[1] + 0.021 * sin(a),
+                        tip[2] + 0.036,
+                        0.014,
+                        0.014,
+                        0.015,
+                        bloom,
+                        6,
+                    )
+    data = bed.mesh(), shoots.mesh()
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            for x, y, yaw in [
+                (31, 103, pi / 2),
+                (66, 31, 0),
+                (93, 31, 0),
+                (117, 31, 0),
+            ]:
+                for mesh in data:
+                    place(mesh, x * sx, y * sy, yaw)
+
+
+promenade_beds()
 
 
 def furniture():
@@ -2736,16 +3115,19 @@ for vertical in (False, True):
 
 def street_bays():
     """One set of recessed windows, reused at the scale of each shop lease."""
+    depth = display_material("Shop depth", "shop-depth.jpg", 0.59)
     styles = [
-        ("眼 镜", "#213646", silver, (0, 0, 0.5, 0.33)),
-        ("珠 宝", "#782626", gold, (0.5, 0, 0.5, 0.33)),
-        ("时 装", "#393333", bronze, (0, 0.338, 1, 0.32)),
-        ("咖 啡", "#284239", cream, (0.1, 0.668, 0.8, 0.326)),
-        ("写 字 楼", "#3b3833", bronze, (0, 0.668, 1, 0.326)),
-        ("精品服饰", "#534139", cream, (0.15, 0.34, 0.7, 0.32)),
+        ("眼 镜", "#213646", silver, depth, (0.505, 0.506, 0.49, 0.485)),
+        ("珠 宝", "#782626", gold, depth, (0.005, 0.006, 0.49, 0.487)),
+        ("时 装", "#393333", bronze, depth, (0.505, 0.006, 0.49, 0.487)),
+        ("咖 啡", "#284239", cream, depth, (0.005, 0.506, 0.49, 0.485)),
+        ("商 务 中 心", "#3b3833", bronze, interiors, (0, 0.668, 1, 0.326)),
+        ("精品服饰", "#534139", cream, interiors, (0.15, 0.34, 0.7, 0.32)),
+        ("美 妆", "#755045", silver, interiors, (0.502, 0.005, 0.49, 0.316)),
+        ("皮 具", "#26281f", gold, interiors, (0.005, 0.005, 0.49, 0.316)),
     ]
     bays = []
-    for i, (title, color, trim, uv) in enumerate(styles):
+    for i, (title, color, trim, back, uv) in enumerate(styles):
         b = Batch("Street window")
 
         def pane(x, y, z, w, h, mat, uv=(0, 0, 1, 1), b=b):
@@ -2759,7 +3141,7 @@ def street_bays():
                 [(u, v), (u + du, v), (u + du, v + dv), (u, v + dv)],
             )
 
-        pane(0, 1.84, 0.18, 6, 3.75, interiors, uv)
+        pane(0, 1.84, 0.18, 6, 3.75, back, uv)
         b.box(0, 0.82, 0.11, 6, 2.16, 0.07, dark)
         b.box(0, 0.82, 3.82, 6, 2.16, 0.09, trim)
         b.box(0, 0.2, 3.78, 5.7, 0.08, 0.04, lit)
@@ -2770,11 +3152,11 @@ def street_bays():
             b.box(side * 0.08, -0.08, 1, 0.032, 0.05, 0.78, gold)
             pane(side * 1.86, 0.04, 0.18, 1.79, 3.58, glass)
             pane(side * 0.46, 0.04, 0.18, 0.89, 2.77, glass)
-            if i != 4:
+            if i not in (3, 4):
                 b.box(side * 1.86, 0.76, 0.18, 1.73, 1.22, 0.36, trim)
                 b.box(side * 1.86, 0.76, 0.53, 1.74, 1.23, 0.04, strip)
         b.box(0, 0.02, 2.92, 5.66, 0.13, 0.066, bronze)
-        if i != 4:
+        if i in (2, 5, 6, 7):
             u = (i % 4) * 0.25 + 0.005
             pane(
                 1.8 if i % 2 else -1.8,
@@ -2785,6 +3167,31 @@ def street_bays():
                 retail,
                 (u, 0.01, 0.24, 0.48),
             )
+        if i == 3:
+            # Counter, hanging lights and two stools behind the glass.
+            b.box(-1.93, 0.91, 0.18, 1.82, 0.65, 0.96, bronze)
+            b.box(-1.93, 0.91, 1.13, 1.9, 0.76, 0.058, cream)
+            for x in (-2.41, -1.54, 1.55, 2.4):
+                b.rod((x, 0.78, 3.84), (x, 0.78, 2.76), 0.014, charcoal, n=5)
+                b.rod((x, 0.78, 2.59), (x, 0.78, 2.78), 0.18, bronze, 0.06, n=10)
+                b.rod((x, 0.78, 2.57), (x, 0.78, 2.6), 0.143, lit, n=10)
+                if x > 0:
+                    b.rod((x, 0.86, 0.17), (x, 0.86, 0.83), 0.045, charcoal, n=6)
+                    b.rod((x, 0.86, 0.81), (x, 0.86, 0.89), 0.206, wood, n=12)
+        elif i in (0, 1):
+            for x in (-1.88, 1.88):
+                b.box(x, 0.81, 0.56, 1.47, 0.76, 0.48, glass)
+                for k in range(5):
+                    b.box(
+                        x + 0.26 * (k - 2),
+                        0.78,
+                        0.58,
+                        0.18,
+                        0.19,
+                        0.074,
+                        bronze if k % 2 else cream,
+                    )
+                b.box(x, 0.81, 1.04, 1.5, 0.8, 0.028, silver)
         b.box(0, 0.4, 3.88, 6, 1.35, 1.14, dark if i % 2 else charcoal)
         sign(b, title, 0, -0.286, 3.94, 5.44, 0.94, bg=color)
         b.box(0, -0.68, 5.04, 6, 1.48, 0.085, glass)
@@ -2803,7 +3210,7 @@ def commercial_block(x, y, w, d, height, index):
     wall = [shops, steel, jade, sky][index % 4]
     trim = [cream, silver, white, bronze][index % 4]
     b.box(x, y, 0.11, w - 4, d - 4, 5.1, charcoal, 4)
-    b.box(x, y, 5.07, w, d, height - 5.07, wall, 6)
+    b.slab(rect(x, y, w, d, 6), 5.07, height, wall, (25, 32))
     b.box(x, y, height, w + 0.42, d + 0.42, 0.47, trim, 6)
     b.box(x, y, height + 0.46, w - 1, d - 1, 0.34, charcoal, 6)
     for z in range(5, height, 4):
@@ -2822,6 +3229,58 @@ def commercial_block(x, y, w, d, height, index):
                 yaw,
                 (length / count / 6, 1, 1),
             )
+        if count == 1:
+            # A projecting metal frame at the corner, with the screen
+            # set behind the reveals so a passing observer sees its depth.
+            def panel(t, offset, z, dx=dx, dy=dy, ax=ax, ay=ay, length=length):
+                return (
+                    ax + t * dx + offset * dy / length,
+                    ay + t * dy - offset * dx / length,
+                    z,
+                )
+
+            for t in (0.08, 0.92):
+                b.slab(
+                    [
+                        panel(t + u, v, 0)[:2]
+                        for u, v in [(-0.02, 0.61), (0.02, 0.61), (0.02, 0), (-0.02, 0)]
+                    ],
+                    5.56,
+                    height - 0.34,
+                    trim,
+                )
+            if index % 3 == 1:
+                u = 0.004 + 0.25 * (index % 4)
+                b.face(
+                    [
+                        panel(t, 0.29, z)
+                        for t, z in [
+                            (0.1, 5.8),
+                            (0.9, 5.8),
+                            (0.9, height - 0.44),
+                            (0.1, height - 0.44),
+                        ]
+                    ],
+                    retail,
+                    [(u, 0.01), (u + 0.24, 0.01), (u + 0.24, 0.49), (u, 0.49)],
+                )
+            else:
+                for k in range(13):
+                    t = 0.13 + 0.061 * k
+                    b.slab(
+                        [
+                            panel(t + u, v, 0)[:2]
+                            for u, v in [
+                                (-0.005, 0.48),
+                                (0.005, 0.48),
+                                (0.005, 0.19),
+                                (-0.005, 0.19),
+                            ]
+                        ],
+                        5.56,
+                        height - 0.34,
+                        trim,
+                    )
         for k in range(count * 2):
             u = k / (count * 2)
             b.box(
@@ -2888,6 +3347,31 @@ for x in range(-450, 451, 50):
         )
 
 
+# Beyond the protected 300 m sight lines, stagger successive distant
+# blocks across the horizon. No extra driveable lane or false intersection.
+distant = random.Random(335)
+for side in (-1, 1):
+    for axis in (0, 1):
+        for street in (-165, 0, 165):
+            for i in range(-2, 3):
+                depth = side * (
+                    distant.uniform(578, 613) if i % 2 else distant.uniform(685, 780)
+                )
+                lateral = street + 32 * i + distant.uniform(-3, 3)
+                pos = (depth, lateral) if axis else (lateral, depth)
+                place(
+                    distant.choice(skyline),
+                    *pos,
+                    scale=(
+                        distant.uniform(0.68, 1.1),
+                        distant.uniform(0.72, 1.08),
+                        distant.uniform(0.24, 0.66)
+                        if i % 2
+                        else distant.uniform(0.7, 1.35),
+                    ),
+                )
+
+
 def verify():
     # Conservative convex hull for each structure including roof overhangs,
     # and exact triangles for the perforated plaza surface.
@@ -2935,6 +3419,10 @@ for obj in list(bpy.context.scene.objects):
             group = f"Street {round(x / 165)} {round(y / 165)}"
         if obj.data.name.startswith("Shop fittings"):
             group = "Retail interiors"
+        if obj.data.name.startswith("Promenade planting"):
+            group = "New leaves"
+        if obj.data.name.startswith("Cycle hardware"):
+            group = "Cycle hardware"
         if obj.data == gravel:
             group = "Tree pit gravel"
         if obj.data.name.startswith("Parterre"):
@@ -2948,6 +3436,7 @@ for obj in list(bpy.context.scene.objects):
                 "Tree pit gravel": 0.045,
                 "Flower heads": 0.14,
                 "New leaves": 0.09,
+                "Cycle hardware": 0.065,
             }.get(group)
             if size:
                 groups[group]["movaraDetail"] = size
