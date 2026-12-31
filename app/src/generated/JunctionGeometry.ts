@@ -5,6 +5,10 @@
  */
 export type JunctionGeometry = {
 /**
+ * Draw the through divider around a centre island on this approach.
+ */
+through_guide?: boolean,
+/**
  * Fit raised planters in available corner space at this junction.
  */
 corner_plantings?: boolean,

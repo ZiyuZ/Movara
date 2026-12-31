@@ -188,6 +188,7 @@ export const zh = {
     'Equal handles': '等长手柄',
     'Geometry scope': '作用范围',
     'Junction defaults': '整个路口',
+    'Through guide': '直行引导线',
     'Approach crossing': '进口横道',
     'Crosswalk width': '横道宽度',
     'Use junction defaults': '恢复路口默认',

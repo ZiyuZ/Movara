@@ -10,7 +10,7 @@ use i_overlay::{
 };
 use movara_core::{
     NetworkView, Vec3,
-    network::{CornerPlanting, RoadSurface},
+    network::{CornerPlanting, PavementMark, RoadSurface},
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -93,7 +93,130 @@ fn exclusions(view: &NetworkView) -> Vec<Ring> {
     blocked
 }
 
+// Work in metres along and across the incoming road. A through cycle track
+// can separate the painted fork from the raised island. Keep it unpainted.
+fn fork_mark(
+    id: u64,
+    edge: &RoadSurface,
+    free: &[Vec<Ring>],
+    kerb: &Ring,
+    z: f64,
+) -> Option<PavementMark> {
+    let a = edge.inner_boundary.first()?;
+    let b = edge.inner_boundary.get(1)?;
+    let heading = (b.y - a.y).atan2(b.x - a.x);
+    let (sin, cos) = heading.sin_cos();
+    let local = |&[x, y]: &[f64; 2]| {
+        [
+            (x - a.x) * cos + (y - a.y) * sin,
+            (y - a.y) * cos - (x - a.x) * sin,
+        ]
+    };
+    let world = |[u, v]: [f64; 2]| Vec3 {
+        x: a.x + cos * u - sin * v,
+        y: a.y + sin * u + cos * v,
+        z,
+    };
+    // Select the taper beginning at the actual right-turn split, never
+    // a pocket near the monument or on the far side of a cycle crossing.
+    let inset = free.outline(&OutlineStyle::new(-0.08));
+    let pad = inset
+        .iter()
+        .find(|p| p.len() == 1 && p.area() > 3. && clearance(&p[0], *a) < 4.)?;
+    let rim: Ring = pad[0].iter().map(local).collect();
+    let bounds = |s: f64| {
+        let mut lo = f64::INFINITY;
+        let mut hi = f64::NEG_INFINITY;
+        for (&[x, y], &[u, v]) in rim.iter().zip(rim.iter().cycle().skip(1)) {
+            if (x > s) != (u > s) {
+                let t = y + (s - x) * (v - y) / (u - x);
+                lo = lo.min(t);
+                hi = hi.max(t);
+            }
+        }
+        (lo, hi)
+    };
+    // Stop at the upstream nose, not at the far end of the unoccupied
+    // polygon. The latter can continue well into the intersection.
+    let nose = kerb.iter().map(local).map(|p| p[0]).reduce(f64::min)?;
+    let mut sides = [Ring::new(), Ring::new()];
+    let mut stripes = vec![];
+    let mut s = 0.;
+    let mut next = 0.;
+    while s < nose - 0.25 {
+        let (l, r) = bounds(s);
+        if r - l >= 0.32 {
+            if sides[0].is_empty() {
+                next = s + 1.;
+            }
+            sides[0].push([s, l]);
+            sides[1].push([s, r]);
+            if s >= next && r - l > 0.68 && s + 0.36 < nose - 0.25 {
+                let t = (l + r) * 0.5;
+                let tip = s - (0.36 * (r - l)).min(1.);
+                stripes.push(vec![
+                    [s, l],
+                    [s + 0.36, l],
+                    [tip + 0.36, t],
+                    [s + 0.36, r],
+                    [s, r],
+                    [tip, t],
+                ]);
+                next = s + 2.;
+            }
+        } else if !sides[0].is_empty() {
+            break;
+        }
+        s += 0.5;
+    }
+    if stripes.is_empty() {
+        return None;
+    }
+    // Close the wide end and trace each curved edge as one continuous strip.
+    let [end, lo] = *sides[0].last()?;
+    let hi = sides[1].last()?[1];
+    stripes.push(vec![
+        [end - 0.15, lo],
+        [end, lo],
+        [end, hi],
+        [end - 0.15, hi],
+    ]);
+    for (side, width) in sides.iter().zip([0.15, -0.15]) {
+        let mut border = side.clone();
+        border.extend(side.iter().rev().map(|[x, y]| [*x, y + width]));
+        stripes.push(border);
+    }
+    // Clip each stroke separately so the renderer receives simple filled rings.
+    let contours: Vec<Vec<Vec3>> = stripes
+        .into_iter()
+        .flat_map(|stroke| stroke.overlay(&rim, OverlayRule::Intersect, FillRule::NonZero))
+        .filter(|part| part.len() == 1 && part.area() > 0.001)
+        .map(|mut part| part.remove(0).into_iter().map(world).collect())
+        .collect();
+    let [start, _] = *sides[0].first()?;
+    let middle = (start + end) * 0.5;
+    let (left, right) = bounds(middle);
+    if contours.is_empty() || right <= left {
+        return None;
+    }
+    let center = world([middle, (left + right) * 0.5]);
+    Some(PavementMark {
+        kind: movara_core::road_layout::PavementKind::Gore,
+        id: format!("fork-{id}-{}", edge.key.road_id),
+        name: "Gore".into(),
+        center,
+        heading,
+        length: end - start,
+        width: right - left,
+        grade: 0.,
+        lane_index: None,
+        road_s: 0.,
+        contours,
+    })
+}
+
 fn planters(
+    marks: &mut Vec<PavementMark>,
     blocked: &mut Vec<Ring>,
     id: u64,
     center: Vec3,
@@ -181,6 +304,9 @@ fn planters(
                 if inner.len() != 1 {
                     continue;
                 }
+                if island.is_some() {
+                    marks.extend(fork_mark(id, edge, &free, outer, center.z));
+                }
                 result.push(CornerPlanting {
                     junction_id: id,
                     perimeter: lift(outer),
@@ -247,6 +373,7 @@ pub(crate) fn build(
         let start = view.corner_plantings.len();
         if enabled.contains(&id) {
             let generated = planters(
+                &mut view.pavement_marks,
                 &mut blocked,
                 id,
                 center,

@@ -1,7 +1,7 @@
 {
   "version": 3,
   "project_id": "b5294657-a032-400a-80a0-d575977320ff",
-  "revision": 11,
+  "revision": 12,
   "cloned_from": null,
   "layout": {
     "name": "Xinjiekou Square",
@@ -4952,6 +4952,7 @@
           "road": "2",
           "side": 1,
           "geometry": {
+            "through_guide": false,
             "clearance": 30.0,
             "crossing_offset": 0.5,
             "stop_gap": 1.0
@@ -4962,6 +4963,7 @@
           "road": "2",
           "side": -1,
           "geometry": {
+            "through_guide": false,
             "clearance": 30.0,
             "crossing_offset": 0.5,
             "stop_gap": 1.0

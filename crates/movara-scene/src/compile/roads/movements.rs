@@ -684,10 +684,14 @@ pub(super) fn connect(
         }
         // One guide between the outermost adjacent through lanes. Never
         // follow a prohibited link or paint the entire conflict graph.
-        if let Some(pair) = through
-            .windows(2)
-            .rev()
-            .find(|p| p[0].0 + 1 == p[1].0 && p[0].1 + 1 == p[1].1)
+        let guide = approach_layout(settings, &a.source.id, a.visit, a.inbound)
+            .and_then(|arm| arm.geometry.through_guide)
+            .or_else(|| settings?.geometry?.through_guide);
+        if guide != Some(false)
+            && let Some(pair) = through
+                .windows(2)
+                .rev()
+                .find(|p| p[0].0 + 1 == p[1].0 && p[0].1 + 1 == p[1].1)
         {
             guides::edge(&mut out[pair[1].2], true, "white");
         }

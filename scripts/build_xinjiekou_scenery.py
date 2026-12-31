@@ -912,22 +912,48 @@ def monument():
     scale = (9 / 17.35, 9 / 17.35, 1)
     b = Batch("Sun Yat-sen • 1912")
     for r, z, t, m in [
-        (17.35, 0, 0.18, cream),
-        (16.98, 0.18, 0.31, white),
-        (16.58, 0.31, 0.44, cream),
-        (16.2, 0.44, 0.52, lawn),
-        (11.6, 0.52, 0.63, white),
-        (11.4, 0.63, 0.68, lawn),
-        (6.3, 0.68, 0.74, cream),
-        (5.7, 0.74, 0.84, white),
+        (17.29, 0.135, 0.18, cream),
+        (11.75, 0.18, 0.66, plaza),
+        (8.42, 0.66, 0.78, cream),
+        (8.06, 0.78, 0.81, lawn),
+        (6.3, 0.81, 0.84, cream),
         (5.1, 0.84, 0.94, cream),
     ]:
         b.rod((0, 0, z), (0, 0, t), r, m, n=96)
-    # The same curved planting beds stay beneath the close-range foliage.
-    # Build a sector once and rotate instances around the monument.
+
+    # The south stair opens onto a continuous walk around the inner flower bed.
+    # Leave a 30 degree gap in the outside planting, including its soil and kerbs.
+    def sector(start, end, inside, outside):
+        angles = [start + (end - start) * k / 5 for k in range(6)]
+        return [(outside * cos(t), outside * sin(t)) for t in angles] + [
+            (inside * cos(t), inside * sin(t)) for t in reversed(angles)
+        ]
+
+    pavers = [
+        pbr(material("Walk granite " + tone, tone, 0.78), strength=0.21)
+        for tone in ["c5b49e", "cebea6", "c9baa3"]
+    ]
+    for i in range(48):
+        a = i * pi / 24
+        for j in range(3):
+            r = 8.4 + j * 1.12
+            b.slab(
+                sector(a + 0.0009, a + pi / 24 - 0.0009, r, r + 1.105),
+                0.659,
+                0.68,
+                pavers[(i * i + j * 5 + i * j) % len(pavers)],
+            )
+        if i in range(34, 38):
+            continue
+        for r, outer, h, mat in [
+            (11.73, 12.25, 0.77, cream),
+            (12.25, 16.68, 0.56, lawn),
+            (16.68, 17.25, 0.56, cream),
+        ]:
+            b.slab(sector(a, a + pi / 24, r, outer), 0.18, h, mat)
+    # Keep both flower rings instanced independently of the access opening.
     blossom = Batch("Parterre")
-    hedge = Batch("Boxwood hedge")
-    leaves = Batch("Hedge shoots")
+    inner_flowers = Batch("Parterre inner")
     foliage = hedge_material("Boxwood", "557334")
     blooms = [
         [material("Carmine", "b61e39"), material("Coral", "ee4853")],
@@ -943,6 +969,7 @@ def monument():
     for row, (r, width, h, n) in enumerate(
         [(14.7, 1.12, 0.64, 25), (13.3, 1.22, 0.62, 23), (7.4, 0.8, 0.84, 13)]
     ):
+        petals = inner_flowers if row == 2 else blossom
         for i in range(n):
             for j in range(7):
                 a = 0.009 + (i + garden.random()) * (pi / 12 - 0.018) / n
@@ -951,7 +978,7 @@ def monument():
                 z = h + garden.uniform(0.034, 0.106)
                 for k in range(4):
                     spray(
-                        blossom,
+                        petals,
                         (x, y, h),
                         k * pi / 2 + a + garden.random(),
                         0.104,
@@ -959,7 +986,7 @@ def monument():
                         (z - h) * 0.75,
                         garden.choice(greens),
                     )
-                blossom.rod((x, y, h), (x, y, z), 0.005, foliage, n=4)
+                petals.rod((x, y, h), (x, y, z), 0.005, foliage, n=4)
                 u = (a - 0.014) / (pi / 12 - 0.028) * 1024
                 v = (0.5 - (radius - r) / width) * 512
                 radius = garden.uniform(0.051, 0.085)
@@ -977,7 +1004,7 @@ def monument():
                 hue = garden.choice(blooms[row % 2])
                 for k in range(6):
                     spray(
-                        blossom,
+                        petals,
                         (x, y, z),
                         k * pi / 3 + a,
                         radius,
@@ -986,46 +1013,42 @@ def monument():
                         hue,
                         petal=True,
                     )
-                blossom.rod(
+                petals.rod(
                     (x, y, z), (x, y, z + 0.023), radius * 0.25, blooms[1][1], n=5
-                )
-    for i in range(5):
-        a = (i + 0.5) * pi / 60
-        x, y = 9.5 * cos(a), 9.5 * sin(a)
-        hedge.orb(x, y, 0.81, 0.97, 0.66, 0.5, foliage, 18, 0.045)
-        for k in range(185):
-            az = garden.random() * 2 * pi
-            t = garden.uniform(0.12, 1.0)
-            r = math.sqrt(1 - t * t)
-            origin = (x + 0.96 * r * cos(az), y + 0.65 * r * sin(az), 0.81 + 0.5 * t)
-            for side in [-1, 1]:
-                spray(
-                    leaves,
-                    origin,
-                    az + side * 0.7,
-                    0.092,
-                    0.04,
-                    garden.uniform(0.04, 0.12),
-                    garden.choice(greens),
                 )
     for bed, tex in zip(beds, bedmaps, strict=True):
         map_texture(bed, tex, "Base Color")
+    # Low groundcover behind the kerb keeps the edging distinct from the flowers.
+    verge = Batch("Hedge shoots")
+    for _ in range(750):
+        a = garden.uniform(0.01, pi / 12 - 0.01)
+        r = garden.uniform(15.35, 16.59)
+        spray(
+            verge,
+            (r * cos(a), r * sin(a), 0.55),
+            garden.uniform(0, 2 * pi),
+            0.095,
+            0.044,
+            garden.uniform(0.055, 0.14),
+            garden.choice(greens),
+        )
+    turf = verge.mesh()
     flowers = blossom.mesh()
-    bushes = hedge.mesh()
-    tips = leaves.mesh()
-    for poly in bushes.polygons:
-        poly.use_smooth = True
+    inner = inner_flowers.mesh()
     for i in range(24):
         a = i * pi / 12
-        place(flowers, angle=a, scale=scale)
-        place(bushes, angle=a, scale=scale)
-        place(tips, angle=a, scale=scale)
+        place(inner, angle=a, scale=scale)
+        opening = i in (17, 18)
+        if not opening:
+            place(flowers, angle=a, scale=scale)
+            place(turf, angle=a, scale=scale)
         for r, w, h, m in [
             (14.7, 1.16, 0.64, beds[0]),
             (13.3, 1.32, 0.62, beds[1]),
-            (9.5, 2.05, 0.72, lawn),
             (7.4, 0.85, 0.84, beds[2]),
         ]:
+            if opening and r > 12:
+                continue
             steps = [a + 0.014 + t * (pi / 12 - 0.028) / 6 for t in range(7)]
             path = [((r + w / 2) * cos(t), (r + w / 2) * sin(t)) for t in steps]
             path += [((r - w / 2) * cos(t), (r - w / 2) * sin(t)) for t in steps[::-1]]
@@ -1037,7 +1060,7 @@ def monument():
                     m,
                     [(k / 6, 1), ((k + 1) / 6, 1), ((k + 1) / 6, 0), (k / 6, 0)],
                 )
-        if i % 2 == 0:
+        if i % 2 == 0 and not opening:
             x, y = 15.94 * cos(a), 15.94 * sin(a)
             b.rod((x, y, 0.45), (x, y, 1.12), 0.12, charcoal)
             b.rod((x, y, 1.12), (x, y, 1.37), 0.12, lamp)
@@ -1065,6 +1088,29 @@ def monument():
             np.clip(tint[..., None] * [241, 238, 229], 0, 255).astype(np.uint8)
         ),
         "Base Color",
+    )
+    # Five shallow granite treads and two flared cheek walls, built in metres.
+    for i in range(5):
+        distance = 8.46 - i * 0.49
+        z = 0.28 + i * 0.10
+        width = 2 * (distance - 0.49) * math.tan(pi / 12)
+        b.box(0, -distance + 0.26, 0.17, width, 0.52, z - 0.17, stone)
+        b.box(0, -distance + 0.036, z - 0.012, width, 0.048, 0.016, plaza)
+        for side in (-1, 1):
+            b.box(
+                side * (width / 2 + 0.08),
+                -distance + 0.26,
+                0.17,
+                0.24,
+                0.52,
+                z + 0.01,
+                stone,
+            )
+    b.slab(
+        [(-1.60, -6.03), (1.60, -6.03), (1.46, -5.69), (-1.46, -5.69)],
+        0.18,
+        0.679,
+        stone,
     )
     for z, w, h, m in [
         (0.94, 4.6, 0.19, stone),

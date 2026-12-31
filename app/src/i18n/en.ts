@@ -187,6 +187,7 @@ export const en = {
     'Equal handles': 'Equal handles',
     'Geometry scope': 'Geometry scope',
     'Junction defaults': 'Junction defaults',
+    'Through guide': 'Through guide line',
     'Approach crossing': 'Approach crossing',
     'Crosswalk width': 'Crosswalk width',
     'Use junction defaults': 'Use junction defaults',

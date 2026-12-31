@@ -39,6 +39,10 @@ pub enum JunctionControl {
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct JunctionGeometry {
+    /// Draw the through divider around a centre island on this approach.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub through_guide: Option<bool>,
     /// Fit raised planters in available corner space at this junction.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
@@ -58,6 +62,7 @@ pub struct JunctionGeometry {
 impl Default for JunctionGeometry {
     fn default() -> Self {
         Self {
+            through_guide: None,
             corner_plantings: None,
             island_radius: None,
             clearance: 6.,

@@ -363,6 +363,16 @@ export function JunctionLayout({ j, editor }: { j: JunctionSummary; editor: Road
                 )}
                 {arm && road && !road.roundabout && (
                     <>
+                        {j.geometry.island_radius != null && (
+                            <label>
+                                <span>{t('Through guide')}</span>
+                                <Switch
+                                    size="sm"
+                                    checked={geometry.through_guide ?? j.geometry.through_guide ?? true}
+                                    onCheckedChange={(on) => apply({ ...geometry, through_guide: on })}
+                                />
+                            </label>
+                        )}
                         <label>
                             <span>{t('Approach crossing')}</span>
                             <Switch
