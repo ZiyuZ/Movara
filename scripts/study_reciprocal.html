@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="zh-Hans">
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Movara · 人车过街对照</title>
+    <style>
+        * {
+            box-sizing: border-box;
+        }
+        body {
+            background: #f3f5f6;
+            color: #152e40;
+            font:
+                16px/1.6 system-ui,
+                sans-serif;
+            font-variant-numeric: tabular-nums;
+            margin: auto;
+            padding: 22px;
+            max-width: 1080px;
+        }
+        header,
+        footer {
+            color: #466073;
+            font-size: 14px;
+        }
+        h1 {
+            font-size: clamp(22px, 4vw, 30px);
+            margin: 5px 0;
+        }
+        h2 {
+            font-size: 18px;
+            margin: 0;
+        }
+        section {
+            background: white;
+            padding: 16px;
+            border-radius: 10px;
+            min-width: 0;
+        }
+        main {
+            display: grid;
+            grid-template-columns: repeat(
+                auto-fit,
+                minmax(min(100%, 410px), 1fr)
+            );
+            gap: 16px;
+        }
+        nav,
+        label,
+        .legend {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 10px;
+        }
+        nav {
+            margin: 20px 0;
+        }
+        select,
+        button {
+            background: white;
+            color: inherit;
+            font: inherit;
+            border: 1px solid #b4c4cb;
+            border-radius: 6px;
+            padding: 5px 10px;
+        }
+        button {
+            cursor: pointer;
+        }
+        input {
+            flex: 1;
+            min-width: 100px;
+            accent-color: #255e99;
+        }
+        svg {
+            width: 100%;
+            display: block;
+            font: 13px system-ui;
+        }
+        .legend {
+            margin: 12px 0;
+        }
+        b {
+            font-weight: 650;
+        }
+        .real,
+        a {
+            color: #006959;
+        }
+        .sim {
+            color: #a23a0f;
+        }
+        footer {
+            border-top: 1px solid #c8d4d7;
+            padding-top: 14px;
+        }
+    </style>
+    <header>MOVARA　 /　 人车互动研究　 ·　 Leeds, Queensway</header>
+    <h1>同样的起点，三秒后走到哪里？</h1>
+    <div>
+        每张图显示沿各自路径到参考线的距离。曲线向下表示前进，低于零表示已越线。
+    </div>
+    <nav>
+        <label>片段<select id="pair"></select></label>
+        <label
+            >对照<select id="plan">
+                <option value="live">双方自主调整</option>
+                <option value="floor">行人期望速度至少 1.4 m/s</option>
+                <option value="recorded">各自面对实测对方</option>
+            </select></label
+        >
+    </nav>
+    <div class="legend">
+        <b class="real">━ 实测</b><b class="sim">┄ 模型</b>
+        <span id="count"></span>
+    </div>
+    <main>
+        <section>
+            <h2>车辆 · 到斑马线中心的距离</h2>
+            <svg
+                viewBox="0 0 440 265"
+                role="img"
+                aria-label="车辆距离曲线"
+            ></svg>
+            <div id="car"></div>
+        </section>
+        <section>
+            <h2>行人 · 到近侧车道中心的距离</h2>
+            <svg
+                viewBox="0 0 440 265"
+                role="img"
+                aria-label="行人距离曲线"
+            ></svg>
+            <div id="ped"></div>
+        </section>
+    </main>
+    <nav>
+        <button id="prev" aria-label="回退一步">−</button
+        ><input
+            aria-label="观察时间"
+            type="range"
+            id="time"
+            min="0"
+            max="30"
+            value="30"
+        /><button id="next" aria-label="前进一步">+</button
+        ><output id="now"></output>
+    </nav>
+    <p id="note"></p>
+    <footer>
+        参考线来自本轮几何近似。图中各轴独立缩放。部分车辆关联多个行人。越线不代表接触。<br />
+        原始轨迹取自
+        <a href="https://doi.org/10.17605/OSF.IO/ZBFXU">Queensway 数据库</a>（<a
+            href="https://opendatacommons.org/licenses/odbl/1-0/"
+            >ODbL</a
+        >），见
+        <a href="https://doi.org/10.1109/THMS.2025.3591506"
+            >Kalantari 等，2025</a
+        >。本地复核用，未附原始数据库。
+    </footer>
+    <script>
+        const data = __SERIES__;
+        const el = (id) => document.getElementById(id);
+        const pair = el("pair"),
+            plan = el("plan"),
+            time = el("time");
+        data.forEach((_, i) =>
+            pair.add(
+                new Option(
+                    String(i + 1).padStart(2, "0") + " / " + data.length,
+                    i,
+                ),
+            ),
+        );
+        function values(r, kind, i) {
+            return kind === "recorded" ? r[kind][i] : r[kind].map((p) => p[i]);
+        }
+        function draw() {
+            const row = data[+pair.value],
+                k = +time.value;
+            el("now").textContent = (k / 10).toFixed(1) + " s";
+            el("note").textContent =
+                plan.value === "recorded"
+                    ? "两图来自独立试验。车辆模型看实测行人，行人模型看实测车辆。两条模型曲线不属于同一次相遇。"
+                    : "两个模型只用各自的状态和延迟收到的对方运动估计。拖动时间查看偏差怎样形成。";
+            const passed = (kind) =>
+                data.filter(
+                    (r) => Math.min(...values(r, kind, 1).slice(0, k + 1)) <= 0,
+                ).length;
+            el("count").textContent =
+                "此时已到线的行人　实测 " +
+                passed("field") +
+                " 人，模型 " +
+                passed(plan.value) +
+                " 人";
+            document.querySelectorAll("svg").forEach((svg, i) => {
+                const a = values(row, "field", i),
+                    b = values(row, plan.value, i);
+                const all = Object.keys(row).flatMap((kind) =>
+                    values(row, kind, i),
+                );
+                const hi = Math.ceil(Math.max(...all)),
+                    lo = Math.min(
+                        -Math.ceil(hi * 0.13),
+                        Math.floor(Math.min(...all)),
+                    );
+                const x = (j) => 45 + j * 12.5,
+                    y = (v) => 20 + (205 * (hi - v)) / (hi - lo);
+                const line = (u, v, p, q, c) =>
+                    `<line x1="${u}" y1="${v}" x2="${p}" y2="${q}" stroke="${c}"/>`;
+                const text = (u, v, t) =>
+                    `<text x="${u}" y="${v}" text-anchor="middle" fill="#48606d">${t}</text>`;
+                let html = "";
+                for (let j = 0; j <= 30; j += 10)
+                    html +=
+                        line(x(j), 20, x(j), 225, "#e1e7ea") +
+                        text(x(j), 250, j / 10 + " s");
+                for (const v of [hi, 0, lo])
+                    html +=
+                        line(45, y(v), 420, y(v), v ? "#dbe3e6" : "#637783") +
+                        text(21, y(v) + 4, v + " m");
+                html += line(x(k), 15, x(k), 229, "#48606d");
+                [a, b].forEach((vs, j) => {
+                    const c = j ? "#b74512" : "#007362";
+                    html += `<polyline points="${vs.map((v, n) => x(n) + "," + y(v)).join(" ")}" fill="none" stroke="${c}" stroke-width="3" stroke-dasharray="${j ? "7 4" : "none"}"/><circle cx="${x(k)}" cy="${y(vs[k])}" r="5" fill="${c}" stroke="white"/>`;
+                });
+                svg.innerHTML = html;
+                el(i ? "ped" : "car").innerHTML =
+                    `<b class="real">实测 ${a[k].toFixed(2)} m</b>　<b class="sim">模型 ${b[k].toFixed(2)} m</b><br>相差 ${Math.abs(a[k] - b[k]).toFixed(2)} m`;
+            });
+        }
+        el("prev").onclick = () => {
+            time.stepDown();
+            draw();
+        };
+        el("next").onclick = () => {
+            time.stepUp();
+            draw();
+        };
+        [pair, plan, time].forEach((node) => (node.oninput = draw));
+        draw();
+    </script>
+</html>
