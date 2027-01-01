@@ -2,6 +2,8 @@
 
 Movara 的行为建模关注车辆、非机动车与行人的闭环交互。真实数据用于校准和评价，仿真用于比较不同动作、策略和信息条件下的响应。本文说明数据、模型与评价要求，所列资源属于候选方案。
 
+[第二代交通参与者决策架构](agents/decision.md)将稳定特征、动态动机和决策方法分开。比较算法时固定个体样本，比较人群时固定模型，比较干预时保留干预前共同历史。具体设计见[连续特征与可复现人群](agents/decision.md#五-连续特征与可复现人群)。
+
 ## 自动交通参考模型
 
 路网支持 IDM 的三组预设、Krauss、Gipps、CarlaTm 与 MovaraNative。行人模型和人车交互见[行人运动](pedestrians.md)。模型计算、执行约束和车队实验见[跟驰模型](conflict_resolution.md#跟驰模型)。[参考实现对照](traffic_comparison.md)列出了可复现实验及适用边界，包含 [SUMO 双车跟驰](sumo.md) 与 [CARLA Traffic Manager 纵向控制](carla_tm.md)。单个模型的数值一致性与真实交通流的拟合程度需要分别评价。

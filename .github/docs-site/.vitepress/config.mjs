@@ -50,6 +50,8 @@ const core = [
                     link('主体总览', 'docs/zh/core/agents/README'),
                     link('状态与道路关系', 'docs/zh/core/agents/state'),
                     link('行为与控制', 'docs/zh/core/agents/behavior'),
+                    link('第二代参与者决策架构', 'docs/zh/core/agents/decision'),
+                    link('原生决策审计与实验基线', 'docs/zh/core/agents/decision-audit'),
                     link('模型接入与任务', 'docs/zh/core/agents/policies'),
                     link('运动与接触', 'docs/zh/core/agents/motion'),
                     link('感知、制动与首次接触', 'docs/zh/core/agents/braking'),
